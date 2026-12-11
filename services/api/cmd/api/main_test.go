@@ -6,11 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/auth"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/dbtest"
@@ -32,13 +34,26 @@ func get(t *testing.T, h http.Handler, method, path string) (*httptest.ResponseR
 	return rec, body
 }
 
+// probeRouter builds the router with stub readiness checks. The auth handler has
+// no service behind it, which is fine for tests that never reach /v1/auth.
+func probeRouter(checks map[string]httpx.Check) http.Handler {
+	return newRouter(routerDeps{
+		log:       zap.NewNop(),
+		readiness: checks,
+		webOrigin: testOrigin,
+		auth:      auth.NewHandler(nil, zap.NewNop(), false, 0),
+	})
+}
+
+const testOrigin = "https://app.maach.test"
+
 func TestRouterProbes(t *testing.T) {
 	ok := func(context.Context) error { return nil }
 	down := func(context.Context) error { return errors.New("down") }
 
 	t.Run("GET /healthz", func(t *testing.T) {
 		// Liveness must not depend on Postgres or Redis.
-		h := newRouter(zap.NewNop(), map[string]httpx.Check{"postgres": down, "redis": down})
+		h := probeRouter(map[string]httpx.Check{"postgres": down, "redis": down})
 		rec, body := get(t, h, http.MethodGet, "/healthz")
 		if rec.Code != http.StatusOK || body["status"] != "ok" {
 			t.Fatalf("got %d %v", rec.Code, body)
@@ -46,7 +61,7 @@ func TestRouterProbes(t *testing.T) {
 	})
 
 	t.Run("GET /readyz when dependencies are up", func(t *testing.T) {
-		h := newRouter(zap.NewNop(), map[string]httpx.Check{"postgres": ok, "redis": ok})
+		h := probeRouter(map[string]httpx.Check{"postgres": ok, "redis": ok})
 		rec, body := get(t, h, http.MethodGet, "/readyz")
 		if rec.Code != http.StatusOK || body["status"] != "ready" {
 			t.Fatalf("got %d %v", rec.Code, body)
@@ -54,7 +69,7 @@ func TestRouterProbes(t *testing.T) {
 	})
 
 	t.Run("GET /readyz when a dependency is down", func(t *testing.T) {
-		h := newRouter(zap.NewNop(), map[string]httpx.Check{"postgres": ok, "redis": down})
+		h := probeRouter(map[string]httpx.Check{"postgres": ok, "redis": down})
 		rec, body := get(t, h, http.MethodGet, "/readyz")
 		if rec.Code != http.StatusServiceUnavailable || body["status"] != "unavailable" {
 			t.Fatalf("got %d %v", rec.Code, body)
@@ -62,12 +77,61 @@ func TestRouterProbes(t *testing.T) {
 	})
 
 	t.Run("unknown paths and methods use the error envelope", func(t *testing.T) {
-		h := newRouter(zap.NewNop(), nil)
+		h := probeRouter(nil)
 		if rec, body := get(t, h, http.MethodGet, "/v1/nothing-here"); rec.Code != http.StatusNotFound || body["error"] == nil {
 			t.Fatalf("got %d %v", rec.Code, body)
 		}
 		if rec, body := get(t, h, http.MethodPost, "/healthz"); rec.Code != http.StatusMethodNotAllowed || body["error"] == nil {
 			t.Fatalf("got %d %v", rec.Code, body)
+		}
+		if rec, body := get(t, h, http.MethodGet, "/v1/auth/otp/request"); rec.Code != http.StatusMethodNotAllowed || body["error"] == nil {
+			t.Fatalf("got %d %v", rec.Code, body)
+		}
+	})
+}
+
+// Handoff section 8: CORS is locked to the web origin.
+func TestCORSIsLockedToTheWebOrigin(t *testing.T) {
+	h := probeRouter(nil)
+	preflight := func(origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodOptions, "/v1/auth/otp/request", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "content-type, authorization, idempotency-key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	t.Run("the web origin may call with credentials", func(t *testing.T) {
+		rec := preflight(testOrigin)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != testOrigin {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, testOrigin)
+		}
+		if rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+			t.Error("credentials are not allowed; the refresh cookie would never be sent")
+		}
+		if rec.Header().Get("Access-Control-Allow-Headers") == "" {
+			t.Error("requested headers were not allowed")
+		}
+	})
+
+	for _, origin := range []string{"https://evil.example", "https://app.maach.test.evil.example", "http://app.maach.test", "null"} {
+		t.Run("other origin "+origin+" gets no CORS grant", func(t *testing.T) {
+			rec := preflight(origin)
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Fatalf("Access-Control-Allow-Origin = %q for a foreign origin", got)
+			}
+		})
+	}
+
+	t.Run("probes carry no CORS headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Origin", testOrigin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("/healthz returned Access-Control-Allow-Origin %q", got)
 		}
 	})
 }
@@ -88,7 +152,7 @@ func TestReadyzAgainstRealDependencies(t *testing.T) {
 	}
 	defer func() { _ = rdb.Close() }()
 
-	h := newRouter(zap.NewNop(), map[string]httpx.Check{
+	h := probeRouter(map[string]httpx.Check{
 		"postgres": pool.Ping,
 		"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 	})
@@ -141,22 +205,49 @@ func TestMigrateCommand(t *testing.T) {
 	}
 }
 
-func TestRunRejectsUnknownCommand(t *testing.T) {
+func setBaseEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"MAACH_ENV", "LOG_LEVEL", "REDIS_URL", "WEB_ORIGIN", "AUTH_SECRET", "SMS_PROVIDER", "TRUSTED_PROXY_HOPS"} {
+		t.Setenv(key, "")
+	}
 	t.Setenv("DATABASE_URL", "postgres://unused")
-	t.Setenv("REDIS_URL", "redis://unused")
-	t.Setenv("MAACH_ENV", "")
-	t.Setenv("LOG_LEVEL", "")
+}
+
+func TestRunRejectsUnknownCommand(t *testing.T) {
+	setBaseEnv(t)
 	if err := run([]string{"frobnicate"}); err == nil {
 		t.Fatal("expected an error for an unknown command")
 	}
 }
 
 func TestRunRejectsBadLogLevel(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://unused")
-	t.Setenv("REDIS_URL", "redis://unused")
-	t.Setenv("MAACH_ENV", "")
+	setBaseEnv(t)
 	t.Setenv("LOG_LEVEL", "chatty")
 	if err := run(nil); err == nil {
 		t.Fatal("expected an error for an invalid LOG_LEVEL")
+	}
+}
+
+// Serving needs the auth and SMS settings; refusing to start beats starting
+// with an empty signing secret.
+func TestServeRefusesIncompleteConfig(t *testing.T) {
+	setBaseEnv(t)
+	err := run(nil)
+	if err == nil {
+		t.Fatal("expected a configuration error")
+	}
+	for _, want := range []string{"REDIS_URL", "WEB_ORIGIN", "AUTH_SECRET", "MSG91_AUTH_KEY"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}
+
+// The deploy-time migration job must run with nothing but DATABASE_URL.
+func TestMigrateNeedsOnlyTheDatabase(t *testing.T) {
+	setBaseEnv(t)
+	t.Setenv("DATABASE_URL", dbtest.NewDatabase(t))
+	if err := run([]string{"migrate", "up"}); err != nil {
+		t.Fatalf("migrate up with only DATABASE_URL: %v", err)
 	}
 }
