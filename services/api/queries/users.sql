@@ -14,3 +14,10 @@ RETURNING *;
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = @id;
+
+-- name: GrantAdmin :one
+-- Bootstraps an administrator: creates the user or promotes an existing one.
+INSERT INTO users (phone, role)
+VALUES (@phone, 'admin')
+ON CONFLICT (phone) DO UPDATE SET role = 'admin'
+RETURNING id;

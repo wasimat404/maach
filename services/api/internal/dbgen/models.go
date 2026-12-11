@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"maach/services/api/internal/geo"
 )
 
 type Address struct {
@@ -21,7 +22,7 @@ type Address struct {
 	Landmark  *string
 	City      string
 	Pincode   string
-	Location  interface{}
+	Location  geo.Point
 	IsDefault bool
 	DeletedAt *time.Time
 	CreatedAt time.Time
@@ -67,7 +68,7 @@ type Vendor struct {
 	Line2                  *string
 	City                   string
 	Pincode                string
-	Location               interface{}
+	Location               geo.Point
 	DeliveryRadiusM        int32
 	AcceptingOrders        bool
 	VacationMode           bool

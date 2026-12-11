@@ -35,6 +35,21 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 	return i, err
 }
 
+const grantAdmin = `-- name: GrantAdmin :one
+INSERT INTO users (phone, role)
+VALUES ($1, 'admin')
+ON CONFLICT (phone) DO UPDATE SET role = 'admin'
+RETURNING id
+`
+
+// Bootstraps an administrator: creates the user or promotes an existing one.
+func (q *Queries) GrantAdmin(ctx context.Context, phone *string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, grantAdmin, phone)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const upsertUserByPhone = `-- name: UpsertUserByPhone :one
 INSERT INTO users (phone, phone_verified_at, role, last_login_at)
 VALUES ($1, now(), $2, now())
