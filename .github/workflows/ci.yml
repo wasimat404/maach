@@ -1,0 +1,133 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.23.x"
+  NODE_VERSION: "22"
+
+jobs:
+  api:
+    name: api (vet, lint, test)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: maach
+          POSTGRES_PASSWORD: maach
+          POSTGRES_DB: maach
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U maach -d maach"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://maach:maach@localhost:5432/maach?sslmode=disable
+      TEST_REDIS_URL: redis://localhost:6379/15
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: services/api/go.sum
+      - name: go mod tidy is clean
+        run: go mod tidy && git diff --exit-code -- go.mod go.sum
+      - name: go vet
+        run: go vet ./...
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          working-directory: services/api
+      # Integration tests run against the service containers above; TEST_* being
+      # set means none of them may skip.
+      - name: go test
+        run: go test -race -count=1 ./...
+
+  web:
+    name: web (tokens, lint, typecheck, build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: design tokens are in sync
+        run: pnpm --filter @maach/design-tokens check
+      - run: pnpm --filter @maach/web lint
+      - run: pnpm --filter @maach/web typecheck
+      - run: pnpm --filter @maach/web build
+
+  smoke:
+    name: k6 smoke
+    runs-on: ubuntu-24.04
+    needs: api
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: maach
+          POSTGRES_PASSWORD: maach
+          POSTGRES_DB: maach
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U maach -d maach"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://maach:maach@localhost:5432/maach?sslmode=disable
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: services/api/go.sum
+      - name: build api
+        working-directory: services/api
+        run: go build -o "$RUNNER_TEMP/maach-api" ./cmd/api
+      - name: migrate
+        run: |
+          "$RUNNER_TEMP/maach-api" migrate up
+      - name: start api
+        run: |
+          "$RUNNER_TEMP/maach-api" > "$RUNNER_TEMP/api.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/readyz > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "api did not become ready" >&2
+          cat "$RUNNER_TEMP/api.log" >&2
+          exit 1
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+      - name: k6 smoke
+        run: k6 run load/smoke.js
+      - name: api log
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log"
