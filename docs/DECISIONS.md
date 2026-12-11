@@ -60,8 +60,55 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 
 **Deferred to the milestone that first needs them**
 
-- `openapi.yaml`, `packages/api-client` and the sqlc setup plus its CI diff check: M1, with the first `/v1` endpoints and queries.
-- Seed data: admin user in M1, catalogue and demo vendor in M2.
+- Seed data for the catalogue and demo vendor: M2.
 - `cmd/worker`: with the first background job.
 - PWA manifest and service worker: M5, with Web Push.
 - OpenTelemetry, Prometheus metrics, Sentry, Dockerfiles, Helm, Terraform: M6.
+
+## M1: Auth + vendor onboarding (in progress, 2026-12-11)
+
+**Auth**
+
+- One `AUTH_SECRET` is configured; the JWT signing key and the OTP HMAC key are derived from it per purpose, so they are never the same bytes.
+- Access tokens are HS256 (one service issues and verifies them) with claims `sub`, `role`, `sid`, `iat`, `exp`, `iss=maach`.
+- OTPs are stored as an HMAC keyed by a server secret, not a bare hash: six digits can be brute-forced offline from an unkeyed hash.
+- The third wrong guess burns the code (the caller gets `otp_attempts_exceeded` and must request a new one); a new request replaces any pending code.
+- `role` on OTP verify accepts only `customer` or `vendor`. A new user gets it; an existing customer who signs in with `vendor` becomes a vendor; nothing else changes a role there. Admins are created only with `api grant-admin`.
+- Customer-facing endpoints will be open to any signed-in user, so a vendor or admin can also place orders; `vendor` and `admin` roles add their own route groups.
+- Refresh tokens are opaque 256-bit values stored as SHA-256. Rotation is a single guarded UPDATE, so concurrent refreshes have one winner.
+- Refresh reuse detection: a token replayed more than 10 s after it was rotated revokes every session of that user; within 10 s it is just rejected (two tabs racing).
+- Logout deletes the session row, so a stale tab replaying a logged-out token is a plain 401 and not a reuse alarm. Access tokens already issued remain valid for up to 15 minutes.
+- The refresh cookie is scoped to `Path=/v1/auth`; `Secure` is set in production only so local http development works from a phone on the LAN.
+- A suspended user is refused at verify and at refresh; an access token already issued lives out its 15 minutes.
+- OTP rate-limit windows are fixed, starting at the first request (5 per phone, 20 per address, per hour).
+- Client address for rate limiting comes from `X-Forwarded-For` only when `TRUSTED_PROXY_HOPS` is set (1 behind the AWS load balancer); otherwise the TCP peer is used.
+- `/v1/auth/google` is not built yet: it needs the Google OAuth client ID to verify against.
+
+**SMS**
+
+- MSG91 is called on its v5 OTP endpoint with our own code in the JSON body (never the URL) and the `authkey` header. It has been tested against a local HTTP server only; it has not yet been run against MSG91 itself because no credentials are available.
+- For local development `SMS_PROVIDER=smtp` delivers the code as an email to the mail catcher from docker-compose (http://localhost:8025). This keeps codes out of logs and lets a developer sign in without SMS credentials; the API refuses to start with it in production.
+- Production also refuses to start with the development `AUTH_SECRET` from the Makefile.
+
+**Vendors and admin**
+
+- `POST /v1/vendor/register` on a store that is `draft` or `rejected` updates and resubmits it; otherwise it is `409 already_registered`. The slug is kept on resubmission.
+- Slugs are derived from the store name; a collision or a name with no ASCII letters gets a short random suffix or the base `store`.
+- Vendors may choose a delivery radius of 500 m to 15 km at registration (default 5 km); the database cap stays at 50 km.
+- Store location must fall inside `geo.LaunchArea`, a bounding box (lat 22.40 to 22.70, lng 88.20 to 88.55) around KMC, Howrah, Salt Lake and New Town. It is an approximation, not ward polygons.
+- Admin review transitions: approve from `pending_review` or `suspended`; reject (reason required) from `pending_review`; suspend from `approved`. Any status other than `approved` also clears `accepting_orders`.
+- There is no column for who approved a store; the admin's user id is in the structured log line for each change.
+- `rating_avg` is left out of the vendor JSON until reviews exist (M5).
+- Geography columns map to `geo.Point`, which reads PostGIS hex EWKB and writes EWKT, so sqlc queries can select them directly.
+- List endpoints return `{items, next_cursor}` with an opaque keyset cursor over `(created_at, id)`; `limit` is 1 to 100, default 20.
+
+**API contract**
+
+- `services/api/openapi.yaml` is written by hand alongside the handlers; `packages/api-client` is generated from it (`openapi-typescript` types plus `openapi-fetch`) and CI fails if the generated file is stale.
+- `docs/API.md` is not generated yet.
+
+**Not done in M1 yet, and why**
+
+- Vendor onboarding screens: the Figma exports are not in `design/vendor/`.
+- KYC document upload (`/vendor/documents*`, `vendor_documents`): not started.
+- Admin approvals page and customer `/login` in the web app: not started.
