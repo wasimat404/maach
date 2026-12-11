@@ -1,0 +1,27 @@
+# env and secrets
+.env
+.env.*
+!.env.example
+
+# go
+services/api/bin/
+*.test
+coverage.out
+
+# node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.pnpm-store/
+
+# editors / os
+.DS_Store
+.idea/
+.vscode/
+
+# terraform (M6)
+.terraform/
+*.tfstate
+*.tfstate.*
