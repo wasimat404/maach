@@ -16,6 +16,12 @@ export MAACH_ENV ?= development
 export HTTP_ADDR ?= :8080
 export DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
 export REDIS_URL ?= redis://localhost:6379/0
+export WEB_ORIGIN ?= http://localhost:3000
+# Development-only signing secret; production refuses any secret containing "dev-only".
+export AUTH_SECRET ?= dev-only-secret-never-use-outside-local-development
+# Sign-in codes go to the local mail catcher (http://localhost:8025) instead of SMS.
+export SMS_PROVIDER ?= smtp
+export SMTP_ADDR ?= localhost:1025
 # Integration tests create and drop their own databases on this server and use a
 # separate Redis database index.
 export TEST_DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
@@ -58,6 +64,10 @@ migrate: ## Apply pending migrations
 migrate-down: ## Roll back the most recent migration
 	cd $(API_DIR) && go run ./cmd/api migrate down
 
+.PHONY: sqlc
+sqlc: ## Regenerate internal/dbgen from queries/ and migrations/
+	cd $(API_DIR) && sqlc generate
+
 .PHONY: migrate-status
 migrate-status: ## Show applied and pending migrations
 	cd $(API_DIR) && go run ./cmd/api migrate status
@@ -79,8 +89,8 @@ test-api-short: ## Go unit tests only, no services needed
 lint: lint-api lint-web ## Lint everything
 
 .PHONY: lint-api
-lint-api: ## go vet + golangci-lint
-	cd $(API_DIR) && go vet ./... && golangci-lint run
+lint-api: ## go vet, golangci-lint and sqlc drift check
+	cd $(API_DIR) && go vet ./... && golangci-lint run && sqlc diff
 
 .PHONY: lint-web
 lint-web: ## Token drift check, ESLint and TypeScript
