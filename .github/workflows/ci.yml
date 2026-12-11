@@ -37,9 +37,22 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 2s --health-timeout 3s --health-retries 30
+      localstack:
+        image: localstack/localstack:3.8
+        env:
+          SERVICES: s3
+          S3_SKIP_SIGNATURE_VALIDATION: "0"
+        ports: ["4566:4566"]
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health"
+          --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://maach:maach@localhost:5432/maach?sslmode=disable
       TEST_REDIS_URL: redis://localhost:6379/15
+      TEST_S3_ENDPOINT: http://localhost:4566
+      # The fixed credentials LocalStack checks presigned URLs against.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
     defaults:
       run:
         working-directory: services/api
@@ -115,6 +128,8 @@ jobs:
       AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
       # The smoke test only calls the probes; no code is ever sent.
       SMS_PROVIDER: smtp
+      # The smoke test only probes health, which does not touch S3.
+      S3_KYC_BUCKET: maach-kyc-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Blocks until Postgres and Redis in the compose stack accept connections.
+# Blocks until Postgres, Redis and LocalStack in the compose stack accept connections.
 #
 # This polls with `compose exec` instead of relying on `compose up --wait`, because
 # container healthchecks are only scheduled when the runtime has a systemd cgroup
@@ -26,3 +26,4 @@ wait_for() {
 # only; checking over TCP avoids reporting ready before the real server is up.
 wait_for postgres postgres pg_isready -h 127.0.0.1 -U maach -d maach
 wait_for redis redis redis-cli ping
+wait_for localstack localstack curl -fsS http://localhost:4566/_localstack/health
