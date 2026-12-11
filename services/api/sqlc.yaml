@@ -24,6 +24,8 @@ sql:
               import: time
               type: Time
               pointer: true
+          - db_type: geography
+            go_type: maach/services/api/internal/geo.Point
           - db_type: inet
             nullable: true
             go_type:
