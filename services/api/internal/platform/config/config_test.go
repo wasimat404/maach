@@ -11,6 +11,7 @@ func clearEnv(t *testing.T) {
 	for _, key := range []string{
 		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
+		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT",
 	} {
 		t.Setenv(key, "")
 	}
@@ -33,6 +34,7 @@ func TestLoad(t *testing.T) {
 			SMSProvider:  SMSProviderMSG91,
 			MSG91BaseURL: "https://control.msg91.com",
 			SMTPAddr:     "localhost:1025",
+			AWSRegion:    "ap-south-1",
 		}
 		if cfg != want {
 			t.Fatalf("got  %+v\nwant %+v", cfg, want)
@@ -47,6 +49,9 @@ func TestLoad(t *testing.T) {
 		t.Setenv("DATABASE_URL", "postgres://x")
 		t.Setenv("WEB_ORIGIN", "https://app.maach.example/")
 		t.Setenv("TRUSTED_PROXY_HOPS", "1")
+		t.Setenv("AWS_REGION", "ap-south-2")
+		t.Setenv("S3_KYC_BUCKET", "maach-kyc")
+		t.Setenv("S3_ENDPOINT", "http://localhost:4566/")
 
 		cfg, err := Load()
 		if err != nil {
@@ -86,6 +91,7 @@ func TestValidateServe(t *testing.T) {
 		SMSProvider:        SMSProviderMSG91,
 		MSG91AuthKey:       "key",
 		MSG91OTPTemplateID: "tmpl",
+		KYCBucket:          "maach-kyc",
 	}
 	if err := valid.ValidateServe(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -106,6 +112,8 @@ func TestValidateServe(t *testing.T) {
 		}, "local development secret"},
 		{"msg91 needs its key", func(c *Config) { c.MSG91AuthKey = "" }, "MSG91_AUTH_KEY"},
 		{"msg91 needs its template", func(c *Config) { c.MSG91OTPTemplateID = "" }, "MSG91_OTP_TEMPLATE_ID"},
+		{"kyc bucket is required", func(c *Config) { c.KYCBucket = "" }, "S3_KYC_BUCKET"},
+		{"s3 endpoint must be a url", func(c *Config) { c.S3Endpoint = "localhost:4566" }, "S3_ENDPOINT"},
 		{"unknown provider", func(c *Config) { c.SMSProvider = "twilio" }, "SMS_PROVIDER"},
 		{"smtp transport is refused in production", func(c *Config) { c.SMSProvider = SMSProviderSMTP }, "not allowed in production"},
 	}

@@ -54,6 +54,12 @@ type Config struct {
 	MSG91AuthKey       string
 	MSG91OTPTemplateID string
 	SMTPAddr           string
+
+	// AWSRegion and KYCBucket locate the private bucket for vendor KYC documents.
+	AWSRegion string
+	KYCBucket string
+	// S3Endpoint overrides the S3 endpoint for LocalStack; empty means AWS.
+	S3Endpoint string
 }
 
 // Load reads configuration from environment variables and checks what every
@@ -75,6 +81,10 @@ func Load() (Config, error) {
 		MSG91AuthKey:       os.Getenv("MSG91_AUTH_KEY"),
 		MSG91OTPTemplateID: os.Getenv("MSG91_OTP_TEMPLATE_ID"),
 		SMTPAddr:           getenv("SMTP_ADDR", "localhost:1025"),
+
+		AWSRegion:  getenv("AWS_REGION", "ap-south-1"),
+		KYCBucket:  os.Getenv("S3_KYC_BUCKET"),
+		S3Endpoint: strings.TrimRight(os.Getenv("S3_ENDPOINT"), "/"),
 	}
 
 	var problems []string
@@ -112,6 +122,14 @@ func (c Config) ValidateServe() error {
 	}
 	if c.Env == EnvProduction && strings.Contains(c.AuthSecret, DevSecretMarker) {
 		problems = append(problems, "AUTH_SECRET is the local development secret; set a real one in production")
+	}
+	if c.KYCBucket == "" {
+		problems = append(problems, "S3_KYC_BUCKET is required")
+	}
+	if c.S3Endpoint != "" {
+		if u, err := url.Parse(c.S3Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			problems = append(problems, "S3_ENDPOINT must be a URL such as http://localhost:4566")
+		}
 	}
 	switch c.SMSProvider {
 	case SMSProviderMSG91:
