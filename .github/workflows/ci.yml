@@ -68,7 +68,7 @@ jobs:
         run: go test -race -count=1 ./...
 
   web:
-    name: web (tokens, lint, typecheck, build)
+    name: web (tokens, api client, lint, typecheck, build)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,6 +80,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: design tokens are in sync
         run: pnpm --filter @maach/design-tokens check
+      - name: api client is in sync with openapi.yaml
+        run: pnpm --filter @maach/api-client check
+      - run: pnpm --filter @maach/api-client typecheck
       - run: pnpm --filter @maach/web lint
       - run: pnpm --filter @maach/web typecheck
       - run: pnpm --filter @maach/web build

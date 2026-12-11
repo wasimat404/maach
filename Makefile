@@ -100,10 +100,16 @@ lint-api: ## go vet, golangci-lint and sqlc drift check
 	cd $(API_DIR) && go vet ./... && golangci-lint run && sqlc diff
 
 .PHONY: lint-web
-lint-web: ## Token drift check, ESLint and TypeScript
+lint-web: ## Token and API client drift checks, ESLint and TypeScript
 	pnpm --filter @maach/design-tokens check
+	pnpm --filter @maach/api-client check
+	pnpm --filter @maach/api-client typecheck
 	pnpm --filter @maach/web lint
 	pnpm --filter @maach/web typecheck
+
+.PHONY: api-client
+api-client: ## Regenerate packages/api-client from services/api/openapi.yaml
+	pnpm --filter @maach/api-client generate
 
 .PHONY: tokens
 tokens: ## Regenerate packages/design-tokens/theme.css from tokens.json
