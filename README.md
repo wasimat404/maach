@@ -27,7 +27,7 @@ running the API; `make down` stops it and keeps the data volumes.
 ## Check it
 
 ```sh
-make test       # Go tests against the real Postgres and Redis (needs `make up`)
+make test       # Go tests against the real Postgres, Redis and LocalStack S3 (needs `make up`)
 make lint       # go vet, golangci-lint, token drift, ESLint, TypeScript
 make smoke      # k6 against a running API
 ```
@@ -71,6 +71,9 @@ need only `DATABASE_URL`.
 | `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID` | with `msg91` | | MSG91 credentials and the DLT-approved OTP template |
 | `MSG91_BASE_URL` | no | `https://control.msg91.com` | MSG91 API host |
 | `SMTP_ADDR` | no | `localhost:1025` | Mail catcher address for `SMS_PROVIDER=smtp` |
+| `S3_KYC_BUCKET` | to serve | | Private bucket for vendor KYC documents |
+| `AWS_REGION` | no | `ap-south-1` | Region of the bucket |
+| `S3_ENDPOINT` | no | | S3 endpoint override for LocalStack (`http://localhost:4566`); unset means AWS |
 | `TRUSTED_PROXY_HOPS` | no | `0` | Reverse proxies in front of the API (1 behind an AWS load balancer) |
 | `HTTP_ADDR` | no | `:8080` | Listen address |
 | `MAACH_ENV` | no | `development` | `development` or `production` (JSON logs, Secure cookies) |

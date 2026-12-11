@@ -102,6 +102,20 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - Geography columns map to `geo.Point`, which reads PostGIS hex EWKB and writes EWKT, so sqlc queries can select them directly.
 - List endpoints return `{items, next_cursor}` with an opaque keyset cursor over `(created_at, id)`; `limit` is 1 to 100, default 20.
 
+**KYC documents**
+
+- Upload is three steps: `POST /v1/vendor/documents/presign`, a browser `PUT` straight to S3, then `POST /v1/vendor/documents` with the returned key. The API never sees the file bytes.
+- Accepted files are PDF, JPEG and PNG up to 10 MiB. The content type and exact size are part of the presigned signature, so S3 itself refuses a different file.
+- Object keys are `vendors/<vendor id>/<kind>/<random>.<ext>`. A new key per upload means an upload can never overwrite a document already on file; attaching checks the key's prefix against the caller's store.
+- One current document per kind per store (`UNIQUE (vendor_id, kind)`). Uploading again replaces the row, returns it to `pending` and deletes the old object.
+- An upload that is presigned and sent but never attached stays in the bucket. Presigning is limited to 30 per store per hour to bound this; a lifecycle rule for such objects belongs with the bucket's Terraform in M6.
+- `vendor_documents` adds `content_type`, `size_bytes`, `created_at` and `updated_at` to the columns in the handoff, and `status` is `pending`, `approved` or `rejected`. There is no per-document review endpoint yet; the admin approves or rejects the store as a whole.
+- `GET /v1/admin/vendors/{id}/documents` (not in the handoff's endpoint list) is how an admin gets the 5-minute links section 8 requires. It is not paginated because a store has at most five documents, and each call is logged with the admin's id.
+- The S3 code is `internal/platform/storage`. `S3_ENDPOINT` points it at LocalStack; unset, it uses AWS with the standard credential chain.
+- AWS SDK modules are pinned to the last releases that build on Go 1.23 (`service/s3` v1.96.2, `config` v1.32.10), for the reason given under M0.
+- LocalStack runs with `S3_SKIP_SIGNATURE_VALIDATION=0` so that tests exercise signature and expiry checks. It only accepts the credentials `test`/`test`, which the Makefile forces for its targets.
+- LocalStack does not enforce bucket privacy, so "an unsigned request is refused" is not tested locally; it has to be checked against the real bucket in M6.
+
 **API contract**
 
 - `services/api/openapi.yaml` is written by hand alongside the handlers; `packages/api-client` is generated from it (`openapi-typescript` types plus `openapi-fetch`) and CI fails if the generated file is stale.
@@ -110,5 +124,4 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 **Not done in M1 yet, and why**
 
 - Vendor onboarding screens: the Figma exports are not in `design/vendor/`.
-- KYC document upload (`/vendor/documents*`, `vendor_documents`): not started.
 - Admin approvals page and customer `/login` in the web app: not started.
