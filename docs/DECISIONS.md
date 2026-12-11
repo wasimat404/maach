@@ -116,6 +116,18 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - LocalStack runs with `S3_SKIP_SIGNATURE_VALIDATION=0` so that tests exercise signature and expiry checks. It only accepts the credentials `test`/`test`, which the Makefile forces for its targets.
 - LocalStack does not enforce bucket privacy, so "an unsigned request is refused" is not tested locally; it has to be checked against the real bucket in M6.
 
+**Web sign-in and admin**
+
+- The access token is held in memory only (`apps/web/src/lib/api.ts`), never in `localStorage`. A page load restores the session by calling `/v1/auth/refresh` with the httpOnly cookie, so a signed-out visitor produces one expected 401 per load.
+- Refresh calls from one tab are single-flight, because the API rotates the cookie on each one. The client refreshes 30 seconds before the access token expires rather than retrying after a 401.
+- `NEXT_PUBLIC_API_URL` is required for a production build (the build fails without it); `next dev` falls back to `http://localhost:8080`.
+- `/login` is the one sign-in screen for customers and admins, built from the tokens (no Figma). `?next=` only accepts a path on the same site.
+- `/admin` is guarded in the browser for convenience only; the API enforces the role. Admin screens use plain shadcn tables, a status filter and "Load more" over the cursor.
+- Document links in the admin panel are fetched when a store's details are opened and removed from the page shortly before they expire, with a button to get new ones.
+- `@radix-ui/react-dialog` is added for the reject and suspend confirmations (the shadcn dialog).
+- The web app has no automated browser tests in the repository yet. The sign-in and approval flow was verified with a Playwright script run by hand against the local stack; a committed end-to-end suite is still to be added.
+- `/vendor/login` remains the disabled M0 shell until the Figma exports arrive, so that the vendor screens are reproduced from the designs and not invented.
+
 **API contract**
 
 - `services/api/openapi.yaml` is written by hand alongside the handlers; `packages/api-client` is generated from it (`openapi-typescript` types plus `openapi-fetch`) and CI fails if the generated file is stale.
@@ -124,4 +136,4 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 **Not done in M1 yet, and why**
 
 - Vendor onboarding screens: the Figma exports are not in `design/vendor/`.
-- Admin approvals page and customer `/login` in the web app: not started.
+- Google sign-in: needs the OAuth client ID.

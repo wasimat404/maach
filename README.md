@@ -55,6 +55,9 @@ curl -X POST localhost:8080/v1/auth/otp/request \
   -H 'Content-Type: application/json' -d '{"phone":"+919000000001"}'
 ```
 
+With `make dev` and `make web` running, sign in at http://localhost:3000/login
+and review store registrations at http://localhost:3000/admin.
+
 ## Configuration
 
 The API reads its configuration from the environment. `make` exports local
@@ -78,6 +81,9 @@ need only `DATABASE_URL`.
 | `HTTP_ADDR` | no | `:8080` | Listen address |
 | `MAACH_ENV` | no | `development` | `development` or `production` (JSON logs, Secure cookies) |
 | `LOG_LEVEL` | no | `info` | zap level |
+
+The web app reads `NEXT_PUBLIC_API_URL` (see `apps/web/.env.example`). It is
+required for a production build; `next dev` falls back to `http://localhost:8080`.
 
 ## API
 
