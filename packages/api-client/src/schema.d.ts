@@ -158,6 +158,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vendor/documents/presign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a URL to upload one KYC document to
+         * @description Send the file with `method` to `upload_url`, with exactly the returned
+         *     `headers` and a body of exactly `size_bytes` bytes; anything else is
+         *     refused by the storage service. Then call `POST /v1/vendor/documents`
+         *     with the returned `key`. Limited to 30 requests per store per hour.
+         */
+        post: operations["presignDocumentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record an uploaded KYC document
+         * @description Replaces the store's current document of the same kind, if any, and puts
+         *     it back in review. Safe to retry.
+         */
+        post: operations["attachDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/vendors": {
         parameters: {
             query?: never;
@@ -220,6 +264,28 @@ export interface paths {
         put?: never;
         /** Suspend an approved store (it stops accepting orders) */
         post: operations["adminSuspendVendor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/vendors/{id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A store's KYC documents, with links to the files
+         * @description Each `url` works for `url_expires_in` seconds. A store has at most one
+         *     document per kind, so the list is not paginated. Every call is logged
+         *     with the admin's id.
+         */
+        get: operations["adminListVendorDocuments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -290,6 +356,30 @@ export interface components {
         };
         /** @enum {string} */
         VendorStatus: "draft" | "pending_review" | "approved" | "rejected" | "suspended";
+        /** @enum {string} */
+        DocumentKind: "trade_license" | "fssai" | "gst" | "bank_proof" | "id_proof";
+        /** @enum {string} */
+        DocumentContentType: "application/pdf" | "image/jpeg" | "image/png";
+        Document: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["DocumentKind"];
+            content_type: components["schemas"]["DocumentContentType"];
+            size_bytes: number;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+            /** Format: date-time */
+            uploaded_at: string;
+        };
+        AdminDocument: components["schemas"]["Document"] & {
+            /**
+             * Format: uri
+             * @description Short-lived link to the file.
+             */
+            url: string;
+            /** @example 300 */
+            url_expires_in: number;
+        };
         StoreRegistration: {
             name: string;
             description?: string | null;
@@ -390,6 +480,15 @@ export interface components {
         };
         /** @description The account has been suspended (`account_suspended`). */
         AccountSuspended: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The caller has not registered a store (`vendor_not_registered`). */
+        StoreNotRegistered: {
             headers: {
                 [name: string]: unknown;
             };
@@ -673,8 +772,102 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description The caller has not registered a store (`vendor_not_registered`). */
-            404: {
+            404: components["responses"]["StoreNotRegistered"];
+        };
+    };
+    presignDocumentUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kind: components["schemas"]["DocumentKind"];
+                    content_type: components["schemas"]["DocumentContentType"];
+                    size_bytes: number;
+                };
+            };
+        };
+        responses: {
+            /** @description An upload slot, valid for `expires_in` seconds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Pass back to `POST /v1/vendor/documents` after uploading. */
+                        key: string;
+                        /** Format: uri */
+                        upload_url: string;
+                        /** @enum {string} */
+                        method: "PUT";
+                        /** @description Headers the upload request must carry. */
+                        headers: {
+                            [key: string]: string;
+                        };
+                        /** @example 300 */
+                        expires_in: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StoreNotRegistered"];
+            422: components["responses"]["ValidationFailed"];
+            /** @description Too many upload requests for this store (`rate_limited`). */
+            429: {
+                headers: {
+                    /** @description Seconds until another request is allowed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    attachDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kind: components["schemas"]["DocumentKind"];
+                    /** @description The `key` returned by the presign call. */
+                    key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The document is on file and awaiting review. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StoreNotRegistered"];
+            /**
+             * @description `validation_failed`. `fields.key` says whether the key belongs to
+             *     another store or kind, nothing has been uploaded to it yet, or the
+             *     uploaded file is not an accepted document.
+             */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -777,6 +970,33 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["InvalidTransition"];
+        };
+    };
+    adminListVendorDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["VendorId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The store's documents, ordered by kind. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AdminDocument"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

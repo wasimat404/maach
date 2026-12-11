@@ -214,8 +214,108 @@ paths:
               schema: { $ref: "#/components/schemas/Vendor" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404":
-          description: The caller has not registered a store (`vendor_not_registered`).
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+
+  /v1/vendor/documents/presign:
+    post:
+      tags: [vendor]
+      operationId: presignDocumentUpload
+      summary: Get a URL to upload one KYC document to
+      description: |
+        Send the file with `method` to `upload_url`, with exactly the returned
+        `headers` and a body of exactly `size_bytes` bytes; anything else is
+        refused by the storage service. Then call `POST /v1/vendor/documents`
+        with the returned `key`. Limited to 30 requests per store per hour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, content_type, size_bytes]
+              properties:
+                kind: { $ref: "#/components/schemas/DocumentKind" }
+                content_type: { $ref: "#/components/schemas/DocumentContentType" }
+                size_bytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 10485760
+      responses:
+        "200":
+          description: An upload slot, valid for `expires_in` seconds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, upload_url, method, headers, expires_in]
+                properties:
+                  key:
+                    type: string
+                    description: Pass back to `POST /v1/vendor/documents` after uploading.
+                  upload_url: { type: string, format: uri }
+                  method:
+                    type: string
+                    enum: [PUT]
+                  headers:
+                    type: object
+                    description: Headers the upload request must carry.
+                    additionalProperties: { type: string }
+                  expires_in:
+                    type: integer
+                    examples: [300]
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429":
+          description: Too many upload requests for this store (`rate_limited`).
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until another request is allowed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/vendor/documents:
+    post:
+      tags: [vendor]
+      operationId: attachDocument
+      summary: Record an uploaded KYC document
+      description: |
+        Replaces the store's current document of the same kind, if any, and puts
+        it back in review. Safe to retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, key]
+              properties:
+                kind: { $ref: "#/components/schemas/DocumentKind" }
+                key:
+                  type: string
+                  maxLength: 200
+                  description: The `key` returned by the presign call.
+      responses:
+        "201":
+          description: The document is on file and awaiting review.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "422":
+          description: |
+            `validation_failed`. `fields.key` says whether the key belongs to
+            another store or kind, nothing has been uploaded to it yet, or the
+            uploaded file is not an accepted document.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -308,6 +408,33 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InvalidTransition" }
 
+  /v1/admin/vendors/{id}/documents:
+    get:
+      tags: [admin]
+      operationId: adminListVendorDocuments
+      summary: A store's KYC documents, with links to the files
+      description: |
+        Each `url` works for `url_expires_in` seconds. A store has at most one
+        document per kind, so the list is not paginated. Every call is logged
+        with the admin's id.
+      parameters:
+        - $ref: "#/components/parameters/VendorId"
+      responses:
+        "200":
+          description: The store's documents, ordered by kind.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminDocument" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 security:
   - bearerAuth: []
 
@@ -366,6 +493,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     AccountSuspended:
       description: The account has been suspended (`account_suspended`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    StoreNotRegistered:
+      description: The caller has not registered a store (`vendor_not_registered`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -471,6 +603,41 @@ components:
     VendorStatus:
       type: string
       enum: [draft, pending_review, approved, rejected, suspended]
+
+    DocumentKind:
+      type: string
+      enum: [trade_license, fssai, gst, bank_proof, id_proof]
+
+    DocumentContentType:
+      type: string
+      enum: [application/pdf, image/jpeg, image/png]
+
+    Document:
+      type: object
+      required: [id, kind, content_type, size_bytes, status, uploaded_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/DocumentKind" }
+        content_type: { $ref: "#/components/schemas/DocumentContentType" }
+        size_bytes: { type: integer }
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        uploaded_at: { type: string, format: date-time }
+
+    AdminDocument:
+      allOf:
+        - $ref: "#/components/schemas/Document"
+        - type: object
+          required: [url, url_expires_in]
+          properties:
+            url:
+              type: string
+              format: uri
+              description: Short-lived link to the file.
+            url_expires_in:
+              type: integer
+              examples: [300]
 
     StoreRegistration:
       type: object
