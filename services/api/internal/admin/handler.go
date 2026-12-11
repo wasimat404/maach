@@ -23,12 +23,13 @@ import (
 // auth.RequireRole(auth.RoleAdmin).
 type Handler struct {
 	queries *dbgen.Queries
+	docs    *vendors.Documents
 	log     *zap.Logger
 }
 
 // NewHandler returns the admin HTTP handler.
-func NewHandler(pool *pgxpool.Pool, log *zap.Logger) *Handler {
-	h := &Handler{log: log}
+func NewHandler(pool *pgxpool.Pool, docs *vendors.Documents, log *zap.Logger) *Handler {
+	h := &Handler{docs: docs, log: log}
 	if pool != nil {
 		h.queries = dbgen.New(pool)
 	}
@@ -42,6 +43,7 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/vendors/{id}/approve", h.transition(vendors.StatusApproved))
 	r.Post("/vendors/{id}/reject", h.transition(vendors.StatusRejected))
 	r.Post("/vendors/{id}/suspend", h.transition(vendors.StatusSuspended))
+	r.Get("/vendors/{id}/documents", h.listDocuments)
 	return r
 }
 
@@ -85,6 +87,56 @@ func (h *Handler) listVendors(w http.ResponseWriter, r *http.Request) {
 		page.Items = append(page.Items, vendors.NewResponse(row))
 	}
 	httpx.WriteJSON(w, http.StatusOK, page)
+}
+
+type documentResponse struct {
+	vendors.DocumentResponse
+	URL          string `json:"url"`
+	URLExpiresIn int    `json:"url_expires_in"`
+}
+
+// listDocuments returns a store's KYC documents with links that work for five
+// minutes. The list is not paginated: a store has at most one document per kind.
+func (h *Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusNotFound, "not_found", "vendor not found")
+		return
+	}
+	if _, err := h.queries.GetVendorByID(r.Context(), id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.WriteError(w, r, http.StatusNotFound, "not_found", "vendor not found")
+			return
+		}
+		h.internal(w, r, "load vendor", err)
+		return
+	}
+	docs, err := h.docs.ForAdmin(r.Context(), id)
+	if err != nil {
+		h.internal(w, r, "list documents", err)
+		return
+	}
+
+	// Each call hands out working links to identity documents, so it is recorded.
+	admin, _ := auth.PrincipalFrom(r.Context())
+	httpx.AddLogField(r.Context(), "vendor_id", id.String())
+	h.log.Info("vendor documents viewed",
+		zap.String("request_id", httpx.RequestIDFrom(r.Context())),
+		zap.String("vendor_id", id.String()),
+		zap.String("admin_user_id", admin.UserID.String()),
+		zap.Int("documents", len(docs)),
+	)
+
+	items := make([]documentResponse, 0, len(docs))
+	for _, d := range docs {
+		items = append(items, documentResponse{
+			DocumentResponse: vendors.NewDocumentResponse(d.Document),
+			URL:              d.URL,
+			URLExpiresIn:     int(vendors.DownloadURLTTL.Seconds()),
+		})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // allowedFrom is the store review state machine: which statuses each admin

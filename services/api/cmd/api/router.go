@@ -57,6 +57,8 @@ func newRouter(d routerDeps) http.Handler {
 			r.Group(func(r chi.Router) {
 				r.Use(d.vendors.RequireStore)
 				r.Get("/profile", d.vendors.Profile)
+				r.Post("/documents/presign", d.vendors.PresignDocument)
+				r.Post("/documents", d.vendors.AttachDocument)
 			})
 		})
 

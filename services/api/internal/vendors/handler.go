@@ -24,13 +24,14 @@ const (
 
 // Handler exposes the vendor's own store over HTTP.
 type Handler struct {
-	svc *Service
-	log *zap.Logger
+	svc  *Service
+	docs *Documents
+	log  *zap.Logger
 }
 
 // NewHandler returns the vendors HTTP handler.
-func NewHandler(svc *Service, log *zap.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+func NewHandler(svc *Service, docs *Documents, log *zap.Logger) *Handler {
+	return &Handler{svc: svc, docs: docs, log: log}
 }
 
 type registerBody struct {
@@ -74,12 +75,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	vendor, err := h.svc.Register(r.Context(), principal.UserID, reg)
 	switch {
 	case errors.Is(err, ErrOutsideLaunchArea):
-		httpx.WriteJSON(w, http.StatusUnprocessableEntity, httpx.ErrorBody{Error: httpx.ErrorDetail{
-			Code:      "validation_failed",
-			Message:   "one or more fields are invalid",
-			RequestID: httpx.RequestIDFrom(r.Context()),
-			Fields:    map[string]string{"location": "is outside the area MAACH currently serves (Kolkata, Howrah, Salt Lake, New Town)"},
-		}})
+		h.invalidField(w, r, "location", "is outside the area MAACH currently serves (Kolkata, Howrah, Salt Lake, New Town)")
 	case errors.Is(err, ErrAlreadyRegistered):
 		httpx.WriteError(w, r, http.StatusConflict, "already_registered", "your store is already registered")
 	case err != nil:

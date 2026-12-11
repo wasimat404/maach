@@ -1,0 +1,275 @@
+package vendors
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
+
+	"maach/services/api/internal/dbgen"
+	"maach/services/api/internal/platform/httpx"
+	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/platform/storage"
+)
+
+const (
+	// MaxDocumentBytes is the largest KYC document accepted (10 MiB). The
+	// vendor_documents.size_bytes check holds the same number.
+	MaxDocumentBytes = 10 << 20
+	// UploadURLTTL is how long a presigned upload URL stays valid.
+	UploadURLTTL = 5 * time.Minute
+	// DownloadURLTTL is how long an admin's link to a document stays valid
+	// (handoff section 8).
+	DownloadURLTTL = 5 * time.Minute
+
+	// A store may ask for this many upload URLs per window. Each URL can create
+	// one object of up to MaxDocumentBytes, so this bounds what a single vendor
+	// can put in the bucket without attaching it.
+	presignLimit  = 30
+	presignWindow = time.Hour
+)
+
+// documentExtensions maps each accepted content type to the extension used in
+// the object key.
+var documentExtensions = map[string]string{
+	"application/pdf": "pdf",
+	"image/jpeg":      "jpg",
+	"image/png":       "png",
+}
+
+var (
+	// ErrForeignKey means the key was not issued to this store for this kind.
+	ErrForeignKey = errors.New("vendors: key was not issued for this store and document kind")
+	// ErrNotUploaded means nothing has been uploaded under the key.
+	ErrNotUploaded = errors.New("vendors: no object has been uploaded under this key")
+	// ErrUnacceptableUpload means the uploaded object is not a document we accept.
+	ErrUnacceptableUpload = errors.New("vendors: uploaded object has an unsupported type or size")
+)
+
+// UploadLimitError means the store has asked for too many upload URLs.
+type UploadLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *UploadLimitError) Error() string { return "vendors: upload url limit reached" }
+
+// Upload is a presigned slot for one document.
+type Upload struct {
+	Key string
+	URL string
+}
+
+// AdminDocument is a document together with a short-lived link to its file.
+type AdminDocument struct {
+	Document dbgen.VendorDocument
+	URL      string
+}
+
+// Documents implements KYC document upload. Files go straight from the browser
+// to the private bucket; the API only signs the upload, checks it arrived and
+// records the key.
+type Documents struct {
+	queries *dbgen.Queries
+	bucket  *storage.Bucket
+	limiter *redis.Limiter
+	log     *zap.Logger
+}
+
+// NewDocuments returns the document service.
+func NewDocuments(pool *pgxpool.Pool, bucket *storage.Bucket, limiter *redis.Limiter, log *zap.Logger) *Documents {
+	return &Documents{queries: dbgen.New(pool), bucket: bucket, limiter: limiter, log: log}
+}
+
+func keyPrefix(vendorID uuid.UUID, kind string) string {
+	return "vendors/" + vendorID.String() + "/" + kind + "/"
+}
+
+// Presign returns a URL the vendor's browser can PUT one file to. The key is
+// unique per call, so an upload can never overwrite a document already on file.
+func (d *Documents) Presign(ctx context.Context, vendorID uuid.UUID, kind, contentType string, size int64) (Upload, error) {
+	ext, ok := documentExtensions[contentType]
+	if !ok || size < 1 || size > MaxDocumentBytes {
+		return Upload{}, ErrUnacceptableUpload
+	}
+	decision, err := d.limiter.Allow(ctx, "doc-presign:"+vendorID.String(), presignLimit, presignWindow)
+	if err != nil {
+		return Upload{}, err
+	}
+	if !decision.Allowed {
+		return Upload{}, &UploadLimitError{RetryAfter: decision.RetryAfter}
+	}
+
+	key := keyPrefix(vendorID, kind) + uuid.NewString() + "." + ext
+	url, err := d.bucket.PresignPut(ctx, key, contentType, size, UploadURLTTL)
+	if err != nil {
+		return Upload{}, err
+	}
+	return Upload{Key: key, URL: url}, nil
+}
+
+// Attach records an uploaded file as the store's document of the given kind,
+// replacing any earlier one and sending it back to review.
+func (d *Documents) Attach(ctx context.Context, vendorID uuid.UUID, kind, key string) (dbgen.VendorDocument, error) {
+	// The prefix carries the store id, so a vendor can only ever attach an object
+	// that was signed for their own store. S3 keys are literal strings: "../" in
+	// one does not climb out of the prefix.
+	if !strings.HasPrefix(key, keyPrefix(vendorID, kind)) {
+		return dbgen.VendorDocument{}, ErrForeignKey
+	}
+	obj, err := d.bucket.Head(ctx, key)
+	if errors.Is(err, storage.ErrNotFound) {
+		return dbgen.VendorDocument{}, ErrNotUploaded
+	}
+	if err != nil {
+		return dbgen.VendorDocument{}, err
+	}
+	if _, ok := documentExtensions[obj.ContentType]; !ok || obj.Size < 1 || obj.Size > MaxDocumentBytes {
+		return dbgen.VendorDocument{}, ErrUnacceptableUpload
+	}
+
+	row, err := d.queries.UpsertVendorDocument(ctx, dbgen.UpsertVendorDocumentParams{
+		VendorID:    vendorID,
+		Kind:        kind,
+		S3Key:       key,
+		ContentType: obj.ContentType,
+		SizeBytes:   int32(obj.Size), //nolint:gosec // bounded by MaxDocumentBytes above
+	})
+	if err != nil {
+		return dbgen.VendorDocument{}, fmt.Errorf("vendors: record document: %w", err)
+	}
+	if row.ReplacedKey != "" {
+		// The row no longer points at the old file. If this delete fails the file
+		// is unreachable through the API; it only costs storage.
+		if err := d.bucket.Delete(ctx, row.ReplacedKey); err != nil {
+			d.log.Warn("replaced document was not deleted",
+				zap.String("vendor_id", vendorID.String()),
+				zap.String("document_id", row.VendorDocument.ID.String()),
+				zap.Error(err),
+			)
+		}
+	}
+	return row.VendorDocument, nil
+}
+
+// ForAdmin returns the store's documents, each with a link that works for
+// DownloadURLTTL.
+func (d *Documents) ForAdmin(ctx context.Context, vendorID uuid.UUID) ([]AdminDocument, error) {
+	rows, err := d.queries.ListVendorDocuments(ctx, vendorID)
+	if err != nil {
+		return nil, fmt.Errorf("vendors: list documents: %w", err)
+	}
+	docs := make([]AdminDocument, 0, len(rows))
+	for _, row := range rows {
+		url, err := d.bucket.PresignGet(ctx, row.S3Key, DownloadURLTTL)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, AdminDocument{Document: row, URL: url})
+	}
+	return docs, nil
+}
+
+// DocumentResponse is the JSON view of a KYC document. The object key is never
+// part of it: the bucket is private and the key is of no use to a client.
+type DocumentResponse struct {
+	ID          uuid.UUID `json:"id"`
+	Kind        string    `json:"kind"`
+	ContentType string    `json:"content_type"`
+	SizeBytes   int32     `json:"size_bytes"`
+	Status      string    `json:"status"`
+	UploadedAt  time.Time `json:"uploaded_at"`
+}
+
+// NewDocumentResponse converts a database row to its JSON view.
+func NewDocumentResponse(d dbgen.VendorDocument) DocumentResponse {
+	return DocumentResponse{
+		ID: d.ID, Kind: d.Kind, ContentType: d.ContentType,
+		SizeBytes: d.SizeBytes, Status: d.Status, UploadedAt: d.CreatedAt,
+	}
+}
+
+type presignBody struct {
+	Kind        string `json:"kind" validate:"required,oneof=trade_license fssai gst bank_proof id_proof"`
+	ContentType string `json:"content_type" validate:"required,oneof=application/pdf image/jpeg image/png"`
+	SizeBytes   int64  `json:"size_bytes" validate:"required,min=1,max=10485760"`
+}
+
+type presignResponse struct {
+	Key       string            `json:"key"`
+	UploadURL string            `json:"upload_url"`
+	Method    string            `json:"method"`
+	Headers   map[string]string `json:"headers"`
+	ExpiresIn int               `json:"expires_in"`
+}
+
+// PresignDocument handles POST /v1/vendor/documents/presign. It runs behind
+// RequireStore.
+func (h *Handler) PresignDocument(w http.ResponseWriter, r *http.Request) {
+	store, _ := StoreFrom(r.Context())
+	var body presignBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	upload, err := h.docs.Presign(r.Context(), store.ID, body.Kind, body.ContentType, body.SizeBytes)
+	var limited *UploadLimitError
+	switch {
+	case errors.As(err, &limited):
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limited.RetryAfter.Seconds()))))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, "rate_limited", "too many uploads; try again later")
+	case err != nil:
+		h.internal(w, r, "presign document", err)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, presignResponse{
+			Key:       upload.Key,
+			UploadURL: upload.URL,
+			Method:    http.MethodPut,
+			Headers:   map[string]string{"Content-Type": body.ContentType},
+			ExpiresIn: int(UploadURLTTL.Seconds()),
+		})
+	}
+}
+
+type attachBody struct {
+	Kind string `json:"kind" validate:"required,oneof=trade_license fssai gst bank_proof id_proof"`
+	Key  string `json:"key" validate:"required,max=200"`
+}
+
+// AttachDocument handles POST /v1/vendor/documents. It runs behind RequireStore.
+func (h *Handler) AttachDocument(w http.ResponseWriter, r *http.Request) {
+	store, _ := StoreFrom(r.Context())
+	var body attachBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	doc, err := h.docs.Attach(r.Context(), store.ID, body.Kind, body.Key)
+	switch {
+	case errors.Is(err, ErrForeignKey):
+		h.invalidField(w, r, "key", "is not an upload issued for this store and document kind")
+	case errors.Is(err, ErrNotUploaded):
+		h.invalidField(w, r, "key", "has no uploaded file; upload it to upload_url first")
+	case errors.Is(err, ErrUnacceptableUpload):
+		h.invalidField(w, r, "key", "is not a PDF, JPEG or PNG of at most 10 MB")
+	case err != nil:
+		h.internal(w, r, "attach document", err)
+	default:
+		httpx.WriteJSON(w, http.StatusCreated, NewDocumentResponse(doc))
+	}
+}
+
+func (h *Handler) invalidField(w http.ResponseWriter, r *http.Request, field, message string) {
+	httpx.WriteJSON(w, http.StatusUnprocessableEntity, httpx.ErrorBody{Error: httpx.ErrorDetail{
+		Code:      "validation_failed",
+		Message:   "one or more fields are invalid",
+		RequestID: httpx.RequestIDFrom(r.Context()),
+		Fields:    map[string]string{field: message},
+	}})
+}

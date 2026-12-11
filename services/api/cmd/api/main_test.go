@@ -46,8 +46,8 @@ func probeRouter(checks map[string]httpx.Check) http.Handler {
 		webOrigin: testOrigin,
 		tokens:    tokens,
 		auth:      auth.NewHandler(nil, zap.NewNop(), false, 0),
-		vendors:   vendors.NewHandler(nil, zap.NewNop()),
-		admin:     admin.NewHandler(nil, zap.NewNop()),
+		vendors:   vendors.NewHandler(nil, nil, zap.NewNop()),
+		admin:     admin.NewHandler(nil, nil, zap.NewNop()),
 	})
 }
 

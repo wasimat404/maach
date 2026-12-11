@@ -25,6 +25,7 @@ import (
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/platform/storage"
 	"maach/services/api/internal/vendors"
 )
 
@@ -93,11 +94,18 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	kyc, err := storage.Open(ctx, storage.Options{Region: cfg.AWSRegion, Bucket: cfg.KYCBucket, Endpoint: cfg.S3Endpoint})
+	if err != nil {
+		return err
+	}
+	limiter := redis.NewLimiter(rdb)
+	documents := vendors.NewDocuments(pool, kyc, limiter, log)
+
 	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
 		pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(cfg.AuthSecret, "otp"), auth.OTPTTL),
-		redis.NewLimiter(rdb),
+		limiter,
 		newOTPSender(cfg),
 		tokens,
 		log,
@@ -112,8 +120,8 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		webOrigin: cfg.WebOrigin,
 		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
-		vendors:   vendors.NewHandler(vendors.NewService(pool), log),
-		admin:     admin.NewHandler(pool, log),
+		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
+		admin:     admin.NewHandler(pool, documents, log),
 	})
 
 	srv := &http.Server{

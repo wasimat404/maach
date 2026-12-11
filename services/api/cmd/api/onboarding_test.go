@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
@@ -45,6 +46,7 @@ type app struct {
 	t     *testing.T
 	pool  *pgxpool.Pool
 	inbox *smsInbox
+	logs  *observer.ObservedLogs
 	h     http.Handler
 }
 
@@ -52,25 +54,29 @@ func newApp(t *testing.T) *app {
 	t.Helper()
 	pool := dbtest.NewMigratedPool(t)
 	rdb := dbtest.NewRedis(t)
-	log := zap.NewNop()
+	core, logs := observer.New(zap.InfoLevel)
+	log := zap.New(core)
 	inbox := &smsInbox{}
 	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
+	limiter := redis.NewLimiter(rdb)
 	authSvc := auth.NewService(pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), auth.OTPTTL),
-		redis.NewLimiter(rdb), inbox, tokens, log)
+		limiter, inbox, tokens, log)
+	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
 
-	return &app{t: t, pool: pool, inbox: inbox, h: newRouter(routerDeps{
+	return &app{t: t, pool: pool, inbox: inbox, logs: logs, h: newRouter(routerDeps{
 		log:       log,
 		webOrigin: testOrigin,
 		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, true, 0),
-		vendors:   vendors.NewHandler(vendors.NewService(pool), log),
-		admin:     admin.NewHandler(pool, log),
+		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
+		admin:     admin.NewHandler(pool, documents, log),
 	})}
 }
 
 type result struct {
 	status int
+	header http.Header
 	raw    []byte
 }
 
@@ -104,7 +110,7 @@ func (a *app) call(method, path, token string, body any) result {
 	}
 	rec := httptest.NewRecorder()
 	a.h.ServeHTTP(rec, req)
-	return result{status: rec.Code, raw: rec.Body.Bytes()}
+	return result{status: rec.Code, header: rec.Header(), raw: rec.Body.Bytes()}
 }
 
 // signIn performs the real OTP flow and returns an access token.
