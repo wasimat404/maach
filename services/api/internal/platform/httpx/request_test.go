@@ -1,0 +1,157 @@
+package httpx_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"go.uber.org/zap"
+
+	"maach/services/api/internal/platform/httpx"
+)
+
+type bindTarget struct {
+	Phone   string `json:"phone" validate:"required,in_mobile"`
+	Pincode string `json:"pincode" validate:"omitempty,pincode"`
+	Code    string `json:"code" validate:"omitempty,len=6,numeric"`
+	Role    string `json:"role" validate:"omitempty,oneof=customer vendor"`
+}
+
+func bind(t *testing.T, body string) (*httptest.ResponseRecorder, bindTarget, bool) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	var dst bindTarget
+	ok := httpx.Bind(rec, req, &dst)
+	return rec, dst, ok
+}
+
+func TestBind(t *testing.T) {
+	t.Run("valid body", func(t *testing.T) {
+		rec, dst, ok := bind(t, `{"phone":"+919830012345","pincode":"700019","code":"123456","role":"vendor"}`)
+		if !ok {
+			t.Fatalf("Bind rejected a valid body: %d %s", rec.Code, rec.Body)
+		}
+		if dst.Phone != "+919830012345" || dst.Pincode != "700019" || dst.Code != "123456" || dst.Role != "vendor" {
+			t.Fatalf("dst = %+v", dst)
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("Bind wrote a response on success: %s", rec.Body)
+		}
+	})
+
+	malformed := []struct {
+		name, body string
+		status     int
+		code       string
+	}{
+		{"not json", `phone=1`, http.StatusBadRequest, "invalid_json"},
+		{"empty body", ``, http.StatusBadRequest, "invalid_json"},
+		{"unknown field", `{"phone":"+919830012345","admin":true}`, http.StatusBadRequest, "invalid_json"},
+		{"wrong type", `{"phone":9830012345}`, http.StatusBadRequest, "invalid_json"},
+		{"trailing data", `{"phone":"+919830012345"}{"phone":"x"}`, http.StatusBadRequest, "invalid_json"},
+		{"too large", `{"phone":"` + strings.Repeat("9", 1<<20) + `"}`, http.StatusRequestEntityTooLarge, "body_too_large"},
+	}
+	for _, tt := range malformed {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, _, ok := bind(t, tt.body)
+			if ok {
+				t.Fatal("Bind accepted the body")
+			}
+			body := decode[httpx.ErrorBody](t, rec)
+			if rec.Code != tt.status || body.Error.Code != tt.code {
+				t.Fatalf("got %d %q, want %d %q", rec.Code, body.Error.Code, tt.status, tt.code)
+			}
+		})
+	}
+
+	t.Run("validation errors are reported per JSON field", func(t *testing.T) {
+		rec, _, ok := bind(t, `{"phone":"9830012345","pincode":"0700019","code":"12a","role":"admin"}`)
+		if ok {
+			t.Fatal("Bind accepted an invalid body")
+		}
+		body := decode[httpx.ErrorBody](t, rec)
+		if rec.Code != http.StatusUnprocessableEntity || body.Error.Code != "validation_failed" {
+			t.Fatalf("got %d %q", rec.Code, body.Error.Code)
+		}
+		want := map[string]string{
+			"phone":   "+91XXXXXXXXXX",
+			"pincode": "6-digit",
+			"code":    "exactly 6",
+			"role":    "customer, vendor",
+		}
+		for field, fragment := range want {
+			if !strings.Contains(body.Error.Fields[field], fragment) {
+				t.Errorf("fields[%s] = %q, want it to mention %q", field, body.Error.Fields[field], fragment)
+			}
+		}
+	})
+
+	t.Run("required fields", func(t *testing.T) {
+		rec, _, _ := bind(t, `{}`)
+		body := decode[httpx.ErrorBody](t, rec)
+		if body.Error.Fields["phone"] != "is required" {
+			t.Fatalf("fields = %v", body.Error.Fields)
+		}
+	})
+
+	for _, phone := range []string{"+915830012345", "+91983001234", "+9198300123456", "+14155550100", " +919830012345"} {
+		t.Run("rejects phone "+phone, func(t *testing.T) {
+			if _, _, ok := bind(t, `{"phone":"`+phone+`"}`); ok {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	tests := []struct {
+		name   string
+		remote string
+		xff    []string
+		hops   int
+		want   string
+	}{
+		{"no proxies: header is ignored", "203.0.113.7:4321", []string{"1.2.3.4"}, 0, "203.0.113.7"},
+		{"one proxy: rightmost entry", "10.0.0.2:80", []string{"198.51.100.9"}, 1, "198.51.100.9"},
+		{"one proxy: a forged left entry is skipped", "10.0.0.2:80", []string{"6.6.6.6, 198.51.100.9"}, 1, "198.51.100.9"},
+		{"two proxies", "10.0.0.2:80", []string{"6.6.6.6, 198.51.100.9, 10.0.0.1"}, 2, "198.51.100.9"},
+		{"split across header lines", "10.0.0.2:80", []string{"6.6.6.6", "198.51.100.9"}, 1, "198.51.100.9"},
+		{"missing header falls back to the peer", "10.0.0.2:80", nil, 1, "10.0.0.2"},
+		{"garbage falls back to the peer", "10.0.0.2:80", []string{"not-an-ip"}, 1, "10.0.0.2"},
+		{"ipv6 peer", "[2001:db8::1]:443", nil, 0, "2001:db8::1"},
+		{"ipv4-mapped ipv6 is unmapped", "[::ffff:203.0.113.7]:443", nil, 0, "203.0.113.7"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = tt.remote
+			for _, v := range tt.xff {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			if got := httpx.ClientIP(req, tt.hops).String(); got != tt.want {
+				t.Fatalf("ClientIP = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAddLogFieldAppearsInAccessLog(t *testing.T) {
+	log, logs := observedLogger()
+	r := newTestRouter(log)
+	r.Get("/whoami", func(w http.ResponseWriter, r *http.Request) {
+		httpx.AddLogField(r.Context(), "user_id", "user-123")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/whoami", nil))
+
+	entries := logs.FilterMessage("http request").All()
+	if len(entries) != 1 || entries[0].ContextMap()["user_id"] != "user-123" {
+		t.Fatalf("access log = %v", entries)
+	}
+
+	// Outside a request it is a no-op rather than a panic.
+	httpx.AddLogField(httptest.NewRequest(http.MethodGet, "/", nil).Context(), "user_id", "x")
+	_ = zap.NewNop()
+}
