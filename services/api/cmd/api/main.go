@@ -1,5 +1,6 @@
 // Command api is the MAACH HTTP API. Run without arguments it serves; run as
-// `api migrate up|down|status` it manages the schema with the embedded migrations.
+// `api migrate up|down|status` it manages the schema with the embedded migrations,
+// and `api grant-admin +91XXXXXXXXXX` bootstraps an administrator.
 package main
 
 import (
@@ -9,18 +10,22 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"syscall"
 	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
+	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/notify"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/vendors"
 )
 
 const shutdownTimeout = 15 * time.Second
@@ -51,8 +56,10 @@ func run(args []string) error {
 		return serve(ctx, cfg, log)
 	case args[0] == "migrate":
 		return migrate(ctx, cfg, log, args[1:])
+	case args[0] == "grant-admin":
+		return grantAdmin(ctx, cfg, log, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status | grant-admin +91XXXXXXXXXX])", args[0])
 	}
 }
 
@@ -86,12 +93,13 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
 		pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(cfg.AuthSecret, "otp"), auth.OTPTTL),
 		redis.NewLimiter(rdb),
 		newOTPSender(cfg),
-		auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL),
+		tokens,
 		log,
 	)
 
@@ -102,7 +110,10 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 			"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		},
 		webOrigin: cfg.WebOrigin,
+		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
+		vendors:   vendors.NewHandler(vendors.NewService(pool), log),
+		admin:     admin.NewHandler(pool, log),
 	})
 
 	srv := &http.Server{
@@ -135,6 +146,29 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
+	return nil
+}
+
+var adminPhone = regexp.MustCompile(`^\+91[6-9][0-9]{9}$`)
+
+// grantAdmin makes the user with the given phone an administrator, creating the
+// user if needed. There is no API for this on purpose: the first admin has to
+// come from someone with database access, and so does every later one.
+func grantAdmin(ctx context.Context, cfg config.Config, log *zap.Logger, args []string) error {
+	if len(args) != 1 || !adminPhone.MatchString(args[0]) {
+		return errors.New("usage: api grant-admin +91XXXXXXXXXX")
+	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	id, err := dbgen.New(pool).GrantAdmin(ctx, &args[0])
+	if err != nil {
+		return fmt.Errorf("grant admin: %w", err)
+	}
+	log.Info("admin granted", zap.String("user_id", id.String()))
 	return nil
 }
 

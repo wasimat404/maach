@@ -22,6 +22,8 @@ export AUTH_SECRET ?= dev-only-secret-never-use-outside-local-development
 # Sign-in codes go to the local mail catcher (http://localhost:8025) instead of SMS.
 export SMS_PROVIDER ?= smtp
 export SMTP_ADDR ?= localhost:1025
+# The local admin account created by `make seed`.
+SEED_ADMIN_PHONE ?= +919000000001
 # Integration tests create and drop their own databases on this server and use a
 # separate Redis database index.
 export TEST_DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
@@ -37,10 +39,11 @@ help: ## List targets
 # --- local stack -------------------------------------------------------------
 
 .PHONY: up
-up: ## Start Postgres, Redis, LocalStack and the mail catcher, then migrate
+up: ## Start Postgres, Redis, LocalStack and the mail catcher, then migrate and seed
 	$(COMPOSE) up -d
 	COMPOSE="$(COMPOSE)" ./scripts/wait-for-stack.sh
 	$(MAKE) migrate
+	$(MAKE) seed
 
 .PHONY: down
 down: ## Stop the local stack (data volumes are kept)
@@ -63,6 +66,10 @@ migrate: ## Apply pending migrations
 .PHONY: migrate-down
 migrate-down: ## Roll back the most recent migration
 	cd $(API_DIR) && go run ./cmd/api migrate down
+
+.PHONY: seed
+seed: ## Local seed data: an admin who signs in with SEED_ADMIN_PHONE (code arrives at http://localhost:8025)
+	cd $(API_DIR) && go run ./cmd/api grant-admin $(SEED_ADMIN_PHONE)
 
 .PHONY: sqlc
 sqlc: ## Regenerate internal/dbgen from queries/ and migrations/

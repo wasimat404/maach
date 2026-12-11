@@ -7,8 +7,10 @@ import (
 	"github.com/go-chi/cors"
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/platform/httpx"
+	"maach/services/api/internal/vendors"
 )
 
 // routerDeps is everything the HTTP surface is assembled from.
@@ -16,7 +18,10 @@ type routerDeps struct {
 	log       *zap.Logger
 	readiness map[string]httpx.Check
 	webOrigin string
+	tokens    *auth.Tokens
 	auth      *auth.Handler
+	vendors   *vendors.Handler
+	admin     *admin.Handler
 }
 
 // newRouter assembles the HTTP surface: probes at the root, the API under /v1.
@@ -44,6 +49,21 @@ func newRouter(d routerDeps) http.Handler {
 			MaxAge:           600,
 		}))
 		r.Mount("/auth", d.auth.Routes())
+
+		r.Route("/vendor", func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleVendor))
+			r.Post("/register", d.vendors.Register)
+			// Everything below acts on the caller's own store and nothing else.
+			r.Group(func(r chi.Router) {
+				r.Use(d.vendors.RequireStore)
+				r.Get("/profile", d.vendors.Profile)
+			})
+		})
+
+		r.Route("/admin", func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleAdmin))
+			r.Mount("/", d.admin.Routes())
+		})
 	})
 
 	return r

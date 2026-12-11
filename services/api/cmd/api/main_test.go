@@ -12,12 +12,14 @@ import (
 
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/vendors"
 )
 
 func get(t *testing.T, h http.Handler, method, path string) (*httptest.ResponseRecorder, map[string]any) {
@@ -37,15 +39,22 @@ func get(t *testing.T, h http.Handler, method, path string) (*httptest.ResponseR
 // probeRouter builds the router with stub readiness checks. The auth handler has
 // no service behind it, which is fine for tests that never reach /v1/auth.
 func probeRouter(checks map[string]httpx.Check) http.Handler {
+	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
 	return newRouter(routerDeps{
 		log:       zap.NewNop(),
 		readiness: checks,
 		webOrigin: testOrigin,
+		tokens:    tokens,
 		auth:      auth.NewHandler(nil, zap.NewNop(), false, 0),
+		vendors:   vendors.NewHandler(nil, zap.NewNop()),
+		admin:     admin.NewHandler(nil, zap.NewNop()),
 	})
 }
 
-const testOrigin = "https://app.maach.test"
+const (
+	testOrigin = "https://app.maach.test"
+	testSecret = "test-secret-test-secret-test-secret-0123"
+)
 
 func TestRouterProbes(t *testing.T) {
 	ok := func(context.Context) error { return nil }
