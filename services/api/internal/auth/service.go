@@ -1,0 +1,277 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
+
+	"maach/services/api/internal/dbgen"
+	"maach/services/api/internal/notify"
+	"maach/services/api/internal/platform/redis"
+)
+
+// OTP request limits from handoff section 6.
+const (
+	otpRequestsPerPhone = 5
+	otpRequestsPerIP    = 20
+	otpRequestWindow    = time.Hour
+
+	// refreshReuseGrace separates two tabs refreshing at the same moment (benign)
+	// from a stolen token being replayed later (revoke everything).
+	refreshReuseGrace = 10 * time.Second
+)
+
+var (
+	// ErrDeliveryFailed means the SMS provider did not accept the message.
+	ErrDeliveryFailed = errors.New("auth: could not deliver the code")
+	// ErrAccountSuspended means the user exists but may not sign in.
+	ErrAccountSuspended = errors.New("auth: account suspended")
+	// ErrInvalidRefreshToken covers unknown, expired, rotated and revoked tokens.
+	ErrInvalidRefreshToken = errors.New("auth: invalid refresh token")
+)
+
+// RateLimitedError reports that an OTP request exceeded a limit.
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("auth: rate limited, retry after %s", e.RetryAfter.Round(time.Second))
+}
+
+// SessionMeta is recorded on each session for the user's device list and audits.
+type SessionMeta struct {
+	UserAgent string
+	IP        netip.Addr
+}
+
+// Login is the result of a successful sign-in or refresh.
+type Login struct {
+	User             dbgen.User
+	AccessToken      string
+	AccessExpiresIn  time.Duration
+	RefreshToken     string
+	RefreshExpiresAt time.Time
+}
+
+// Service implements the sign-in flows.
+type Service struct {
+	pool    *pgxpool.Pool
+	queries *dbgen.Queries
+	otp     *OTPStore
+	limiter *redis.Limiter
+	sms     notify.OTPSender
+	tokens  *Tokens
+	log     *zap.Logger
+}
+
+// NewService wires the sign-in flows to their dependencies.
+func NewService(pool *pgxpool.Pool, otp *OTPStore, limiter *redis.Limiter, sms notify.OTPSender, tokens *Tokens, log *zap.Logger) *Service {
+	return &Service{
+		pool:    pool,
+		queries: dbgen.New(pool),
+		otp:     otp,
+		limiter: limiter,
+		sms:     sms,
+		tokens:  tokens,
+		log:     log,
+	}
+}
+
+// RequestOTP sends a sign-in code to phone. It behaves identically whether or
+// not the number already has an account.
+func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr) error {
+	if ip.IsValid() {
+		if err := s.allow(ctx, "otp:ip:"+ip.String(), otpRequestsPerIP); err != nil {
+			return err
+		}
+	}
+	if err := s.allow(ctx, "otp:phone:"+phone, otpRequestsPerPhone); err != nil {
+		return err
+	}
+
+	code, err := s.otp.Issue(ctx, phone)
+	if err != nil {
+		return err
+	}
+	if err := s.sms.SendOTP(ctx, phone, code); err != nil {
+		// Neither the phone number nor the code goes to the log.
+		s.log.Error("otp delivery failed", zap.Error(err))
+		if discardErr := s.otp.Discard(ctx, phone); discardErr != nil {
+			s.log.Error("otp discard failed", zap.Error(discardErr))
+		}
+		return ErrDeliveryFailed
+	}
+	return nil
+}
+
+func (s *Service) allow(ctx context.Context, key string, limit int) error {
+	decision, err := s.limiter.Allow(ctx, key, limit, otpRequestWindow)
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return &RateLimitedError{RetryAfter: decision.RetryAfter}
+	}
+	return nil
+}
+
+// VerifyOTP completes a phone sign-in, creating the user on first login.
+// role is RoleCustomer or RoleVendor; it sets the role of a new user and upgrades
+// an existing customer who signs in through the vendor app.
+func (s *Service) VerifyOTP(ctx context.Context, phone, code, role string, meta SessionMeta) (Login, error) {
+	if role != RoleCustomer && role != RoleVendor {
+		return Login{}, fmt.Errorf("auth: role %q cannot be self-assigned", role)
+	}
+	if err := s.otp.Verify(ctx, phone, code); err != nil {
+		return Login{}, err
+	}
+
+	var login Login
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		user, err := q.UpsertUserByPhone(ctx, dbgen.UpsertUserByPhoneParams{Phone: &phone, Role: role})
+		if err != nil {
+			return fmt.Errorf("auth: upsert user: %w", err)
+		}
+		if user.Status != "active" {
+			return ErrAccountSuspended
+		}
+		login, err = s.startSession(ctx, q, user, meta)
+		return err
+	})
+	if err != nil {
+		return Login{}, err
+	}
+	return login, nil
+}
+
+// Refresh exchanges a refresh token for a new access token and a new refresh
+// token. The old token stops working immediately.
+func (s *Service) Refresh(ctx context.Context, refreshToken string, meta SessionMeta) (Login, error) {
+	if refreshToken == "" {
+		return Login{}, ErrInvalidRefreshToken
+	}
+	hash := hashRefreshToken(refreshToken)
+
+	var (
+		login     Login
+		suspended bool
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		old, err := q.RotateSession(ctx, hash)
+		if err != nil {
+			return err
+		}
+		user, err := q.GetUserByID(ctx, old.UserID)
+		if err != nil {
+			return fmt.Errorf("auth: load user: %w", err)
+		}
+		if user.Status != "active" {
+			// Commit the revocation, issue nothing.
+			suspended = true
+			return nil
+		}
+		login, err = s.startSession(ctx, q, user, meta)
+		return err
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Login{}, s.rejectRefresh(ctx, hash)
+	case err != nil:
+		return Login{}, fmt.Errorf("auth: refresh: %w", err)
+	case suspended:
+		return Login{}, ErrAccountSuspended
+	}
+	return login, nil
+}
+
+// rejectRefresh decides why a token could not be rotated. A token that was
+// rotated a while ago and shows up again has been copied: every session of that
+// user is revoked so the thief's descendant tokens die too.
+func (s *Service) rejectRefresh(ctx context.Context, hash string) error {
+	session, err := s.queries.GetSessionByTokenHash(ctx, dbgen.GetSessionByTokenHashParams{
+		RefreshTokenHash: hash,
+		GraceSeconds:     refreshReuseGrace.Seconds(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidRefreshToken
+	}
+	if err != nil {
+		return fmt.Errorf("auth: load session: %w", err)
+	}
+	if session.ReuseDetected {
+		revoked, err := s.queries.RevokeUserSessions(ctx, session.UserID)
+		if err != nil {
+			return fmt.Errorf("auth: revoke sessions: %w", err)
+		}
+		s.log.Warn("refresh token reuse detected; all sessions revoked",
+			zap.String("user_id", session.UserID.String()),
+			zap.Int64("sessions_revoked", revoked),
+		)
+	}
+	return ErrInvalidRefreshToken
+}
+
+// Logout ends the session that owns refreshToken. Unknown tokens are ignored.
+// Access tokens already issued for the session stay valid until they expire
+// (at most AccessTTL); that is the cost of not hitting the database per request.
+func (s *Service) Logout(ctx context.Context, refreshToken string) error {
+	if refreshToken == "" {
+		return nil
+	}
+	if _, err := s.queries.DeleteSessionByTokenHash(ctx, hashRefreshToken(refreshToken)); err != nil {
+		return fmt.Errorf("auth: logout: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) startSession(ctx context.Context, q *dbgen.Queries, user dbgen.User, meta SessionMeta) (Login, error) {
+	refreshToken, hash, err := newRefreshToken()
+	if err != nil {
+		return Login{}, err
+	}
+	expiresAt := time.Now().Add(RefreshTTL)
+
+	params := dbgen.CreateSessionParams{
+		UserID:           user.ID,
+		RefreshTokenHash: hash,
+		ExpiresAt:        expiresAt,
+	}
+	if ua := truncate(meta.UserAgent, 255); ua != "" {
+		params.UserAgent = &ua
+	}
+	if meta.IP.IsValid() {
+		params.Ip = &meta.IP
+	}
+	sessionID, err := q.CreateSession(ctx, params)
+	if err != nil {
+		return Login{}, fmt.Errorf("auth: create session: %w", err)
+	}
+
+	access, expiresIn, err := s.tokens.IssueAccess(user.ID, user.Role, sessionID)
+	if err != nil {
+		return Login{}, err
+	}
+	return Login{
+		User:             user,
+		AccessToken:      access,
+		AccessExpiresIn:  expiresIn,
+		RefreshToken:     refreshToken,
+		RefreshExpiresAt: expiresAt,
+	}, nil
+}
+
+func truncate(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return s[:limit]
+}
