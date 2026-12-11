@@ -86,3 +86,17 @@ type Vendor struct {
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 }
+
+type VendorDocument struct {
+	ID          uuid.UUID
+	VendorID    uuid.UUID
+	Kind        string
+	S3Key       string
+	ContentType string
+	SizeBytes   int32
+	Status      string
+	ReviewedBy  uuid.NullUUID
+	ReviewedAt  *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
