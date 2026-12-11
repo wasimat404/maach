@@ -22,6 +22,8 @@ export AUTH_SECRET ?= dev-only-secret-never-use-outside-local-development
 # Sign-in codes go to the local mail catcher (http://localhost:8025) instead of SMS.
 export SMS_PROVIDER ?= smtp
 export SMTP_ADDR ?= localhost:1025
+# Where the web app reaches the API.
+export NEXT_PUBLIC_API_URL ?= http://localhost:8080
 # KYC documents go to LocalStack. It only accepts presigned URLs signed with the
 # credentials "test", so these override whatever AWS identity the shell carries.
 export AWS_REGION ?= ap-south-1
