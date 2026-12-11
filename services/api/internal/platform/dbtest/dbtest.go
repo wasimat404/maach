@@ -1,5 +1,5 @@
-// Package dbtest provisions throwaway Postgres databases and Redis URLs for
-// integration tests. Tests run against the real services, never fakes.
+// Package dbtest provisions throwaway Postgres databases, Redis URLs and S3
+// buckets for integration tests. Tests run against the real services, never fakes.
 package dbtest
 
 import (
@@ -14,12 +14,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/platform/storage"
 )
 
 // NewDatabase creates an empty database on the server named by TEST_DATABASE_URL
@@ -129,11 +134,63 @@ func RandomIP(t *testing.T) netip.Addr {
 	return netip.AddrFrom4([4]byte{10, b[0], b[1], b[2]})
 }
 
+// NewBucket creates a throwaway private bucket on the S3 endpoint in
+// TEST_S3_ENDPOINT (LocalStack) and returns a handle on it. Credentials come
+// from the environment, as they do for the API itself.
+func NewBucket(t *testing.T) *storage.Bucket {
+	t.Helper()
+	endpoint := requireEnv(t, "TEST_S3_ENDPOINT")
+	name := "maach-test-" + randomHex(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(TestRegion))
+	if err != nil {
+		t.Fatalf("dbtest: aws config: %v", err)
+	}
+	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(endpoint)
+		o.UsePathStyle = true
+	})
+	if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{
+		Bucket:                    aws.String(name),
+		CreateBucketConfiguration: &types.CreateBucketConfiguration{LocationConstraint: types.BucketLocationConstraint(TestRegion)},
+	}); err != nil {
+		t.Fatalf("dbtest: create bucket (is LocalStack running, and are AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY set to \"test\"?): %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		listed, err := client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(name)})
+		if err != nil {
+			t.Errorf("dbtest: list bucket %s: %v", name, err)
+			return
+		}
+		for _, obj := range listed.Contents {
+			if _, err := client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(name), Key: obj.Key}); err != nil {
+				t.Errorf("dbtest: delete %s: %v", aws.ToString(obj.Key), err)
+			}
+		}
+		if _, err := client.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(name)}); err != nil {
+			t.Errorf("dbtest: delete bucket %s: %v", name, err)
+		}
+	})
+
+	bucket, err := storage.Open(ctx, storage.Options{Region: TestRegion, Bucket: name, Endpoint: endpoint})
+	if err != nil {
+		t.Fatalf("dbtest: open bucket: %v", err)
+	}
+	return bucket
+}
+
 // RedisURL returns TEST_REDIS_URL under the same rules as NewDatabase.
 func RedisURL(t *testing.T) string {
 	t.Helper()
 	return requireEnv(t, "TEST_REDIS_URL")
 }
+
+// TestRegion is the AWS region test buckets are created in.
+const TestRegion = "ap-south-1"
 
 func requireEnv(t *testing.T, key string) string {
 	t.Helper()
@@ -144,7 +201,7 @@ func requireEnv(t *testing.T, key string) string {
 	if testing.Short() {
 		t.Skipf("%s is not set; skipping integration test in -short mode", key)
 	}
-	t.Fatalf("%s is not set; run `make test` (starts Postgres and Redis) or pass -short to run unit tests only", key)
+	t.Fatalf("%s is not set; run `make test` (starts Postgres, Redis and LocalStack) or pass -short to run unit tests only", key)
 	return ""
 }
 
