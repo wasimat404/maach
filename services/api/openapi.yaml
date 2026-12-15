@@ -1193,6 +1193,9 @@ paths:
       operationId: listMyOrders
       summary: The caller's orders, newest first
       parameters:
+        - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/OrderMadeFrom"
+        - $ref: "#/components/parameters/OrderMadeTo"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -1370,6 +1373,8 @@ paths:
       summary: The store's orders, newest first
       parameters:
         - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/OrderMadeFrom"
+        - $ref: "#/components/parameters/OrderMadeTo"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -1521,6 +1526,8 @@ paths:
       summary: Orders across the platform, newest first
       parameters:
         - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/OrderMadeFrom"
+        - $ref: "#/components/parameters/OrderMadeTo"
         - name: vendor_id
           in: query
           description: Only this store's orders.
@@ -1609,8 +1616,27 @@ components:
     OrderStatusFilter:
       name: status
       in: query
-      description: Only orders in this status.
-      schema: { $ref: "#/components/schemas/OrderStatus" }
+      description: |
+        Only orders in one of these statuses, separated by commas:
+        `status=delivered,declined,cancelled` is an order history. Repeating
+        the parameter does the same.
+      style: form
+      explode: false
+      schema:
+        type: array
+        items: { $ref: "#/components/schemas/OrderStatus" }
+    OrderMadeFrom:
+      name: from
+      in: query
+      description: Only orders made on or after this day. A day is a day in India.
+      schema: { type: string, format: date }
+      example: "2026-12-01"
+    OrderMadeTo:
+      name: to
+      in: query
+      description: Only orders made on or before this day, the whole of it. Not earlier than `from`.
+      schema: { type: string, format: date }
+      example: "2026-12-15"
     IdempotencyKey:
       name: Idempotency-Key
       in: header

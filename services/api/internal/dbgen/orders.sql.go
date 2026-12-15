@@ -500,17 +500,21 @@ func (q *Queries) ListOrdersAwaitingVendor(ctx context.Context, arg ListOrdersAw
 const listOrdersForAdmin = `-- name: ListOrdersForAdmin :many
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
   FROM orders
- WHERE ($1::text IS NULL OR status = $1::text)
-   AND ($2::uuid IS NULL OR vendor_id = $2::uuid)
-   AND ($3::timestamptz IS NULL
-        OR (created_at, id) < ($3::timestamptz, $4::uuid))
+ WHERE ($1::uuid IS NULL OR vendor_id = $1::uuid)
+   AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
+   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
+   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+   AND ($5::timestamptz IS NULL
+        OR (created_at, id) < ($5::timestamptz, $6::uuid))
  ORDER BY created_at DESC, id DESC
- LIMIT $5
+ LIMIT $7
 `
 
 type ListOrdersForAdminParams struct {
-	Status          *string
 	VendorID        uuid.NullUUID
+	Statuses        []string
+	MadeFrom        *time.Time
+	MadeBefore      *time.Time
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -518,8 +522,10 @@ type ListOrdersForAdminParams struct {
 
 func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdminParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrdersForAdmin,
-		arg.Status,
 		arg.VendorID,
+		arg.Statuses,
+		arg.MadeFrom,
+		arg.MadeBefore,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -576,23 +582,34 @@ const listOrdersForCustomer = `-- name: ListOrdersForCustomer :many
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
   FROM orders
  WHERE customer_id = $1
-   AND ($2::timestamptz IS NULL
-        OR (created_at, id) < ($2::timestamptz, $3::uuid))
+   AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
+   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
+   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+   AND ($5::timestamptz IS NULL
+        OR (created_at, id) < ($5::timestamptz, $6::uuid))
  ORDER BY created_at DESC, id DESC
- LIMIT $4
+ LIMIT $7
 `
 
 type ListOrdersForCustomerParams struct {
 	CustomerID      uuid.UUID
+	Statuses        []string
+	MadeFrom        *time.Time
+	MadeBefore      *time.Time
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
 }
 
-// Newest first, keyset-paginated on (created_at, id).
+// Newest first, keyset-paginated on (created_at, id). The three lists take the
+// same optional narrowing: to some statuses, and to orders made from one
+// moment up to another.
 func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCustomerParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrdersForCustomer,
 		arg.CustomerID,
+		arg.Statuses,
+		arg.MadeFrom,
+		arg.MadeBefore,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -649,16 +666,20 @@ const listOrdersForVendor = `-- name: ListOrdersForVendor :many
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
   FROM orders
  WHERE vendor_id = $1
-   AND ($2::text IS NULL OR status = $2::text)
-   AND ($3::timestamptz IS NULL
-        OR (created_at, id) < ($3::timestamptz, $4::uuid))
+   AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
+   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
+   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+   AND ($5::timestamptz IS NULL
+        OR (created_at, id) < ($5::timestamptz, $6::uuid))
  ORDER BY created_at DESC, id DESC
- LIMIT $5
+ LIMIT $7
 `
 
 type ListOrdersForVendorParams struct {
 	VendorID        uuid.UUID
-	Status          *string
+	Statuses        []string
+	MadeFrom        *time.Time
+	MadeBefore      *time.Time
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -667,7 +688,9 @@ type ListOrdersForVendorParams struct {
 func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVendorParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrdersForVendor,
 		arg.VendorID,
-		arg.Status,
+		arg.Statuses,
+		arg.MadeFrom,
+		arg.MadeBefore,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,

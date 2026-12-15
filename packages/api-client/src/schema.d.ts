@@ -2010,8 +2010,22 @@ export interface components {
         ItemId: string;
         AddressId: string;
         OrderId: string;
-        /** @description Only orders in this status. */
-        OrderStatusFilter: components["schemas"]["OrderStatus"];
+        /**
+         * @description Only orders in one of these statuses, separated by commas:
+         *     `status=delivered,declined,cancelled` is an order history. Repeating
+         *     the parameter does the same.
+         */
+        OrderStatusFilter: components["schemas"]["OrderStatus"][];
+        /**
+         * @description Only orders made on or after this day. A day is a day in India.
+         * @example 2026-12-01
+         */
+        OrderMadeFrom: string;
+        /**
+         * @description Only orders made on or before this day, the whole of it. Not earlier than `from`.
+         * @example 2026-12-15
+         */
+        OrderMadeTo: string;
         /** @description The client's name for this attempt, new for each order. A UUID is the usual choice. */
         IdempotencyKey: string;
         /**
@@ -3265,6 +3279,22 @@ export interface operations {
     listMyOrders: {
         parameters: {
             query?: {
+                /**
+                 * @description Only orders in one of these statuses, separated by commas:
+                 *     `status=delivered,declined,cancelled` is an order history. Repeating
+                 *     the parameter does the same.
+                 */
+                status?: components["parameters"]["OrderStatusFilter"];
+                /**
+                 * @description Only orders made on or after this day. A day is a day in India.
+                 * @example 2026-12-01
+                 */
+                from?: components["parameters"]["OrderMadeFrom"];
+                /**
+                 * @description Only orders made on or before this day, the whole of it. Not earlier than `from`.
+                 * @example 2026-12-15
+                 */
+                to?: components["parameters"]["OrderMadeTo"];
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
@@ -3480,8 +3510,22 @@ export interface operations {
     listStoreOrders: {
         parameters: {
             query?: {
-                /** @description Only orders in this status. */
+                /**
+                 * @description Only orders in one of these statuses, separated by commas:
+                 *     `status=delivered,declined,cancelled` is an order history. Repeating
+                 *     the parameter does the same.
+                 */
                 status?: components["parameters"]["OrderStatusFilter"];
+                /**
+                 * @description Only orders made on or after this day. A day is a day in India.
+                 * @example 2026-12-01
+                 */
+                from?: components["parameters"]["OrderMadeFrom"];
+                /**
+                 * @description Only orders made on or before this day, the whole of it. Not earlier than `from`.
+                 * @example 2026-12-15
+                 */
+                to?: components["parameters"]["OrderMadeTo"];
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
@@ -3654,8 +3698,22 @@ export interface operations {
     adminListOrders: {
         parameters: {
             query?: {
-                /** @description Only orders in this status. */
+                /**
+                 * @description Only orders in one of these statuses, separated by commas:
+                 *     `status=delivered,declined,cancelled` is an order history. Repeating
+                 *     the parameter does the same.
+                 */
                 status?: components["parameters"]["OrderStatusFilter"];
+                /**
+                 * @description Only orders made on or after this day. A day is a day in India.
+                 * @example 2026-12-01
+                 */
+                from?: components["parameters"]["OrderMadeFrom"];
+                /**
+                 * @description Only orders made on or before this day, the whole of it. Not earlier than `from`.
+                 * @example 2026-12-15
+                 */
+                to?: components["parameters"]["OrderMadeTo"];
                 /** @description Only this store's orders. */
                 vendor_id?: string;
                 limit?: components["parameters"]["Limit"];
