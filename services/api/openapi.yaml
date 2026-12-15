@@ -25,6 +25,11 @@ tags:
       be up to 30 seconds behind.
   - name: account
     description: What a signed-in person keeps for themselves. Any role.
+  - name: orders
+    description: |
+      Buying fish. Any signed-in account may order. Every amount is worked out
+      by the server from the store's listings; a request has nowhere to put a
+      price. Cash on delivery is the only payment method for now.
   - name: vendor
     description: The signed-in vendor's own store. Requires role `vendor`.
   - name: inventory
@@ -991,6 +996,371 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/cart/price:
+    post:
+      tags: [orders]
+      operationId: priceCart
+      summary: What a cart would cost if ordered now
+      description: |
+        Prices a cart from the store's listings without ordering anything or
+        holding any stock. A line costs its weight at the price per kilogram,
+        plus its weight at the cut's surcharge per kilogram, each rounded to
+        the nearest paisa. The delivery fee is the store's, waived when fish
+        and cutting together reach the store's free-delivery line.
+
+        A store that is closed, or a cart below the store's minimum, still gets
+        a quote: `store_open` and `meets_minimum` say whether it could be
+        ordered. Lines that cannot be sold as asked are an error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Cart" }
+      responses:
+        "200":
+          description: The priced cart.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No approved store with that id (`store_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/CartRefused" }
+
+  /v1/orders:
+    get:
+      tags: [orders]
+      operationId: listMyOrders
+      summary: The caller's orders, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200": { $ref: "#/components/responses/OrderPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [orders]
+      operationId: placeOrder
+      summary: Place an order
+      description: |
+        Prices the cart again, takes the fish out of the store's stock and
+        creates the order, all or nothing. A cash order is `placed` at once and
+        waits for the store to accept it.
+
+        The `Idempotency-Key` header is required. Sending the same request
+        again under the same key returns the order that the first one created,
+        with 200 instead of 201, so a client that lost the response can simply
+        retry. The same key with a different cart is refused.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewOrder" }
+      responses:
+        "201": { $ref: "#/components/responses/Order" }
+        "200":
+          description: This request had already created the order; here it is again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400":
+          description: |
+            Malformed request, or the `Idempotency-Key` header is missing or
+            not 8 to 64 letters, digits, hyphens and underscores
+            (`idempotency_key_required`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No approved store with that id (`store_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The store is not taking orders right now (`store_closed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            The order cannot be placed as asked. Everything `POST /v1/cart/price`
+            can refuse, and also: `below_minimum_order`,
+            `payment_method_unavailable` (the store takes no cash, or online
+            payment was asked for) and `idempotency_key_reused`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/orders/{id}:
+    get:
+      tags: [orders]
+      operationId: getMyOrder
+      summary: One of the caller's orders, with its history
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/orders/{id}/cancel:
+    post:
+      tags: [orders]
+      operationId: cancelMyOrder
+      summary: Cancel an order the store has not started preparing
+      description: |
+        Allowed while the order is `placed` or `accepted`. The fish goes back
+        into the store's stock.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/orders/{id}/events:
+    get:
+      tags: [orders]
+      operationId: followMyOrder
+      summary: Follow an order live
+      description: |
+        A `text/event-stream` of the order's history: every step so far, then
+        each new one as it happens. Each event has the step's `id`, the event
+        name `status` and an `OrderEvent` as its data. The stream ends when the
+        order reaches a final status, and otherwise after ten minutes; a client
+        that still cares reconnects and sends the last id it saw, in
+        `Last-Event-ID` or `?after=`, to receive only what followed. Lines
+        starting with `:` are keep-alives.
+
+        One account may follow five orders at a time.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+        - name: Last-Event-ID
+          in: header
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: after
+          in: query
+          description: The same as `Last-Event-ID`, for clients that cannot set headers.
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400":
+          description: The last event id is not a number (`invalid_event_id`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429":
+          description: The account is already following five orders (`too_many_streams`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/vendor/orders:
+    get:
+      tags: [orders]
+      operationId: listStoreOrders
+      summary: The store's orders, newest first
+      parameters:
+        - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200": { $ref: "#/components/responses/OrderPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/vendor/orders/{id}:
+    get:
+      tags: [orders]
+      operationId: getStoreOrder
+      summary: One of the store's orders, with its history
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/vendor/orders/{id}/accept:
+    post:
+      tags: [orders]
+      operationId: vendorAcceptOrder
+      summary: Accept a new order
+      description: |
+        `placed` to `accepted`. A store has ten minutes; after that the order is
+        declined for it with the reason `vendor_timeout`.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/vendor/orders/{id}/preparing:
+    post:
+      tags: [orders]
+      operationId: vendorStartPreparingOrder
+      summary: Start preparing an accepted order
+      description: |
+        `accepted` to `preparing`. From here on the customer can no longer
+        cancel.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/vendor/orders/{id}/ready:
+    post:
+      tags: [orders]
+      operationId: vendorMarkOrderReady
+      summary: Mark an order ready
+      description: |
+        `preparing` to `ready_for_pickup`.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/vendor/orders/{id}/out-for-delivery:
+    post:
+      tags: [orders]
+      operationId: vendorSendOrderOut
+      summary: Send an order out for delivery
+      description: |
+        `ready_for_pickup` to `out_for_delivery`.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/vendor/orders/{id}/delivered:
+    post:
+      tags: [orders]
+      operationId: vendorMarkOrderDelivered
+      summary: Mark an order delivered
+      description: |
+        `out_for_delivery` to `delivered`. A cash order becomes `paid`.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/vendor/orders/{id}/decline:
+    post:
+      tags: [orders]
+      operationId: vendorDeclineOrder
+      summary: Decline a new order, saying why
+      description: |
+        `placed` to `declined`. The reason is shown to the customer. The fish
+        goes back into stock.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/admin/orders:
+    get:
+      tags: [admin]
+      operationId: adminListOrders
+      summary: Orders across the platform, newest first
+      parameters:
+        - $ref: "#/components/parameters/OrderStatusFilter"
+        - name: vendor_id
+          in: query
+          description: Only this store's orders.
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200": { $ref: "#/components/responses/OrderPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/orders/{id}:
+    get:
+      tags: [admin]
+      operationId: adminGetOrder
+      summary: Any order, with its history
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/admin/orders/{id}/cancel:
+    post:
+      tags: [admin]
+      operationId: adminCancelOrder
+      summary: Cancel any order that is still in flight
+      description: |
+        Allowed from every status but the final ones (`delivered`, `declined`,
+        `cancelled`, `payment_failed`). The reason is recorded in the order's
+        history. The fish goes back into stock.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/OrderMovedOn" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
 security:
   - bearerAuth: []
 
@@ -1021,6 +1391,22 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    OrderId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OrderStatusFilter:
+      name: status
+      in: query
+      description: Only orders in this status.
+      schema: { $ref: "#/components/schemas/OrderStatus" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: The client's name for this attempt, new for each order. A UUID is the usual choice.
+      schema: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
     Lat:
       name: lat
       in: query
@@ -1098,6 +1484,43 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Address" }
+    Order:
+      description: The order, with its lines and history.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Order" }
+    OrderPage:
+      description: A page of orders with their lines, without their histories.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items, next_cursor]
+            properties:
+              items:
+                type: array
+                items: { $ref: "#/components/schemas/Order" }
+              next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    OrderMovedOn:
+      description: The order is no longer in a status that allows this (`invalid_transition`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    CartRefused:
+      description: |
+        The cart cannot be sold as asked:
+
+        - `validation_failed`: the body is malformed; see `error.fields`.
+        - `cart_invalid`: some lines cannot be sold. `error.fields` maps
+          `items[n]` to what is wrong with line n, as a phrase that follows the
+          fish's name: "is no longer on sale", "has only 750 g left", "is not
+          offered in that cut", "is sold from 500 g in steps of 250 g".
+        - `address_not_found`: not one of the caller's saved addresses.
+        - `outside_delivery_area`: the store does not deliver to that address.
+        - `order_too_large`: worth more than Rs 1,00,000.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadLocation:
       description: |
         `lat` or `lng` is missing where required, sent without the other, or
@@ -1813,3 +2236,224 @@ components:
       properties:
         item: { $ref: "#/components/schemas/ShopItem" }
         shop: { $ref: "#/components/schemas/Shop" }
+
+    CartLine:
+      type: object
+      description: A weight of one of the store's listings in one cut. It carries no price.
+      required: [vendor_item_id, cut_code, quantity_grams]
+      properties:
+        vendor_item_id: { type: string, format: uuid }
+        cut_code: { $ref: "#/components/schemas/CutCode" }
+        quantity_grams:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: The item's `min_order_grams` plus any number of its `step_grams`.
+
+    Cart:
+      type: object
+      required: [vendor_id, address_id, items]
+      properties:
+        vendor_id: { type: string, format: uuid }
+        address_id:
+          type: string
+          format: uuid
+          description: One of the caller's saved addresses.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 30
+          description: The same listing may appear once per cut.
+          items: { $ref: "#/components/schemas/CartLine" }
+
+    PaymentMethod:
+      type: string
+      enum: [cod, razorpay]
+      description: Only `cod` can be used today.
+
+    NewOrder:
+      allOf:
+        - $ref: "#/components/schemas/Cart"
+        - type: object
+          required: [payment_method]
+          properties:
+            payment_method: { $ref: "#/components/schemas/PaymentMethod" }
+            customer_note:
+              type: [string, "null"]
+              maxLength: 500
+
+    OrderStore:
+      type: object
+      required: [id, name, slug, phone]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        phone: { $ref: "#/components/schemas/Phone" }
+
+    OrderItem:
+      type: object
+      description: One line, at the names and prices of the moment it was priced.
+      required:
+        [vendor_item_id, names, cut_code, cut_names, quantity_grams, price_per_kg_paise, cut_surcharge_per_kg_paise,
+         line_total_paise]
+      properties:
+        vendor_item_id: { type: string, format: uuid }
+        names: { $ref: "#/components/schemas/Names" }
+        cut_code: { $ref: "#/components/schemas/CutCode" }
+        cut_names:
+          allOf: [{ $ref: "#/components/schemas/Names" }]
+          description: What the cut is called, for showing the line.
+        quantity_grams: { type: integer }
+        price_per_kg_paise: { type: integer }
+        cut_surcharge_per_kg_paise: { type: integer }
+        line_total_paise:
+          type: integer
+          description: Fish plus cutting for this line.
+
+    Quote:
+      type: object
+      required:
+        [store, items, subtotal_paise, cutting_paise, delivery_fee_paise, total_paise, min_order_paise,
+         meets_minimum, store_open, next_open_at, payment_methods]
+      properties:
+        store: { $ref: "#/components/schemas/OrderStore" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OrderItem" }
+        subtotal_paise:
+          type: integer
+          description: The fish, before cutting.
+        cutting_paise: { type: integer }
+        delivery_fee_paise: { type: integer }
+        total_paise:
+          type: integer
+          description: The sum of the three.
+        min_order_paise:
+          type: integer
+          description: The store's minimum for fish and cutting together.
+        meets_minimum: { type: boolean }
+        store_open:
+          type: boolean
+          description: Whether the store would take this order right now.
+        next_open_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a closed store next opens; null if open, or if it cannot be said.
+        payment_methods:
+          type: array
+          description: The ways this order could be paid for today. Empty if there is none.
+          items: { $ref: "#/components/schemas/PaymentMethod" }
+
+    OrderStatus:
+      type: string
+      enum:
+        [created, placed, accepted, preparing, ready_for_pickup, out_for_delivery, delivered, payment_failed,
+         declined, cancelled]
+      description: |
+        `placed` waits for the store. The store moves it through `accepted`,
+        `preparing`, `ready_for_pickup` and `out_for_delivery` to `delivered`.
+        `declined` and `cancelled` are the two ways it can fall through.
+        `created` and `payment_failed` belong to online payment and are not
+        reached yet.
+
+    OrderEvent:
+      type: object
+      description: One step in an order's history.
+      required: [id, from_status, to_status, actor_role, note, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Rises with each step; the id to resume the live stream from.
+        from_status:
+          oneOf:
+            - $ref: "#/components/schemas/OrderStatus"
+            - type: "null"
+          description: Null for the step that created the order.
+        to_status: { $ref: "#/components/schemas/OrderStatus" }
+        actor_role:
+          type: string
+          enum: [customer, vendor, admin, system]
+          description: In what capacity the step was taken. `system` is a timeout.
+        note:
+          type: [string, "null"]
+          description: The reason given for a decline or an admin's cancellation.
+        created_at: { type: string, format: date-time }
+
+    OrderAddress:
+      type: object
+      description: The delivery address as it stood when the order was placed.
+      required: [label, line1, line2, landmark, city, pincode, location]
+      properties:
+        label: { type: string }
+        line1: { type: string }
+        line2: { type: [string, "null"] }
+        landmark: { type: [string, "null"] }
+        city: { type: string }
+        pincode: { type: string }
+        location: { $ref: "#/components/schemas/Point" }
+
+    Order:
+      type: object
+      description: |
+        An order as its customer, its store and an admin all see it. The store
+        delivers it itself, so it is given the address and the customer's
+        number.
+      required:
+        [id, number, store, customer_phone, status, payment_method, payment_status, subtotal_paise,
+         cutting_paise, delivery_fee_paise, discount_paise, total_paise, address, customer_note,
+         decline_reason, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at,
+         created_at, items]
+      properties:
+        id: { type: string, format: uuid }
+        number:
+          type: string
+          description: What people call the order.
+          example: FC-20491
+        store: { $ref: "#/components/schemas/OrderStore" }
+        customer_phone:
+          oneOf:
+            - $ref: "#/components/schemas/Phone"
+            - type: "null"
+        status: { $ref: "#/components/schemas/OrderStatus" }
+        payment_method: { $ref: "#/components/schemas/PaymentMethod" }
+        payment_status:
+          type: string
+          enum: [pending, cod_due, paid, failed, refunded, void]
+          description: |
+            `cod_due` until a cash order is delivered, then `paid`. `void` when
+            the order ended before any money changed hands.
+        subtotal_paise: { type: integer }
+        cutting_paise: { type: integer }
+        delivery_fee_paise: { type: integer }
+        discount_paise: { type: integer }
+        total_paise: { type: integer }
+        address: { $ref: "#/components/schemas/OrderAddress" }
+        customer_note: { type: [string, "null"] }
+        decline_reason:
+          type: [string, "null"]
+          description: Why the store declined; `vendor_timeout` if it never answered.
+        placed_at: { type: [string, "null"], format: date-time }
+        accepted_at: { type: [string, "null"], format: date-time }
+        ready_at: { type: [string, "null"], format: date-time }
+        picked_up_at: { type: [string, "null"], format: date-time }
+        delivered_at: { type: [string, "null"], format: date-time }
+        cancelled_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OrderItem" }
+        events:
+          type: array
+          description: Oldest first. Present on a single order, absent in lists.
+          items: { $ref: "#/components/schemas/OrderEvent" }
+
+    Reason:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200

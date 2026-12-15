@@ -600,6 +600,341 @@ export interface paths {
         patch: operations["updateAddress"];
         trace?: never;
     };
+    "/v1/cart/price": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a cart would cost if ordered now
+         * @description Prices a cart from the store's listings without ordering anything or
+         *     holding any stock. A line costs its weight at the price per kilogram,
+         *     plus its weight at the cut's surcharge per kilogram, each rounded to
+         *     the nearest paisa. The delivery fee is the store's, waived when fish
+         *     and cutting together reach the store's free-delivery line.
+         *
+         *     A store that is closed, or a cart below the store's minimum, still gets
+         *     a quote: `store_open` and `meets_minimum` say whether it could be
+         *     ordered. Lines that cannot be sold as asked are an error.
+         */
+        post: operations["priceCart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's orders, newest first */
+        get: operations["listMyOrders"];
+        put?: never;
+        /**
+         * Place an order
+         * @description Prices the cart again, takes the fish out of the store's stock and
+         *     creates the order, all or nothing. A cash order is `placed` at once and
+         *     waits for the store to accept it.
+         *
+         *     The `Idempotency-Key` header is required. Sending the same request
+         *     again under the same key returns the order that the first one created,
+         *     with 200 instead of 201, so a client that lost the response can simply
+         *     retry. The same key with a different cart is refused.
+         */
+        post: operations["placeOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the caller's orders, with its history */
+        get: operations["getMyOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an order the store has not started preparing
+         * @description Allowed while the order is `placed` or `accepted`. The fish goes back
+         *     into the store's stock.
+         */
+        post: operations["cancelMyOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow an order live
+         * @description A `text/event-stream` of the order's history: every step so far, then
+         *     each new one as it happens. Each event has the step's `id`, the event
+         *     name `status` and an `OrderEvent` as its data. The stream ends when the
+         *     order reaches a final status, and otherwise after ten minutes; a client
+         *     that still cares reconnects and sends the last id it saw, in
+         *     `Last-Event-ID` or `?after=`, to receive only what followed. Lines
+         *     starting with `:` are keep-alives.
+         *
+         *     One account may follow five orders at a time.
+         */
+        get: operations["followMyOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The store's orders, newest first */
+        get: operations["listStoreOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the store's orders, with its history */
+        get: operations["getStoreOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a new order
+         * @description `placed` to `accepted`. A store has ten minutes; after that the order is
+         *     declined for it with the reason `vendor_timeout`.
+         */
+        post: operations["vendorAcceptOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/preparing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start preparing an accepted order
+         * @description `accepted` to `preparing`. From here on the customer can no longer
+         *     cancel.
+         */
+        post: operations["vendorStartPreparingOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an order ready
+         * @description `preparing` to `ready_for_pickup`.
+         */
+        post: operations["vendorMarkOrderReady"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/out-for-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an order out for delivery
+         * @description `ready_for_pickup` to `out_for_delivery`.
+         */
+        post: operations["vendorSendOrderOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/delivered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an order delivered
+         * @description `out_for_delivery` to `delivered`. A cash order becomes `paid`.
+         */
+        post: operations["vendorMarkOrderDelivered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a new order, saying why
+         * @description `placed` to `declined`. The reason is shown to the customer. The fish
+         *     goes back into stock.
+         */
+        post: operations["vendorDeclineOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Orders across the platform, newest first */
+        get: operations["adminListOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Any order, with its history */
+        get: operations["adminGetOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/orders/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel any order that is still in flight
+         * @description Allowed from every status but the final ones (`delivered`, `declined`,
+         *     `cancelled`, `payment_failed`). The reason is recorded in the order's
+         *     history. The fish goes back into stock.
+         */
+        post: operations["adminCancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1013,6 +1348,169 @@ export interface components {
             item: components["schemas"]["ShopItem"];
             shop: components["schemas"]["Shop"];
         };
+        /** @description A weight of one of the store's listings in one cut. It carries no price. */
+        CartLine: {
+            /** Format: uuid */
+            vendor_item_id: string;
+            cut_code: components["schemas"]["CutCode"];
+            /** @description The item's `min_order_grams` plus any number of its `step_grams`. */
+            quantity_grams: number;
+        };
+        Cart: {
+            /** Format: uuid */
+            vendor_id: string;
+            /**
+             * Format: uuid
+             * @description One of the caller's saved addresses.
+             */
+            address_id: string;
+            /** @description The same listing may appear once per cut. */
+            items: components["schemas"]["CartLine"][];
+        };
+        /**
+         * @description Only `cod` can be used today.
+         * @enum {string}
+         */
+        PaymentMethod: "cod" | "razorpay";
+        NewOrder: components["schemas"]["Cart"] & {
+            payment_method: components["schemas"]["PaymentMethod"];
+            customer_note?: string | null;
+        };
+        OrderStore: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            slug: string;
+            phone: components["schemas"]["Phone"];
+        };
+        /** @description One line, at the names and prices of the moment it was priced. */
+        OrderItem: {
+            /** Format: uuid */
+            vendor_item_id: string;
+            names: components["schemas"]["Names"];
+            cut_code: components["schemas"]["CutCode"];
+            /** @description What the cut is called, for showing the line. */
+            cut_names: components["schemas"]["Names"];
+            quantity_grams: number;
+            price_per_kg_paise: number;
+            cut_surcharge_per_kg_paise: number;
+            /** @description Fish plus cutting for this line. */
+            line_total_paise: number;
+        };
+        Quote: {
+            store: components["schemas"]["OrderStore"];
+            items: components["schemas"]["OrderItem"][];
+            /** @description The fish, before cutting. */
+            subtotal_paise: number;
+            cutting_paise: number;
+            delivery_fee_paise: number;
+            /** @description The sum of the three. */
+            total_paise: number;
+            /** @description The store's minimum for fish and cutting together. */
+            min_order_paise: number;
+            meets_minimum: boolean;
+            /** @description Whether the store would take this order right now. */
+            store_open: boolean;
+            /**
+             * Format: date-time
+             * @description When a closed store next opens; null if open, or if it cannot be said.
+             */
+            next_open_at: string | null;
+            /** @description The ways this order could be paid for today. Empty if there is none. */
+            payment_methods: components["schemas"]["PaymentMethod"][];
+        };
+        /**
+         * @description `placed` waits for the store. The store moves it through `accepted`,
+         *     `preparing`, `ready_for_pickup` and `out_for_delivery` to `delivered`.
+         *     `declined` and `cancelled` are the two ways it can fall through.
+         *     `created` and `payment_failed` belong to online payment and are not
+         *     reached yet.
+         * @enum {string}
+         */
+        OrderStatus: "created" | "placed" | "accepted" | "preparing" | "ready_for_pickup" | "out_for_delivery" | "delivered" | "payment_failed" | "declined" | "cancelled";
+        /** @description One step in an order's history. */
+        OrderEvent: {
+            /**
+             * Format: int64
+             * @description Rises with each step; the id to resume the live stream from.
+             */
+            id: number;
+            /** @description Null for the step that created the order. */
+            from_status: components["schemas"]["OrderStatus"] | null;
+            to_status: components["schemas"]["OrderStatus"];
+            /**
+             * @description In what capacity the step was taken. `system` is a timeout.
+             * @enum {string}
+             */
+            actor_role: "customer" | "vendor" | "admin" | "system";
+            /** @description The reason given for a decline or an admin's cancellation. */
+            note: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description The delivery address as it stood when the order was placed. */
+        OrderAddress: {
+            label: string;
+            line1: string;
+            line2: string | null;
+            landmark: string | null;
+            city: string;
+            pincode: string;
+            location: components["schemas"]["Point"];
+        };
+        /**
+         * @description An order as its customer, its store and an admin all see it. The store
+         *     delivers it itself, so it is given the address and the customer's
+         *     number.
+         */
+        Order: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description What people call the order.
+             * @example FC-20491
+             */
+            number: string;
+            store: components["schemas"]["OrderStore"];
+            customer_phone: components["schemas"]["Phone"] | null;
+            status: components["schemas"]["OrderStatus"];
+            payment_method: components["schemas"]["PaymentMethod"];
+            /**
+             * @description `cod_due` until a cash order is delivered, then `paid`. `void` when
+             *     the order ended before any money changed hands.
+             * @enum {string}
+             */
+            payment_status: "pending" | "cod_due" | "paid" | "failed" | "refunded" | "void";
+            subtotal_paise: number;
+            cutting_paise: number;
+            delivery_fee_paise: number;
+            discount_paise: number;
+            total_paise: number;
+            address: components["schemas"]["OrderAddress"];
+            customer_note: string | null;
+            /** @description Why the store declined; `vendor_timeout` if it never answered. */
+            decline_reason: string | null;
+            /** Format: date-time */
+            placed_at: string | null;
+            /** Format: date-time */
+            accepted_at: string | null;
+            /** Format: date-time */
+            ready_at: string | null;
+            /** Format: date-time */
+            picked_up_at: string | null;
+            /** Format: date-time */
+            delivered_at: string | null;
+            /** Format: date-time */
+            cancelled_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            items: components["schemas"]["OrderItem"][];
+            /** @description Oldest first. Present on a single order, absent in lists. */
+            events?: components["schemas"]["OrderEvent"][];
+        };
+        Reason: {
+            reason: string;
+        };
     };
     responses: {
         /** @description Signed in. Also sets the `maach_refresh` cookie (httpOnly, SameSite=Strict, 30 days). */
@@ -1088,6 +1586,56 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Address"];
+            };
+        };
+        /** @description The order, with its lines and history. */
+        Order: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Order"];
+            };
+        };
+        /** @description A page of orders with their lines, without their histories. */
+        OrderPage: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    items: components["schemas"]["Order"][];
+                    next_cursor: components["schemas"]["NextCursor"];
+                };
+            };
+        };
+        /** @description The order is no longer in a status that allows this (`invalid_transition`). */
+        OrderMovedOn: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The cart cannot be sold as asked:
+         *
+         *     - `validation_failed`: the body is malformed; see `error.fields`.
+         *     - `cart_invalid`: some lines cannot be sold. `error.fields` maps
+         *       `items[n]` to what is wrong with line n, as a phrase that follows the
+         *       fish's name: "is no longer on sale", "has only 750 g left", "is not
+         *       offered in that cut", "is sold from 500 g in steps of 250 g".
+         *     - `address_not_found`: not one of the caller's saved addresses.
+         *     - `outside_delivery_area`: the store does not deliver to that address.
+         *     - `order_too_large`: worth more than Rs 1,00,000.
+         */
+        CartRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
             };
         };
         /**
@@ -1219,6 +1767,11 @@ export interface components {
         VendorId: string;
         ItemId: string;
         AddressId: string;
+        OrderId: string;
+        /** @description Only orders in this status. */
+        OrderStatusFilter: components["schemas"]["OrderStatus"];
+        /** @description The client's name for this attempt, new for each order. A UUID is the usual choice. */
+        IdempotencyKey: string;
         /**
          * @description Latitude of the delivery point, in decimal degrees.
          * @example 22.5177
@@ -2278,6 +2831,430 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["InvalidOrOutsideServiceArea"];
+        };
+    };
+    priceCart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Cart"];
+            };
+        };
+        responses: {
+            /** @description The priced cart. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quote"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description No approved store with that id (`store_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["CartRefused"];
+        };
+    };
+    listMyOrders: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OrderPage"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    placeOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The client's name for this attempt, new for each order. A UUID is the usual choice. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOrder"];
+            };
+        };
+        responses: {
+            /** @description This request had already created the order; here it is again. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            201: components["responses"]["Order"];
+            /**
+             * @description Malformed request, or the `Idempotency-Key` header is missing or
+             *     not 8 to 64 letters, digits, hyphens and underscores
+             *     (`idempotency_key_required`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No approved store with that id (`store_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The store is not taking orders right now (`store_closed`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The order cannot be placed as asked. Everything `POST /v1/cart/price`
+             *     can refuse, and also: `below_minimum_order`,
+             *     `payment_method_unavailable` (the store takes no cash, or online
+             *     payment was asked for) and `idempotency_key_reused`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getMyOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelMyOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    followMyOrder: {
+        parameters: {
+            query?: {
+                /** @description The same as `Last-Event-ID`, for clients that cannot set headers. */
+                after?: number;
+            };
+            header?: {
+                "Last-Event-ID"?: number;
+            };
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description The last event id is not a number (`invalid_event_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description The account is already following five orders (`too_many_streams`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStoreOrders: {
+        parameters: {
+            query?: {
+                /** @description Only orders in this status. */
+                status?: components["parameters"]["OrderStatusFilter"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OrderPage"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getStoreOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    vendorAcceptOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    vendorStartPreparingOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    vendorMarkOrderReady: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    vendorSendOrderOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    vendorMarkOrderDelivered: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    vendorDeclineOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Order"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    adminListOrders: {
+        parameters: {
+            query?: {
+                /** @description Only orders in this status. */
+                status?: components["parameters"]["OrderStatusFilter"];
+                /** @description Only this store's orders. */
+                vendor_id?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OrderPage"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminGetOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminCancelOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Order"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrderMovedOn"];
+            422: components["responses"]["ValidationFailed"];
         };
     };
 }
