@@ -12,6 +12,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/addresses"
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
@@ -49,6 +50,7 @@ func probeRouter(checks map[string]httpx.Check) http.Handler {
 		tokens:    tokens,
 		auth:      auth.NewHandler(nil, zap.NewNop(), false, 0),
 		vendors:   vendors.NewHandler(nil, nil, zap.NewNop()),
+		addresses: addresses.NewHandler(nil, zap.NewNop()),
 		catalog:   catalog.NewHandler(nil, zap.NewNop()),
 		inventory: inventory.NewHandler(nil, zap.NewNop()),
 		admin:     admin.NewHandler(nil, nil, zap.NewNop()),

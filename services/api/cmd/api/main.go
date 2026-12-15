@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"maach/services/api/internal/addresses"
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
@@ -127,6 +128,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
 		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
+		addresses: addresses.NewHandler(addresses.NewService(pool), log),
 		catalog:   catalog.NewHandler(catalogSvc, log),
 		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
 		admin:     admin.NewHandler(pool, documents, log),

@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
+	"maach/services/api/internal/addresses"
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
@@ -82,6 +83,7 @@ func newApp(t *testing.T) *app {
 		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, true, 0),
 		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
+		addresses: addresses.NewHandler(addresses.NewService(pool), log),
 		catalog:   catalog.NewHandler(catalogSvc, log),
 		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
 		admin:     admin.NewHandler(pool, documents, log),

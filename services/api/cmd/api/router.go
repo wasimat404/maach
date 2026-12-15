@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/cors"
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/addresses"
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
@@ -23,6 +24,7 @@ type routerDeps struct {
 	tokens    *auth.Tokens
 	auth      *auth.Handler
 	vendors   *vendors.Handler
+	addresses *addresses.Handler
 	catalog   *catalog.Handler
 	inventory *inventory.Handler
 	admin     *admin.Handler
@@ -58,6 +60,12 @@ func newRouter(d routerDeps) http.Handler {
 		// responses are cacheable by the CDN.
 		r.Get("/fish", d.catalog.ListFish)
 		r.Get("/cut-types", d.catalog.ListCutTypes)
+
+		// What a signed-in person keeps for themselves, whatever their role.
+		r.Route("/me", func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens))
+			r.Mount("/addresses", d.addresses.Routes())
+		})
 
 		r.Route("/vendor", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleVendor))
