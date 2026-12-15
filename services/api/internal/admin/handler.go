@@ -3,6 +3,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -25,11 +26,15 @@ type Handler struct {
 	queries *dbgen.Queries
 	docs    *vendors.Documents
 	log     *zap.Logger
+	// storeChanged is told the slug of a store whose status an admin changed.
+	storeChanged func(ctx context.Context, slug string)
 }
 
-// NewHandler returns the admin HTTP handler.
-func NewHandler(pool *pgxpool.Pool, docs *vendors.Documents, log *zap.Logger) *Handler {
-	h := &Handler{docs: docs, log: log}
+// NewHandler returns the admin HTTP handler. storeChanged is called after a
+// store is approved, rejected or suspended, so that whoever caches its public
+// page can drop it: a suspended store should disappear now, not in a while.
+func NewHandler(pool *pgxpool.Pool, docs *vendors.Documents, storeChanged func(ctx context.Context, slug string), log *zap.Logger) *Handler {
+	h := &Handler{docs: docs, storeChanged: storeChanged, log: log}
 	if pool != nil {
 		h.queries = dbgen.New(pool)
 	}
@@ -186,6 +191,7 @@ func (h *Handler) transition(to string) http.HandlerFunc {
 			zap.String("to_status", to),
 			zap.String("admin_user_id", admin.UserID.String()),
 		)
+		h.storeChanged(r.Context(), vendor.Slug)
 		httpx.WriteJSON(w, http.StatusOK, vendors.NewResponse(vendor))
 	}
 }

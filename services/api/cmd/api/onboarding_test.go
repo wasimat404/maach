@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
@@ -25,6 +27,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
 
@@ -46,11 +49,16 @@ func (s *smsInbox) SendOTP(_ context.Context, phone, code string) error {
 }
 
 type app struct {
-	t     *testing.T
-	pool  *pgxpool.Pool
-	inbox *smsInbox
-	logs  *observer.ObservedLogs
-	h     http.Handler
+	t    *testing.T
+	pool *pgxpool.Pool
+	rdb  *goredis.Client
+	// cacheNamespace prefixes this test's storefront cache entries.
+	cacheNamespace string
+	inbox          *smsInbox
+	logs           *observer.ObservedLogs
+	h              http.Handler
+	// now is the storefront's clock. Tests move it to open and close stores.
+	now time.Time
 }
 
 func newApp(t *testing.T) *app {
@@ -76,18 +84,27 @@ func newApp(t *testing.T) *app {
 		limiter, inbox, tokens, log)
 	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
 	catalogSvc := catalog.NewService(pool)
+	// Tests have one database, so browsing reads from the same pool. They also
+	// share one Redis while each has its own database, so each gets its own
+	// corner of the cache.
+	cacheNamespace := "test-" + uuid.NewString() + ":"
+	storefrontSvc := storefront.NewService(pool, catalogSvc, redis.NewCache(rdb, cacheNamespace, log), log)
 
-	return &app{t: t, pool: pool, inbox: inbox, logs: logs, h: newRouter(routerDeps{
-		log:       log,
-		webOrigin: testOrigin,
-		tokens:    tokens,
-		auth:      auth.NewHandler(authSvc, log, true, 0),
-		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
-		addresses: addresses.NewHandler(addresses.NewService(pool), log),
-		catalog:   catalog.NewHandler(catalogSvc, log),
-		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
-		admin:     admin.NewHandler(pool, documents, log),
-	})}
+	a := &app{t: t, pool: pool, rdb: rdb, cacheNamespace: cacheNamespace, inbox: inbox, logs: logs, now: time.Now()}
+	a.h = newRouter(routerDeps{
+		log:          log,
+		webOrigin:    testOrigin,
+		tokens:       tokens,
+		auth:         auth.NewHandler(authSvc, log, true, 0),
+		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
+		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
+		catalog:      catalog.NewHandler(catalogSvc, log),
+		catalogAdmin: catalog.NewHandler(catalogSvc, log),
+		storefront:   storefront.NewHandler(storefrontSvc, log, func() time.Time { return a.now }),
+		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
+	})
+	return a
 }
 
 type result struct {

@@ -22,6 +22,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
 
@@ -42,19 +43,27 @@ func get(t *testing.T, h http.Handler, method, path string) (*httptest.ResponseR
 // probeRouter builds the router with stub readiness checks. The auth handler has
 // no service behind it, which is fine for tests that never reach /v1/auth.
 func probeRouter(checks map[string]httpx.Check) http.Handler {
+	return newRouter(probeDeps(checks))
+}
+
+// probeDeps is a router's worth of handlers with nothing behind them, for
+// tests of the routing itself.
+func probeDeps(checks map[string]httpx.Check) routerDeps {
 	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
-	return newRouter(routerDeps{
-		log:       zap.NewNop(),
-		readiness: checks,
-		webOrigin: testOrigin,
-		tokens:    tokens,
-		auth:      auth.NewHandler(nil, zap.NewNop(), false, 0),
-		vendors:   vendors.NewHandler(nil, nil, zap.NewNop()),
-		addresses: addresses.NewHandler(nil, zap.NewNop()),
-		catalog:   catalog.NewHandler(nil, zap.NewNop()),
-		inventory: inventory.NewHandler(nil, zap.NewNop()),
-		admin:     admin.NewHandler(nil, nil, zap.NewNop()),
-	})
+	return routerDeps{
+		log:          zap.NewNop(),
+		readiness:    checks,
+		webOrigin:    testOrigin,
+		tokens:       tokens,
+		auth:         auth.NewHandler(nil, zap.NewNop(), false, 0),
+		vendors:      vendors.NewHandler(nil, nil, zap.NewNop()),
+		addresses:    addresses.NewHandler(nil, zap.NewNop()),
+		catalog:      catalog.NewHandler(nil, zap.NewNop()),
+		catalogAdmin: catalog.NewHandler(nil, zap.NewNop()),
+		storefront:   storefront.NewHandler(nil, zap.NewNop(), time.Now),
+		inventory:    inventory.NewHandler(nil, zap.NewNop()),
+		admin:        admin.NewHandler(nil, nil, func(context.Context, string) {}, zap.NewNop()),
+	}
 }
 
 const (
@@ -264,5 +273,33 @@ func TestMigrateNeedsOnlyTheDatabase(t *testing.T) {
 	t.Setenv("DATABASE_URL", dbtest.NewDatabase(t))
 	if err := run([]string{"migrate", "up"}); err != nil {
 		t.Fatalf("migrate up with only DATABASE_URL: %v", err)
+	}
+}
+
+// The per-address ceiling belongs on public browsing and nowhere else: it must
+// not sit in front of sign-in, which has its own limits, or of the probes.
+func TestBrowseThrottleCoversThePublicReadEndpoints(t *testing.T) {
+	var throttled []string
+	deps := probeDeps(nil)
+	deps.browseThrottle = func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			throttled = append(throttled, r.URL.Path)
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+	}
+	h := newRouter(deps)
+
+	paths := []string{
+		"/v1/fish", "/v1/cut-types", "/v1/vendors", "/v1/vendors/some-store", "/v1/search",
+		"/healthz", "/readyz", "/v1/vendor/profile", "/v1/me/addresses", "/v1/admin/vendors",
+	}
+	for _, path := range paths {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/auth/otp/request", strings.NewReader("{}")))
+
+	want := []string{"/v1/fish", "/v1/cut-types", "/v1/vendors", "/v1/vendors/some-store", "/v1/search"}
+	if strings.Join(throttled, " ") != strings.Join(want, " ") {
+		t.Fatalf("throttled %v\nwant      %v", throttled, want)
 	}
 }

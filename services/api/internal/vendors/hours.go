@@ -145,6 +145,20 @@ func (w Week) NextOpening(t time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// Response lays the week out for an API response, Sunday first. A closed day
+// carries no times.
+func (w Week) Response() []HoursResponse {
+	days := make([]HoursResponse, len(w))
+	for i, span := range w {
+		days[i] = HoursResponse{Weekday: i, Closed: span == nil}
+		if span != nil {
+			opens, closes := span.Opens.String(), span.Closes.String()
+			days[i].Opens, days[i].Closes = &opens, &closes
+		}
+	}
+	return days
+}
+
 // OpenAt reports whether the given stored hours have the store open at t.
 func OpenAt(hours []dbgen.VendorHour, t time.Time) bool {
 	return WeekFrom(hours).OpenAt(t)

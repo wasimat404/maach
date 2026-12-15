@@ -30,6 +30,7 @@ import (
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
 	"maach/services/api/internal/platform/storage"
+	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
 
@@ -83,6 +84,11 @@ func newLogger(cfg config.Config) (*zap.Logger, error) {
 	return zc.Build()
 }
 
+// browseRequestsPerMinute is the most one client address may ask of the public
+// browsing endpoints. Fifty a second is far beyond a person, and beyond a
+// carrier's worth of people behind one address; see httpx.Throttle.
+const browseRequestsPerMinute = 3000
+
 func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err := cfg.ValidateServe(); err != nil {
 		return err
@@ -93,6 +99,12 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		return err
 	}
 	defer pool.Close()
+
+	browse, err := db.OpenBrowse(ctx, cfg.DatabaseReadURL)
+	if err != nil {
+		return err
+	}
+	defer browse.Close()
 
 	rdb, err := redis.Open(ctx, cfg.RedisURL)
 	if err != nil {
@@ -107,6 +119,8 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	limiter := redis.NewLimiter(rdb)
 	documents := vendors.NewDocuments(pool, kyc, limiter, log)
 	catalogSvc := catalog.NewService(pool)
+	browseCatalog := catalog.NewService(browse)
+	storefrontSvc := storefront.NewService(browse, browseCatalog, redis.NewCache(rdb, "", log), log)
 
 	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
@@ -124,14 +138,20 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 			"postgres": pool.Ping,
 			"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		},
-		webOrigin: cfg.WebOrigin,
-		tokens:    tokens,
-		auth:      auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
-		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
-		addresses: addresses.NewHandler(addresses.NewService(pool), log),
-		catalog:   catalog.NewHandler(catalogSvc, log),
-		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
-		admin:     admin.NewHandler(pool, documents, log),
+		webOrigin:    cfg.WebOrigin,
+		tokens:       tokens,
+		auth:         auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
+		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
+		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
+		catalog:      catalog.NewHandler(browseCatalog, log),
+		catalogAdmin: catalog.NewHandler(catalogSvc, log),
+		storefront:   storefront.NewHandler(storefrontSvc, log, time.Now),
+		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
+		browseThrottle: httpx.Throttle("browse", func(ctx context.Context, key string) (bool, time.Duration, error) {
+			d, err := limiter.Allow(ctx, key, browseRequestsPerMinute, time.Minute)
+			return d.Allowed, d.RetryAfter, err
+		}, cfg.TrustedProxyHops, log),
 	})
 
 	srv := &http.Server{
