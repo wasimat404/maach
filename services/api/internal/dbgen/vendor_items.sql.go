@@ -175,6 +175,70 @@ func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUI
 	return items, nil
 }
 
+const listLowStockItems = `-- name: ListLowStockItems :many
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.names AS fish_names
+  FROM vendor_items i
+  JOIN fish f ON f.id = i.fish_id
+ WHERE i.vendor_id = $1
+   AND i.deleted_at IS NULL
+   AND (i.status = 'sold_out' OR (i.status = 'in_stock' AND i.stock_grams < 3 * i.min_order_grams))
+ ORDER BY i.stock_grams, i.id
+ LIMIT $2
+`
+
+type ListLowStockItemsParams struct {
+	VendorID uuid.UUID
+	MaxItems int32
+}
+
+type ListLowStockItemsRow struct {
+	VendorItem VendorItem
+	FishNames  i18n.Names
+}
+
+// Listings that are running out or have run out through orders: fewer than
+// three minimum orders left, emptiest first. What the vendor switched off or
+// hid is their own decision and is not reported back to them.
+func (q *Queries) ListLowStockItems(ctx context.Context, arg ListLowStockItemsParams) ([]ListLowStockItemsRow, error) {
+	rows, err := q.db.Query(ctx, listLowStockItems, arg.VendorID, arg.MaxItems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLowStockItemsRow{}
+	for rows.Next() {
+		var i ListLowStockItemsRow
+		if err := rows.Scan(
+			&i.VendorItem.ID,
+			&i.VendorItem.VendorID,
+			&i.VendorItem.FishID,
+			&i.VendorItem.Sku,
+			&i.VendorItem.NamesOverride,
+			&i.VendorItem.ImageKey,
+			&i.VendorItem.PricePerKgPaise,
+			&i.VendorItem.WholesalePricePerKgPaise,
+			&i.VendorItem.WholesaleMinKg,
+			&i.VendorItem.StockGrams,
+			&i.VendorItem.Status,
+			&i.VendorItem.MinOrderGrams,
+			&i.VendorItem.StepGrams,
+			&i.VendorItem.Grade,
+			&i.VendorItem.Tags,
+			&i.VendorItem.DeletedAt,
+			&i.VendorItem.CreatedAt,
+			&i.VendorItem.UpdatedAt,
+			&i.FishNames,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVendorItems = `-- name: ListVendorItems :many
 SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
   FROM vendor_items i

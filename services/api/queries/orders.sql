@@ -96,17 +96,19 @@ SELECT * FROM orders WHERE id = @id;
 SELECT * FROM orders WHERE id = @id FOR UPDATE;
 
 -- name: SetOrderStatus :one
--- Only orders.Transition calls this. Each timestamp is stamped the first time
--- its status is reached.
+-- Only orders.Transition calls this. Each timestamp is stamped when its status
+-- is reached, with the moment the service gives: the same clock that stamped
+-- placed_at and that the ten-minute timeout is measured by, not the
+-- database's, so that an order's times all come from one place.
 UPDATE orders
    SET status         = @status,
        payment_status = @payment_status,
        decline_reason = coalesce(sqlc.narg('decline_reason'), decline_reason),
-       accepted_at    = CASE WHEN @status::text = 'accepted'         THEN now() ELSE accepted_at END,
-       ready_at       = CASE WHEN @status::text = 'ready_for_pickup' THEN now() ELSE ready_at END,
-       picked_up_at   = CASE WHEN @status::text = 'out_for_delivery' THEN now() ELSE picked_up_at END,
-       delivered_at   = CASE WHEN @status::text = 'delivered'        THEN now() ELSE delivered_at END,
-       cancelled_at   = CASE WHEN @status::text = 'cancelled'        THEN now() ELSE cancelled_at END
+       accepted_at    = CASE WHEN @status::text = 'accepted'         THEN @at::timestamptz ELSE accepted_at END,
+       ready_at       = CASE WHEN @status::text = 'ready_for_pickup' THEN @at::timestamptz ELSE ready_at END,
+       picked_up_at   = CASE WHEN @status::text = 'out_for_delivery' THEN @at::timestamptz ELSE picked_up_at END,
+       delivered_at   = CASE WHEN @status::text = 'delivered'        THEN @at::timestamptz ELSE delivered_at END,
+       cancelled_at   = CASE WHEN @status::text = 'cancelled'        THEN @at::timestamptz ELSE cancelled_at END
  WHERE id = @id
 RETURNING *;
 
@@ -167,3 +169,44 @@ SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone A
   JOIN vendors v ON v.id = o.vendor_id
   JOIN users u ON u.id = o.customer_id
  WHERE o.id = ANY (@order_ids::uuid[]);
+
+-- name: LockVendorForRating :exec
+-- Reviews of one store are written one at a time, so that each recomputes the
+-- store's rating from every review before it. NO KEY UPDATE is the lock an
+-- ordinary UPDATE of the row takes; unlike FOR UPDATE it does not hold up
+-- orders being placed at the store, which only need the row to keep existing.
+SELECT 1 FROM vendors WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: CreateReview :one
+INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
+VALUES (@order_id, @customer_id, @vendor_id, @rating, @text)
+RETURNING *;
+
+-- name: RefreshVendorRating :exec
+-- The store's rating is the mean of its reviews, to two places as the column
+-- holds it. Recomputed from the reviews themselves, so it cannot drift.
+UPDATE vendors v
+   SET rating_avg = r.average, rating_count = r.reviews
+  FROM (SELECT round(avg(rating), 2) AS average, count(*)::integer AS reviews
+          FROM reviews WHERE vendor_id = @vendor_id) r
+ WHERE v.id = @vendor_id;
+
+-- name: ListReviewsForOrders :many
+SELECT * FROM reviews WHERE order_id = ANY (@order_ids::uuid[]);
+
+-- name: VendorOrderStats :one
+-- The store's day at a glance. Each count walks one index and only the rows
+-- it counts: open orders by (vendor, status), the day's orders by when they
+-- were placed, the day's deliveries by when they were delivered.
+SELECT
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.status = 'placed')::integer AS awaiting,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id
+        AND o.status IN ('accepted', 'preparing', 'ready_for_pickup', 'out_for_delivery'))::integer AS in_progress,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.placed_at >= @since)::integer AS received,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::integer AS delivered,
+    (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::bigint AS revenue_paise;

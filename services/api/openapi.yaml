@@ -996,6 +996,74 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/me/notifications:
+    get:
+      tags: [account]
+      operationId: listMyNotifications
+      summary: What the caller has been told, newest first
+      description: |
+        Every step of an order tells whoever did not take it: the store hears
+        of a new order and of a customer's cancellation, the customer hears of
+        everything the store does, and both hear of a timeout or an admin's
+        cancellation. `data` names the order.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of notifications and how many are unread in all.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor, unread_count]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notification" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+                  unread_count: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me/notifications/read:
+    post:
+      tags: [account]
+      operationId: markMyNotificationsRead
+      summary: Mark notifications read
+      description: |
+        Send either `ids`, to mark those, or `up_to`, to mark everything sent
+        up to that moment. A client that shows the list passes the
+        `created_at` of the newest notification it holds, so that one which
+        arrives while the person is looking stays unread. Ids that are not the
+        caller's, or are read already, change nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string, format: uuid }
+                up_to: { type: string, format: date-time }
+      responses:
+        "200":
+          description: How many notifications are still unread.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread_count]
+                properties:
+                  unread_count: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /v1/cart/price:
     post:
       tags: [orders]
@@ -1126,6 +1194,43 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/orders/{id}/review:
+    post:
+      tags: [orders]
+      operationId: reviewMyOrder
+      summary: Review a delivered order
+      description: |
+        One review per order, by the customer who placed it, once it has been
+        delivered. The store's `rating_avg` and `rating_count` take it into
+        account at once. A client that has just loaded the store's page, and
+        lists of stores, may show the old figures for up to half a minute, as
+        with any change to a store.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewReview" }
+      responses:
+        "201":
+          description: The order, now carrying its review.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            The order cannot be reviewed: it has not been delivered
+            (`order_not_delivered`) or it has a review already
+            (`already_reviewed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/orders/{id}/events:
     get:
@@ -1303,6 +1408,23 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/vendor/stats:
+    get:
+      tags: [vendor]
+      operationId: getMyStoreStats
+      summary: The caller's store today
+      description: |
+        Open orders, what the store received and delivered today, and the
+        listings that are running out. Today starts at midnight in India.
+      responses:
+        "200":
+          description: The store's numbers as of now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreStats" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/admin/orders:
     get:
@@ -2394,6 +2516,93 @@ components:
         pincode: { type: string }
         location: { $ref: "#/components/schemas/Point" }
 
+    StoreStats:
+      type: object
+      required:
+        [since, awaiting_count, in_progress_count, received_today, delivered_today, revenue_today_paise, low_stock]
+      properties:
+        since:
+          type: string
+          format: date-time
+          description: The midnight, Indian time, that today's figures are counted from.
+        awaiting_count:
+          type: integer
+          description: Orders waiting for the store to accept or decline.
+        in_progress_count:
+          type: integer
+          description: Orders accepted and not yet delivered.
+        received_today:
+          type: integer
+          description: Orders placed today, whatever became of them.
+        delivered_today: { type: integer }
+        revenue_today_paise:
+          type: integer
+          description: The total of the orders delivered today.
+        low_stock:
+          type: array
+          maxItems: 20
+          description: |
+            Listings with fewer than three minimum orders left, or sold out
+            through orders, emptiest first. Listings the store switched off or
+            hid itself are not included.
+          items:
+            type: object
+            required: [id, names, status, stock_grams, min_order_grams]
+            properties:
+              id: { type: string, format: uuid }
+              names: { $ref: "#/components/schemas/Names" }
+              status: { $ref: "#/components/schemas/ItemStatus" }
+              stock_grams: { type: integer }
+              min_order_grams: { type: integer }
+
+    Notification:
+      type: object
+      required: [id, kind, title, body, data, read_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          description: |
+            What happened, for a client that wants its own icon or wording:
+            `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
+            `order_out_for_delivery`, `order_delivered`, `order_declined` or
+            `order_cancelled`. More kinds will be added; treat an unknown one
+            as a plain message.
+          example: order_accepted
+        title: { type: string, maxLength: 100 }
+        body: { type: string, maxLength: 400 }
+        data:
+          type: object
+          description: For order notifications, the order it is about.
+          properties:
+            order_id: { type: string, format: uuid }
+            order_number: { type: string }
+            status: { $ref: "#/components/schemas/OrderStatus" }
+        read_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    NewReview:
+      type: object
+      required: [rating]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Stars, one to five.
+        text:
+          type: string
+          maxLength: 1000
+          description: Optional words. Leading and trailing spaces are dropped.
+
+    Review:
+      type: object
+      required: [rating, text, created_at]
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        text: { type: [string, "null"], maxLength: 1000 }
+        created_at: { type: string, format: date-time }
+
     Order:
       type: object
       description: |
@@ -2404,7 +2613,7 @@ components:
         [id, number, store, customer_phone, status, payment_method, payment_status, subtotal_paise,
          cutting_paise, delivery_fee_paise, discount_paise, total_paise, address, customer_note,
          decline_reason, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at,
-         created_at, items]
+         created_at, items, review]
       properties:
         id: { type: string, format: uuid }
         number:
@@ -2444,6 +2653,11 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/OrderItem" }
+        review:
+          oneOf:
+            - $ref: "#/components/schemas/Review"
+            - type: "null"
+          description: What the customer thought of it, once they have said.
         events:
           type: array
           description: Oldest first. Present on a single order, absent in lists.

@@ -8,7 +8,7 @@ import type { Schemas } from "@maach/api-client";
 import { AddToCart } from "@/components/add-to-cart";
 import { InfoBanner } from "@/components/info-banner";
 import { ItemCard } from "@/components/item-card";
-import { deliveryTerms, ShopStatus } from "@/components/shop-status";
+import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
@@ -114,8 +114,9 @@ function StorePage({ slug }: { slug: string }) {
           <header className="mt-6">
             <h1 className="text-2xl text-text">{page.shop.name}</h1>
             {page.shop.description ? <p className="mt-1 text-sm text-text-secondary">{page.shop.description}</p> : null}
-            <div className="mt-3">
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
               <ShopStatus shop={page.shop} />
+              <ShopRating shop={page.shop} />
             </div>
             <p className="mt-2 text-sm text-text-secondary">
               {[page.shop.line1, page.shop.line2, page.shop.city, page.shop.pincode].filter(Boolean).join(", ")}

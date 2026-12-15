@@ -1,0 +1,125 @@
+package orders
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"maach/services/api/internal/dbgen"
+)
+
+// Kinds of notification an order produces, one per status it can reach.
+const (
+	NoticePlaced         = "order_placed"
+	NoticeAccepted       = "order_accepted"
+	NoticePreparing      = "order_preparing"
+	NoticeReady          = "order_ready"
+	NoticeOutForDelivery = "order_out_for_delivery"
+	NoticeDelivered      = "order_delivered"
+	NoticeDeclined       = "order_declined"
+	NoticeCancelled      = "order_cancelled"
+)
+
+// noticeData is what a client needs to open the order a notice is about.
+type noticeData struct {
+	OrderID     uuid.UUID `json:"order_id"`
+	OrderNumber string    `json:"order_number"`
+	Status      string    `json:"status"`
+}
+
+// notices says who is told what when an order reaches a status.
+//
+// The rule is that the two people an order belongs to, its customer and the
+// owner of its store, each hear about every step the other one took, and both
+// hear about a step neither took (a timeout, an admin's cancellation). Nobody
+// is told about what they did themselves.
+//
+// The words are written here, once, at the moment of the step, and stored. A
+// notification is a record of what someone was told, so it does not change if
+// the wording does later.
+func notices(order dbgen.Order, store dbgen.Vendor, to string, actor Actor, note *string) []dbgen.CreateNotificationsParams {
+	data, err := json.Marshal(noticeData{OrderID: order.ID, OrderNumber: order.Number, Status: to})
+	if err != nil {
+		// Unreachable: the struct holds an id and two strings.
+		panic(fmt.Sprintf("orders: notice data: %v", err))
+	}
+	reason := ""
+	if note != nil {
+		reason = *note
+	}
+
+	var forCustomer, forStore *notice
+	switch to {
+	case StatusPlaced:
+		forStore = &notice{NoticePlaced, "New order " + order.Number,
+			fmt.Sprintf("Accept or decline within %d minutes.", int(VendorTimeout.Minutes()))}
+	case StatusAccepted:
+		forCustomer = &notice{NoticeAccepted, "Order accepted",
+			fmt.Sprintf("%s has accepted order %s.", store.Name, order.Number)}
+	case StatusPreparing:
+		forCustomer = &notice{NoticePreparing, "Your fish is being prepared",
+			fmt.Sprintf("%s is preparing order %s.", store.Name, order.Number)}
+	case StatusReadyForPickup:
+		forCustomer = &notice{NoticeReady, "Order packed",
+			fmt.Sprintf("Order %s is packed and about to leave %s.", order.Number, store.Name)}
+	case StatusOutForDelivery:
+		forCustomer = &notice{NoticeOutForDelivery, "On its way",
+			fmt.Sprintf("Order %s from %s is on its way to you.", order.Number, store.Name)}
+	case StatusDelivered:
+		forCustomer = &notice{NoticeDelivered, "Delivered",
+			fmt.Sprintf("Order %s from %s has been delivered. Tell us how it was.", order.Number, store.Name)}
+	case StatusDeclined:
+		if actor.Role == RoleSystem {
+			forCustomer = &notice{NoticeDeclined, "Order closed",
+				fmt.Sprintf("%s did not respond in time, so order %s was closed. You have not been charged.", store.Name, order.Number)}
+			forStore = &notice{NoticeDeclined, "Order " + order.Number + " timed out",
+				fmt.Sprintf("It was not accepted within %d minutes and has been declined.", int(VendorTimeout.Minutes()))}
+		} else {
+			forCustomer = &notice{NoticeDeclined, "Order declined",
+				fmt.Sprintf("%s could not take order %s: %s", store.Name, order.Number, reason)}
+		}
+	case StatusCancelled:
+		if actor.Role == RoleCustomer {
+			forStore = &notice{NoticeCancelled, "Order " + order.Number + " cancelled",
+				"The customer cancelled it. The fish is back in your stock."}
+		} else {
+			forCustomer = &notice{NoticeCancelled, "Order cancelled",
+				fmt.Sprintf("Order %s was cancelled by MAACH support: %s", order.Number, reason)}
+			forStore = &notice{NoticeCancelled, "Order " + order.Number + " cancelled",
+				"MAACH support cancelled it: " + reason}
+		}
+	}
+
+	var out []dbgen.CreateNotificationsParams
+	if forCustomer != nil {
+		out = append(out, forCustomer.to(order.CustomerID, data))
+	}
+	if forStore != nil {
+		out = append(out, forStore.to(store.OwnerUserID, data))
+	}
+	return out
+}
+
+type notice struct {
+	kind, title, body string
+}
+
+func (n notice) to(userID uuid.UUID, data []byte) dbgen.CreateNotificationsParams {
+	return dbgen.CreateNotificationsParams{UserID: userID, Kind: n.kind, Title: n.title, Body: n.body, Data: data}
+}
+
+// notify writes the notices for a step inside the transaction that takes it.
+func notify(ctx context.Context, q *dbgen.Queries, rows []dbgen.CreateNotificationsParams) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	var err error
+	q.CreateNotifications(ctx, rows).Exec(func(_ int, rowErr error) {
+		if err == nil && rowErr != nil {
+			err = fmt.Errorf("orders: write notification: %w", rowErr)
+		}
+	})
+	return err
+}

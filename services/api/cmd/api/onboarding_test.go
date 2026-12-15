@@ -23,6 +23,7 @@ import (
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/inventory"
+	"maach/services/api/internal/notifications"
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/dbtest"
@@ -116,6 +117,7 @@ func newApp(t *testing.T) *app {
 		auth:         auth.NewHandler(authSvc, log, true, 0),
 		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
+		inbox:        notifications.NewHandler(notifications.NewService(pool, clock), log),
 		catalog:      catalog.NewHandler(catalogSvc, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, clock),

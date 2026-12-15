@@ -600,6 +600,53 @@ export interface paths {
         patch: operations["updateAddress"];
         trace?: never;
     };
+    "/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the caller has been told, newest first
+         * @description Every step of an order tells whoever did not take it: the store hears
+         *     of a new order and of a customer's cancellation, the customer hears of
+         *     everything the store does, and both hear of a timeout or an admin's
+         *     cancellation. `data` names the order.
+         */
+        get: operations["listMyNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read
+         * @description Send either `ids`, to mark those, or `up_to`, to mark everything sent
+         *     up to that moment. A client that shows the list passes the
+         *     `created_at` of the newest notification it holds, so that one which
+         *     arrives while the person is looking stays unread. Ids that are not the
+         *     caller's, or are read already, change nothing.
+         */
+        post: operations["markMyNotificationsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cart/price": {
         parameters: {
             query?: never;
@@ -688,6 +735,30 @@ export interface paths {
          *     into the store's stock.
          */
         post: operations["cancelMyOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review a delivered order
+         * @description One review per order, by the customer who placed it, once it has been
+         *     delivered. The store's `rating_avg` and `rating_count` take it into
+         *     account at once. A client that has just loaded the store's page, and
+         *     lists of stores, may show the old figures for up to half a minute, as
+         *     with any change to a store.
+         */
+        post: operations["reviewMyOrder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -873,6 +944,27 @@ export interface paths {
          *     goes back into stock.
          */
         post: operations["vendorDeclineOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's store today
+         * @description Open orders, what the store received and delivered today, and the
+         *     listings that are running out. Today starts at midnight in India.
+         */
+        get: operations["getMyStoreStats"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1458,6 +1550,73 @@ export interface components {
             pincode: string;
             location: components["schemas"]["Point"];
         };
+        StoreStats: {
+            /**
+             * Format: date-time
+             * @description The midnight, Indian time, that today's figures are counted from.
+             */
+            since: string;
+            /** @description Orders waiting for the store to accept or decline. */
+            awaiting_count: number;
+            /** @description Orders accepted and not yet delivered. */
+            in_progress_count: number;
+            /** @description Orders placed today, whatever became of them. */
+            received_today: number;
+            delivered_today: number;
+            /** @description The total of the orders delivered today. */
+            revenue_today_paise: number;
+            /**
+             * @description Listings with fewer than three minimum orders left, or sold out
+             *     through orders, emptiest first. Listings the store switched off or
+             *     hid itself are not included.
+             */
+            low_stock: {
+                /** Format: uuid */
+                id: string;
+                names: components["schemas"]["Names"];
+                status: components["schemas"]["ItemStatus"];
+                stock_grams: number;
+                min_order_grams: number;
+            }[];
+        };
+        Notification: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description What happened, for a client that wants its own icon or wording:
+             *     `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
+             *     `order_out_for_delivery`, `order_delivered`, `order_declined` or
+             *     `order_cancelled`. More kinds will be added; treat an unknown one
+             *     as a plain message.
+             * @example order_accepted
+             */
+            kind: string;
+            title: string;
+            body: string;
+            /** @description For order notifications, the order it is about. */
+            data: {
+                /** Format: uuid */
+                order_id?: string;
+                order_number?: string;
+                status?: components["schemas"]["OrderStatus"];
+            };
+            /** Format: date-time */
+            read_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        NewReview: {
+            /** @description Stars, one to five. */
+            rating: number;
+            /** @description Optional words. Leading and trailing spaces are dropped. */
+            text?: string;
+        };
+        Review: {
+            rating: number;
+            text: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
         /**
          * @description An order as its customer, its store and an admin all see it. The store
          *     delivers it itself, so it is given the address and the customer's
@@ -1505,6 +1664,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             items: components["schemas"]["OrderItem"][];
+            /** @description What the customer thought of it, once they have said. */
+            review: components["schemas"]["Review"] | null;
             /** @description Oldest first. Present on a single order, absent in lists. */
             events?: components["schemas"]["OrderEvent"][];
         };
@@ -2833,6 +2994,69 @@ export interface operations {
             422: components["responses"]["InvalidOrOutsideServiceArea"];
         };
     };
+    listMyNotifications: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of notifications and how many are unread in all. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Notification"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                        unread_count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    markMyNotificationsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids?: string[];
+                    /** Format: date-time */
+                    up_to?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description How many notifications are still unread. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        unread_count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
     priceCart: {
         parameters: {
             query?: never;
@@ -2992,6 +3216,49 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrderMovedOn"];
+        };
+    };
+    reviewMyOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReview"];
+            };
+        };
+        responses: {
+            /** @description The order, now carrying its review. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The order cannot be reviewed: it has not been delivered
+             *     (`order_not_delivered`) or it has a review already
+             *     (`already_reviewed`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["ValidationFailed"];
         };
     };
     followMyOrder: {
@@ -3191,6 +3458,28 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrderMovedOn"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getMyStoreStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The store's numbers as of now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStats"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     adminListOrders: {

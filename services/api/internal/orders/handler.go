@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -38,6 +39,7 @@ func (h *Handler) CustomerRoutes(r chi.Router) {
 	r.Get("/{id}", h.get(customer))
 	r.Get("/{id}/events", h.stream)
 	r.Post("/{id}/cancel", h.move(customer, StatusCancelled, false))
+	r.Post("/{id}/review", h.review)
 }
 
 // VendorRoutes mounts a store's orders. The caller is behind RequireStore.
@@ -273,6 +275,39 @@ func (h *Handler) actorAndOrder(w http.ResponseWriter, r *http.Request, as actor
 	return who, id, true
 }
 
+// reviewBody is what a customer says about a delivered order.
+type reviewBody struct {
+	Rating int16   `json:"rating" validate:"required,min=1,max=5"`
+	Text   *string `json:"text" validate:"omitempty,max=1000"`
+}
+
+func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
+	who, id, ok := h.actorAndOrder(w, r, customer)
+	if !ok {
+		return
+	}
+	var body reviewBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	// Words that are only spaces are no words.
+	text := body.Text
+	if text != nil {
+		trimmed := strings.TrimSpace(*text)
+		text = &trimmed
+		if trimmed == "" {
+			text = nil
+		}
+	}
+	order, err := h.svc.Review(r.Context(), who.UserID, id, body.Rating, text)
+	if err != nil {
+		h.fail(w, r, "review order", err)
+		return
+	}
+	httpx.AddLogField(r.Context(), "order_id", id.String())
+	httpx.WriteJSON(w, http.StatusCreated, NewDetailResponse(order))
+}
+
 func (h *Handler) listMine(w http.ResponseWriter, r *http.Request) {
 	who, ok := customer(r)
 	if !ok {
@@ -385,6 +420,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, op string, err er
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, "idempotency_key_reused", "this Idempotency-Key was already used for a different order")
 	case errors.Is(err, ErrStoreClosed):
 		httpx.WriteError(w, r, http.StatusConflict, "store_closed", "this store is not taking orders right now")
+	case errors.Is(err, ErrNotDelivered):
+		httpx.WriteError(w, r, http.StatusConflict, "order_not_delivered", "an order can be reviewed once it has been delivered")
+	case errors.Is(err, ErrAlreadyReviewed):
+		httpx.WriteError(w, r, http.StatusConflict, "already_reviewed", "this order has been reviewed already")
 	case errors.Is(err, ErrInvalidTransition):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_transition", "the order has moved on and can no longer do that")
 	default:

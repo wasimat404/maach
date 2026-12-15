@@ -51,6 +51,18 @@ type Fish struct {
 	UpdatedAt       time.Time
 }
 
+type Notification struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Kind      string
+	Title     string
+	Body      string
+	Data      []byte
+	ReadAt    *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type Order struct {
 	ID                 uuid.UUID
 	Number             string
@@ -107,6 +119,17 @@ type OrderItem struct {
 	LineTotalPaise         int32
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+}
+
+type Review struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	CustomerID uuid.UUID
+	VendorID   uuid.UUID
+	Rating     int16
+	Text       *string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type Session struct {

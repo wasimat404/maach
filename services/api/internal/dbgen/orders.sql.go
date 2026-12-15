@@ -137,6 +137,42 @@ func (q *Queries) CreateOrderEvent(ctx context.Context, arg CreateOrderEventPara
 	return i, err
 }
 
+const createReview = `-- name: CreateReview :one
+INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at
+`
+
+type CreateReviewParams struct {
+	OrderID    uuid.UUID
+	CustomerID uuid.UUID
+	VendorID   uuid.UUID
+	Rating     int16
+	Text       *string
+}
+
+func (q *Queries) CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error) {
+	row := q.db.QueryRow(ctx, createReview,
+		arg.OrderID,
+		arg.CustomerID,
+		arg.VendorID,
+		arg.Rating,
+		arg.Text,
+	)
+	var i Review
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Rating,
+		&i.Text,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getOrder = `-- name: GetOrder :one
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at FROM orders WHERE id = $1
 `
@@ -729,6 +765,39 @@ func (q *Queries) ListPartiesForOrders(ctx context.Context, orderIds []uuid.UUID
 	return items, nil
 }
 
+const listReviewsForOrders = `-- name: ListReviewsForOrders :many
+SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at FROM reviews WHERE order_id = ANY ($1::uuid[])
+`
+
+func (q *Queries) ListReviewsForOrders(ctx context.Context, orderIds []uuid.UUID) ([]Review, error) {
+	rows, err := q.db.Query(ctx, listReviewsForOrders, orderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Review{}
+	for rows.Next() {
+		var i Review
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.CustomerID,
+			&i.VendorID,
+			&i.Rating,
+			&i.Text,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockItemsForOrder = `-- name: LockItemsForOrder :many
 SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.names AS fish_names
   FROM vendor_items i
@@ -836,6 +905,34 @@ func (q *Queries) LockOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 	return i, err
 }
 
+const lockVendorForRating = `-- name: LockVendorForRating :exec
+SELECT 1 FROM vendors WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Reviews of one store are written one at a time, so that each recomputes the
+// store's rating from every review before it. NO KEY UPDATE is the lock an
+// ordinary UPDATE of the row takes; unlike FOR UPDATE it does not hold up
+// orders being placed at the store, which only need the row to keep existing.
+func (q *Queries) LockVendorForRating(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockVendorForRating, id)
+	return err
+}
+
+const refreshVendorRating = `-- name: RefreshVendorRating :exec
+UPDATE vendors v
+   SET rating_avg = r.average, rating_count = r.reviews
+  FROM (SELECT round(avg(rating), 2) AS average, count(*)::integer AS reviews
+          FROM reviews WHERE vendor_id = $1) r
+ WHERE v.id = $1
+`
+
+// The store's rating is the mean of its reviews, to two places as the column
+// holds it. Recomputed from the reviews themselves, so it cannot drift.
+func (q *Queries) RefreshVendorRating(ctx context.Context, vendorID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, refreshVendorRating, vendorID)
+	return err
+}
+
 const returnStock = `-- name: ReturnStock :exec
 UPDATE vendor_items
    SET stock_grams = stock_grams + $1,
@@ -864,12 +961,12 @@ UPDATE orders
    SET status         = $1,
        payment_status = $2,
        decline_reason = coalesce($3, decline_reason),
-       accepted_at    = CASE WHEN $1::text = 'accepted'         THEN now() ELSE accepted_at END,
-       ready_at       = CASE WHEN $1::text = 'ready_for_pickup' THEN now() ELSE ready_at END,
-       picked_up_at   = CASE WHEN $1::text = 'out_for_delivery' THEN now() ELSE picked_up_at END,
-       delivered_at   = CASE WHEN $1::text = 'delivered'        THEN now() ELSE delivered_at END,
-       cancelled_at   = CASE WHEN $1::text = 'cancelled'        THEN now() ELSE cancelled_at END
- WHERE id = $4
+       accepted_at    = CASE WHEN $1::text = 'accepted'         THEN $4::timestamptz ELSE accepted_at END,
+       ready_at       = CASE WHEN $1::text = 'ready_for_pickup' THEN $4::timestamptz ELSE ready_at END,
+       picked_up_at   = CASE WHEN $1::text = 'out_for_delivery' THEN $4::timestamptz ELSE picked_up_at END,
+       delivered_at   = CASE WHEN $1::text = 'delivered'        THEN $4::timestamptz ELSE delivered_at END,
+       cancelled_at   = CASE WHEN $1::text = 'cancelled'        THEN $4::timestamptz ELSE cancelled_at END
+ WHERE id = $5
 RETURNING id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
 `
 
@@ -877,16 +974,20 @@ type SetOrderStatusParams struct {
 	Status        string
 	PaymentStatus string
 	DeclineReason *string
+	At            time.Time
 	ID            uuid.UUID
 }
 
-// Only orders.Transition calls this. Each timestamp is stamped the first time
-// its status is reached.
+// Only orders.Transition calls this. Each timestamp is stamped when its status
+// is reached, with the moment the service gives: the same clock that stamped
+// placed_at and that the ten-minute timeout is measured by, not the
+// database's, so that an order's times all come from one place.
 func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) (Order, error) {
 	row := q.db.QueryRow(ctx, setOrderStatus,
 		arg.Status,
 		arg.PaymentStatus,
 		arg.DeclineReason,
+		arg.At,
 		arg.ID,
 	)
 	var i Order
@@ -920,6 +1021,50 @@ func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) 
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const vendorOrderStats = `-- name: VendorOrderStats :one
+SELECT
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.status = 'placed')::integer AS awaiting,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1
+        AND o.status IN ('accepted', 'preparing', 'ready_for_pickup', 'out_for_delivery'))::integer AS in_progress,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.placed_at >= $2)::integer AS received,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.delivered_at >= $2)::integer AS delivered,
+    (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
+      WHERE o.vendor_id = $1 AND o.delivered_at >= $2)::bigint AS revenue_paise
+`
+
+type VendorOrderStatsParams struct {
+	VendorID uuid.UUID
+	Since    *time.Time
+}
+
+type VendorOrderStatsRow struct {
+	Awaiting     int32
+	InProgress   int32
+	Received     int32
+	Delivered    int32
+	RevenuePaise int64
+}
+
+// The store's day at a glance. Each count walks one index and only the rows
+// it counts: open orders by (vendor, status), the day's orders by when they
+// were placed, the day's deliveries by when they were delivered.
+func (q *Queries) VendorOrderStats(ctx context.Context, arg VendorOrderStatsParams) (VendorOrderStatsRow, error) {
+	row := q.db.QueryRow(ctx, vendorOrderStats, arg.VendorID, arg.Since)
+	var i VendorOrderStatsRow
+	err := row.Scan(
+		&i.Awaiting,
+		&i.InProgress,
+		&i.Received,
+		&i.Delivered,
+		&i.RevenuePaise,
 	)
 	return i, err
 }

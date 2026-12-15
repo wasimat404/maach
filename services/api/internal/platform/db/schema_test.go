@@ -721,3 +721,75 @@ func TestOrdersConstraints(t *testing.T) {
 		wantPgError(t, exec(`DELETE FROM addresses WHERE id = $1`, addressID), fkViolation, "deleting an address an order went to")
 	})
 }
+
+func TestReviewsConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	vendorID := newVendor(ctx, t, pool, "+919830000081", "reviews-fish")
+	customer := insertUser(ctx, t, pool, "+919830000082", "customer")
+
+	var orderID string
+	if err := pool.QueryRow(ctx, `
+		WITH home AS (
+			INSERT INTO addresses (user_id, label, line1, city, pincode, location)
+			VALUES ($1, 'Home', '12 Hindustan Park', 'Kolkata', '700029', ST_SetSRID(ST_MakePoint(88.3653, 22.5177), 4326))
+			RETURNING id, location)
+		INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location, status,
+		                    payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise,
+		                    total_paise, idempotency_key, request_hash)
+		SELECT $1, $2, home.id, '{"line1": "12 Hindustan Park"}', home.location, 'delivered',
+		       'cod', 'paid', 32000, 0, 0, 32000, 'key-00000001', sha256('x')
+		  FROM home
+		RETURNING id`, customer, vendorID).Scan(&orderID); err != nil {
+		t.Fatalf("order: %v", err)
+	}
+
+	review := func(rating int, text any) error {
+		_, err := pool.Exec(ctx, `INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
+		                          VALUES ($1, $2, $3, $4, $5)`, orderID, customer, vendorID, rating, text)
+		return err
+	}
+
+	wantPgError(t, review(0, nil), checkViolation, "no stars")
+	wantPgError(t, review(6, nil), checkViolation, "six stars")
+	wantPgError(t, review(5, "   "), checkViolation, "words that are only spaces")
+	wantPgError(t, review(5, strings.Repeat("ম", 1001)), checkViolation, "1001 characters")
+	if err := review(5, strings.Repeat("ম", 1000)); err != nil {
+		t.Fatalf("a five-star review of 1000 characters rejected: %v", err)
+	}
+	wantPgError(t, review(4, nil), uniqueViolation, "a second review of the same order")
+
+	_, err := pool.Exec(ctx, `DELETE FROM orders WHERE id = $1`, orderID)
+	wantPgError(t, err, fkViolation, "deleting a reviewed order")
+}
+
+func TestNotificationsConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	user := insertUser(ctx, t, pool, "+919830000091", "customer")
+
+	notify := func(kind, title, body, data string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO notifications (user_id, kind, title, body, data) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+			user, kind, title, body, data)
+		return err
+	}
+	if err := notify("order_accepted", "Order accepted", "Gariahat Fish Centre has accepted order FC-20491.", `{"order_id": "x"}`); err != nil {
+		t.Fatalf("a plain notification rejected: %v", err)
+	}
+	wantPgError(t, notify("Order Accepted", "t", "b", `{}`), checkViolation, "a kind that is not snake_case")
+	wantPgError(t, notify("order_accepted", "  ", "b", `{}`), checkViolation, "a blank title")
+	wantPgError(t, notify("order_accepted", strings.Repeat("ক", 101), "b", `{}`), checkViolation, "a 101-character title")
+	wantPgError(t, notify("order_accepted", "t", strings.Repeat("ক", 401), `{}`), checkViolation, "a 401-character body")
+	wantPgError(t, notify("order_accepted", "t", "b", `[]`), checkViolation, "data that is not an object")
+
+	// A person's notifications go when the person does.
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, user); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d notifications outlived their owner (%v)", left, err)
+	}
+}

@@ -55,9 +55,9 @@ function OrderList() {
 
   return (
     <main className="px-gutter pb-10 pt-6">
-      <Link href="/" className="inline-flex items-center gap-2 text-sm font-heading text-primary">
+      <Link href="/account" className="inline-flex items-center gap-2 text-sm font-heading text-primary">
         <ArrowLeft className="size-4" aria-hidden="true" />
-        All shops
+        Your account
       </Link>
       <h1 className="mt-6 text-2xl text-text">Your orders</h1>
 

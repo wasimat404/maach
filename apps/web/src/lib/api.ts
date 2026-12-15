@@ -173,6 +173,10 @@ export function describeError(error: ApiError | undefined, response: Response | 
     }
     case "invalid_transition":
       return "This has changed since the page was loaded. Reload and try again.";
+    case "already_reviewed":
+      return "You have already reviewed this order.";
+    case "order_not_delivered":
+      return "You can review an order once it has been delivered.";
     case "outside_service_area":
       return "MAACH does not deliver there yet. We serve Kolkata, Howrah, Salt Lake and New Town.";
     case "address_limit_reached":

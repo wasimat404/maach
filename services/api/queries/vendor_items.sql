@@ -148,3 +148,16 @@ SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise, t.names AS cut_na
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY (@vendor_item_ids::uuid[])
  ORDER BY c.vendor_item_id, t.sort;
+
+-- name: ListLowStockItems :many
+-- Listings that are running out or have run out through orders: fewer than
+-- three minimum orders left, emptiest first. What the vendor switched off or
+-- hid is their own decision and is not reported back to them.
+SELECT sqlc.embed(i), f.names AS fish_names
+  FROM vendor_items i
+  JOIN fish f ON f.id = i.fish_id
+ WHERE i.vendor_id = @vendor_id
+   AND i.deleted_at IS NULL
+   AND (i.status = 'sold_out' OR (i.status = 'in_stock' AND i.stock_grams < 3 * i.min_order_grams))
+ ORDER BY i.stock_grams, i.id
+ LIMIT @max_items;

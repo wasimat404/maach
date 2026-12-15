@@ -150,6 +150,16 @@ The customer's order page follows along live. An order the store does not
 accept within ten minutes is declined by the worker and its fish goes back on
 sale. Admins see every order at http://localhost:3000/admin/orders.
 
+Each step also leaves a notice for the other side. The customer reads theirs
+under Account, and can rate the shop from the order page once the order is
+delivered. The store reads its notices and its figures for the day through the
+API:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/v1/me/notifications
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/v1/vendor/stats
+```
+
 ## API
 
 The contract is [`services/api/openapi.yaml`](services/api/openapi.yaml). The
