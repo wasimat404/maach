@@ -50,7 +50,7 @@ function OrderDesk() {
       setError(null);
       try {
         const { data, error: failure, response } = await api.GET("/v1/admin/orders", {
-          params: { query: { status: filter === "all" ? undefined : filter, cursor: cursor ?? undefined } },
+          params: { query: { status: filter === "all" ? undefined : [filter], cursor: cursor ?? undefined } },
         });
         if (request !== latestRequest.current) {
           return;
