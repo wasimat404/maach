@@ -793,3 +793,39 @@ func TestNotificationsConstraints(t *testing.T) {
 		t.Errorf("%d notifications outlived their owner (%v)", left, err)
 	}
 }
+
+func TestPushSubscriptionsConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	user := insertUser(ctx, t, pool, "+919830000092", "customer")
+	other := insertUser(ctx, t, pool, "+919830000093", "customer")
+
+	// The keys as a browser gives them: 65 and 16 bytes in unpadded base64url.
+	p256dh, auth := strings.Repeat("A", 87), strings.Repeat("A", 22)
+	subscribe := func(who, endpoint, p256dh, auth string, agent *string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES ($1, $2, $3, $4, $5)`,
+			who, endpoint, p256dh, auth, agent)
+		return err
+	}
+	const endpoint = "https://fcm.googleapis.com/fcm/send/abc"
+	if err := subscribe(user, endpoint, p256dh, auth, nil); err != nil {
+		t.Fatalf("a plain subscription rejected: %v", err)
+	}
+	wantPgError(t, subscribe(other, endpoint, p256dh, auth, nil), uniqueViolation, "one browser subscribed for two people")
+	wantPgError(t, subscribe(user, "http://fcm.googleapis.com/fcm/send/abd", p256dh, auth, nil), checkViolation, "an endpoint that is not https")
+	wantPgError(t, subscribe(user, "https://fcm.googleapis.com/"+strings.Repeat("a", 2048), p256dh, auth, nil), checkViolation, "an endpoint over 2048 characters")
+	wantPgError(t, subscribe(user, endpoint+"1", p256dh+"=", auth, nil), checkViolation, "a padded p256dh")
+	wantPgError(t, subscribe(user, endpoint+"2", p256dh, auth[:21], nil), checkViolation, "a short auth secret")
+	long := strings.Repeat("a", 401)
+	wantPgError(t, subscribe(user, endpoint+"3", p256dh, auth, &long), checkViolation, "a 401-character user agent")
+
+	// A person's subscriptions go when the person does.
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, user); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM push_subscriptions`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d subscriptions outlived their owner (%v)", left, err)
+	}
+}
