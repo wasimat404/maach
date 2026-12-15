@@ -52,6 +52,8 @@ func TestOnlyPushServicesAreAllowed(t *testing.T) {
 	for _, endpoint := range []string{
 		"https://fcm.googleapis.com/fcm/send/dQw4w9:APA91b",
 		"https://FCM.googleapis.com/fcm/send/dQw4w9",
+		"https://fcm.googleapis.com/wp/dQw4w9",
+		"https://jmt17.google.com/fcm/send/dQw4w9:APA91b",
 		"https://updates.push.services.mozilla.com/wpush/v2/gAAAA",
 		"https://wns2-pn1p.notify.windows.com/w/?token=BQYAAAD",
 		"https://web.push.apple.com/QGuQyavXutnMH",
@@ -65,6 +67,7 @@ func TestOnlyPushServicesAreAllowed(t *testing.T) {
 		"an unknown host":                   "https://push.example.com/send/1",
 		"plain http":                        "http://fcm.googleapis.com/fcm/send/1",
 		"a lookalike prefix":                "https://evilfcm.googleapis.com/fcm/send/1",
+		"another Google host":               "https://www.google.com/fcm/send/1",
 		"a subdomain of an exact entry":     "https://x.fcm.googleapis.com/fcm/send/1",
 		"the name as someone's subdomain":   "https://fcm.googleapis.com.example.com/send/1",
 		"a wildcard's parent with no label": "https://notify.windows.com/w/1",

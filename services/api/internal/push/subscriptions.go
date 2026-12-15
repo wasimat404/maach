@@ -22,8 +22,13 @@ const MaxSubscriptionsPerUser = 10
 
 // DefaultHosts are the push services of the browsers that implement Web Push.
 // An entry that starts with a dot matches any host ending in it.
+//
+// The list has to be kept up: a browser whose push service is missing from it
+// cannot switch notifications on. Chromium names its two hosts in
+// components/push_messaging/push_messaging_constants.cc.
 var DefaultHosts = []string{
 	"fcm.googleapis.com",                // Chrome, Edge on Android, Samsung Internet, Opera, Brave
+	"jmt17.google.com",                  // Chrome's pre-release channels and Chrome for Testing
 	"updates.push.services.mozilla.com", // Firefox
 	".notify.windows.com",               // Edge on Windows
 	".push.apple.com",                   // Safari
