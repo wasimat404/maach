@@ -173,8 +173,8 @@ once has not been measured yet; that belongs to the M6 load test.
 | M1 Auth and onboarding | API, `/login` and `/admin` merged, PR #2 | vendor onboarding screens need the Figma exports; Google sign-in needs a client ID |
 | M2 Catalogue and inventory | API and `/admin/fish` merged, PR #3 | item and hours screens need the Figma exports |
 | M3 Discovery | merged, PR #4 | Google Places key for address autocomplete |
-| M4 Orders | cash-on-delivery ordering end to end: pricing, placing, state machine, live tracking, timeout worker, customer and admin screens | Razorpay test keys for online payment and refunds; Figma exports for the store's order screens |
-| M5 Notifications, history, payouts | Web Push, SMS on order events, order history, payouts, reviews | MSG91 key |
+| M4 Orders | cash on delivery merged, PR #5: pricing, placing, state machine, live tracking, timeout worker, customer and admin screens | Razorpay test keys for online payment and refunds; Figma exports for the store's order screens |
+| M5 Notifications, history, payouts | part one: reviews, in-app notifications, `/account`, the store's daily figures. Still to come: Web Push, SMS on order events, order history filters, payouts | MSG91 key for SMS; Figma exports for the store's notification and history screens; a decision on how cash orders enter a payout |
 | M6 Infra and hardening | Terraform, Helm, Argo CD, dashboards and alerts, 75k load test, restore drill | AWS account |
 
 Within a milestone the API comes first with tests against real Postgres, Redis

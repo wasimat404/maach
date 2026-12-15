@@ -258,7 +258,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - Adding to a cart from a shop page or a search result: carts are M4.
 - Falling back to the primary when the read replica is down: M6, with the infrastructure to test it.
 
-## M4: Orders, cash on delivery (2026-12-15)
+## M4: Orders, cash on delivery (merged 2026-12-15, PR #5)
 
 **Scope**
 
@@ -325,6 +325,46 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - The cart screen keeps one idempotency key for as long as the cart, address, note and payment method do not change, so pressing "Place order" again after a network failure cannot create a second order.
 - The order page applies each event from the stream to the order it already shows rather than fetching the order again. For a cash order the payment line follows from the status (delivered is paid, declined or cancelled is nothing to pay).
 - There is no screen for the store's side of an order. Working an order (`/vendor/orders/[id]`, the decline sheet, ready for pickup) is among the Figma exports that have not arrived, and the order list beside it is to be built in their style. Until then a store acts through the API, as the README shows.
-- The handoff's `/account` page is not built; signed-in customers reach their orders and addresses from the links at the top of the home screen.
+- The handoff's `/account` page was not built in M4; it came with M5, below.
 - The admin's order history names who acted by their part in the order (customer, vendor, admin, system), which is all the API tells it.
 
+
+## M5, part one: Reviews, the inbox and the store's day (2026-12-15)
+
+**Scope**
+
+- M5 is split. This part is what needs no outside key and no Figma export: reviews, in-app notifications with the customer's screen for them, and the store's daily figures. Web Push, SMS, payouts and the store's own notification and history screens follow.
+
+**Reviews**
+
+- One review per order, by the customer who placed it, once it is delivered. A declined or cancelled order has nothing to review. Somebody else's order answers 404, like every other request about an order that is not yours.
+- A review cannot be edited or deleted. The handoff gives it no `updated_at` and no endpoint for either, and a rating that can be revised after a conversation with the store is worth less than one that cannot.
+- The text is optional. It is trimmed, a blank one is stored as no text, and it may be 1,000 characters long.
+- A store's `rating_avg` and `rating_count` are recomputed from its reviews inside the review's transaction, with the store's row locked. Adding to a running average is cheaper and drifts the first time two reviews land together; the recount reads one index range and cannot be wrong. The lock is `FOR NO KEY UPDATE`, so it does not hold up orders being placed with the same store, which only need the store's row to go on existing.
+- The store's cached page is dropped after the commit, the same as after a stock change, so the next visitor sees the new rating. A browser that loaded the page within the last 30 seconds may still show the old one.
+- Reviews are not listed publicly yet. The handoff has no endpoint for it and no screen shows more than the average. The order carries its own review, so the customer sees what they wrote.
+
+**Notifications**
+
+- Each step of an order writes its notices in the same transaction as the step. A notice about a step that was rolled back, or a step with no notice, cannot happen.
+- Who is told: the customer and the store's owner each hear about what the other did, both hear about what the system or an admin did, and nobody is told about their own action.
+- The words are stored when the notice is written, in English. A notice is a record of what someone was told at the time, and rewording the template later should not change old ones. `kind` and `data` (`order_id`, `order_number`, `status`) are there for a client that wants to say it differently or link to the order.
+- Indexes differ from the handoff's single `(user_id, read_at, created_at desc)`: that one cannot serve the inbox, which lists read and unread together by time. There is one on `(user_id, created_at desc, id desc)` for the list and a partial one on unread rows for the count.
+- `POST /me/notifications/read` takes either a list of ids or `up_to`, a time. A client marking "everything I have seen" sends the newest notice's time; one that arrived while the screen was open is later than that and stays unread. "Mark all" with no bound would have swallowed it.
+- A notice belongs to one user and goes when the user does. Nothing else refers to it.
+- The handoff lists a notifications screen for stores only. Customers get one too (`/notifications`); it is the only place the inbox is visible until the store's screen can be built from its Figma export, and customers are told about more steps than stores are.
+- The unread count in the header is fetched once per screen, not pushed. The order page, where seconds matter, is already live.
+
+**The store's day**
+
+- `GET /vendor/stats`. "Today" starts at midnight in India whatever zone the server keeps.
+- Received today counts orders placed today, whatever became of them. Delivered today and today's revenue go by the day of delivery: an order placed at 23:50 and delivered at 00:20 is the next day's sale. Revenue is the total the customer paid, delivery fee included and before the platform's commission. What the store is owed is a payout question and is answered there.
+- A listing is running out when fewer than three minimum orders of it are left, or when orders have sold it out. A fixed weight would be wrong for both prawns sold from 250 g and whole fish sold from 2 kg. Listings the store switched off or hid are its own doing and are not reported back to it. At most 20 are returned, emptiest first.
+- Two partial indexes, on `(vendor_id, placed_at)` and `(vendor_id, delivered_at)`, so that a day's counts do not read the store's whole history. Payout periods will use the second.
+- An order's `accepted_at`, `delivered_at` and the like are now stamped from the service's clock, as `placed_at` and the ten-minute timeout already were. They had been the database's `now()`, which made an order's times come from two clocks.
+
+**Web (M5)**
+
+- The home screen's header had grown to four links. It now has one, Account, carrying the unread count; `/account` leads to orders, notifications and addresses and signs out. This is the handoff's `/account` page.
+- The review form sits on the order page once the order is delivered and is replaced by the review once sent.
+- A shop shows its rating as a star, the average to one decimal place and the number of reviews, and shows nothing until it has a review.
