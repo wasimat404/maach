@@ -1,5 +1,7 @@
 // Package geo holds the geographic primitives shared by addresses, vendors and
-// orders: a point type that round-trips through PostGIS, and the launch area.
+// orders: a point type that round-trips through PostGIS, distance measured the
+// way PostGIS measures it, the grid that nearby-store results are cached on,
+// and the launch area.
 package geo
 
 import (
