@@ -225,7 +225,7 @@ func (h *Handler) PresignDocument(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limited.RetryAfter.Seconds()))))
 		httpx.WriteError(w, r, http.StatusTooManyRequests, "rate_limited", "too many uploads; try again later")
 	case err != nil:
-		h.internal(w, r, "presign document", err)
+		httpx.WriteInternal(w, r, h.log, "presign document", err)
 	default:
 		w.Header().Set("Cache-Control", "no-store")
 		httpx.WriteJSON(w, http.StatusOK, presignResponse{
@@ -253,23 +253,14 @@ func (h *Handler) AttachDocument(w http.ResponseWriter, r *http.Request) {
 	doc, err := h.docs.Attach(r.Context(), store.ID, body.Kind, body.Key)
 	switch {
 	case errors.Is(err, ErrForeignKey):
-		h.invalidField(w, r, "key", "is not an upload issued for this store and document kind")
+		httpx.WriteInvalidField(w, r, "key", "is not an upload issued for this store and document kind")
 	case errors.Is(err, ErrNotUploaded):
-		h.invalidField(w, r, "key", "has no uploaded file; upload it to upload_url first")
+		httpx.WriteInvalidField(w, r, "key", "has no uploaded file; upload it to upload_url first")
 	case errors.Is(err, ErrUnacceptableUpload):
-		h.invalidField(w, r, "key", "is not a PDF, JPEG or PNG of at most 10 MB")
+		httpx.WriteInvalidField(w, r, "key", "is not a PDF, JPEG or PNG of at most 10 MB")
 	case err != nil:
-		h.internal(w, r, "attach document", err)
+		httpx.WriteInternal(w, r, h.log, "attach document", err)
 	default:
 		httpx.WriteJSON(w, http.StatusCreated, NewDocumentResponse(doc))
 	}
-}
-
-func (h *Handler) invalidField(w http.ResponseWriter, r *http.Request, field, message string) {
-	httpx.WriteJSON(w, http.StatusUnprocessableEntity, httpx.ErrorBody{Error: httpx.ErrorDetail{
-		Code:      "validation_failed",
-		Message:   "one or more fields are invalid",
-		RequestID: httpx.RequestIDFrom(r.Context()),
-		Fields:    map[string]string{field: message},
-	}})
 }

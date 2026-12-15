@@ -73,7 +73,7 @@ func (h *Handler) listVendors(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := h.queries.ListVendorsForAdmin(r.Context(), params)
 	if err != nil {
-		h.internal(w, r, "list vendors", err)
+		httpx.WriteInternal(w, r, h.log, "list vendors", err)
 		return
 	}
 	page := httpx.Page[vendors.Response]{Items: make([]vendors.Response, 0, len(rows))}
@@ -108,12 +108,12 @@ func (h *Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, http.StatusNotFound, "not_found", "vendor not found")
 			return
 		}
-		h.internal(w, r, "load vendor", err)
+		httpx.WriteInternal(w, r, h.log, "load vendor", err)
 		return
 	}
 	docs, err := h.docs.ForAdmin(r.Context(), id)
 	if err != nil {
-		h.internal(w, r, "list documents", err)
+		httpx.WriteInternal(w, r, h.log, "list documents", err)
 		return
 	}
 
@@ -174,7 +174,7 @@ func (h *Handler) transition(to string) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			h.internal(w, r, "set vendor status", err)
+			httpx.WriteInternal(w, r, h.log, "set vendor status", err)
 			return
 		}
 
@@ -199,18 +199,9 @@ func (h *Handler) explainNoTransition(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	if err != nil {
-		h.internal(w, r, "load vendor", err)
+		httpx.WriteInternal(w, r, h.log, "load vendor", err)
 		return
 	}
 	httpx.WriteError(w, r, http.StatusConflict, "invalid_transition",
 		"a vendor that is "+current.Status+" cannot be moved to "+to)
-}
-
-func (h *Handler) internal(w http.ResponseWriter, r *http.Request, op string, err error) {
-	h.log.Error("admin handler failed",
-		zap.String("request_id", httpx.RequestIDFrom(r.Context())),
-		zap.String("op", op),
-		zap.Error(err),
-	)
-	httpx.WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
 }

@@ -75,11 +75,11 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	vendor, err := h.svc.Register(r.Context(), principal.UserID, reg)
 	switch {
 	case errors.Is(err, ErrOutsideLaunchArea):
-		h.invalidField(w, r, "location", "is outside the area MAACH currently serves (Kolkata, Howrah, Salt Lake, New Town)")
+		httpx.WriteInvalidField(w, r, "location", "is outside the area MAACH currently serves (Kolkata, Howrah, Salt Lake, New Town)")
 	case errors.Is(err, ErrAlreadyRegistered):
 		httpx.WriteError(w, r, http.StatusConflict, "already_registered", "your store is already registered")
 	case err != nil:
-		h.internal(w, r, "register", err)
+		httpx.WriteInternal(w, r, h.log, "register", err)
 	default:
 		httpx.AddLogField(r.Context(), "vendor_id", vendor.ID.String())
 		httpx.WriteJSON(w, http.StatusCreated, NewResponse(vendor))
@@ -117,21 +117,12 @@ func (h *Handler) RequireStore(next http.Handler) http.Handler {
 			httpx.WriteError(w, r, http.StatusNotFound, "vendor_not_registered", "register your store first")
 			return
 		case err != nil:
-			h.internal(w, r, "load store", err)
+			httpx.WriteInternal(w, r, h.log, "load store", err)
 			return
 		}
 		httpx.AddLogField(r.Context(), "vendor_id", vendor.ID.String())
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), storeKey{}, vendor)))
 	})
-}
-
-func (h *Handler) internal(w http.ResponseWriter, r *http.Request, op string, err error) {
-	h.log.Error("vendors handler failed",
-		zap.String("request_id", httpx.RequestIDFrom(r.Context())),
-		zap.String("op", op),
-		zap.Error(err),
-	)
-	httpx.WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
 }
 
 func trimPtr(s *string) *string {

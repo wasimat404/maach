@@ -77,7 +77,7 @@ func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrDeliveryFailed):
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "otp_delivery_failed", "we could not send the code; try again shortly")
 	case err != nil:
-		h.internal(w, r, "request otp", err)
+		httpx.WriteInternal(w, r, h.log, "request otp", err)
 	default:
 		httpx.WriteJSON(w, http.StatusOK, otpRequestResponse{ExpiresIn: int(OTPTTL.Seconds())})
 	}
@@ -125,7 +125,7 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrAccountSuspended):
 		httpx.WriteError(w, r, http.StatusForbidden, "account_suspended", "this account has been suspended")
 	case err != nil:
-		h.internal(w, r, "verify otp", err)
+		httpx.WriteInternal(w, r, h.log, "verify otp", err)
 	default:
 		h.writeLogin(w, r, login)
 	}
@@ -141,7 +141,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 		h.clearRefreshCookie(w)
 		httpx.WriteError(w, r, http.StatusForbidden, "account_suspended", "this account has been suspended")
 	case err != nil:
-		h.internal(w, r, "refresh", err)
+		httpx.WriteInternal(w, r, h.log, "refresh", err)
 	default:
 		h.writeLogin(w, r, login)
 	}
@@ -149,7 +149,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.Logout(r.Context(), h.refreshToken(r)); err != nil {
-		h.internal(w, r, "logout", err)
+		httpx.WriteInternal(w, r, h.log, "logout", err)
 		return
 	}
 	h.clearRefreshCookie(w)
@@ -205,13 +205,4 @@ func (h *Handler) refreshToken(r *http.Request) string {
 
 func (h *Handler) sessionMeta(r *http.Request) SessionMeta {
 	return SessionMeta{UserAgent: r.UserAgent(), IP: httpx.ClientIP(r, h.trustedProxyHops)}
-}
-
-func (h *Handler) internal(w http.ResponseWriter, r *http.Request, op string, err error) {
-	h.log.Error("auth handler failed",
-		zap.String("request_id", httpx.RequestIDFrom(r.Context())),
-		zap.String("op", op),
-		zap.Error(err),
-	)
-	httpx.WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
 }
