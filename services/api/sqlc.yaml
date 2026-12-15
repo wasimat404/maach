@@ -26,6 +26,12 @@ sql:
               pointer: true
           - db_type: geography
             go_type: maach/services/api/internal/geo.Point
+          - column: fish.names
+            go_type: maach/services/api/internal/i18n.Names
+          - column: cut_types.names
+            go_type: maach/services/api/internal/i18n.Names
+          - column: vendor_items.names_override
+            go_type: maach/services/api/internal/i18n.Names
           - db_type: inet
             nullable: true
             go_type:

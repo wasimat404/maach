@@ -1,6 +1,7 @@
 // Command api is the MAACH HTTP API. Run without arguments it serves; run as
 // `api migrate up|down|status` it manages the schema with the embedded migrations,
-// and `api grant-admin +91XXXXXXXXXX` bootstraps an administrator.
+// `api grant-admin +91XXXXXXXXXX` bootstraps an administrator, and
+// `api seed-demo +91XXXXXXXXXX` fills a development database with a demo store.
 package main
 
 import (
@@ -19,7 +20,9 @@ import (
 
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
+	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/dbgen"
+	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/notify"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
@@ -59,8 +62,10 @@ func run(args []string) error {
 		return migrate(ctx, cfg, log, args[1:])
 	case args[0] == "grant-admin":
 		return grantAdmin(ctx, cfg, log, args[1:])
+	case args[0] == "seed-demo":
+		return seedDemo(ctx, cfg, log, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status | grant-admin +91XXXXXXXXXX])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX])", args[0])
 	}
 }
 
@@ -100,6 +105,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	}
 	limiter := redis.NewLimiter(rdb)
 	documents := vendors.NewDocuments(pool, kyc, limiter, log)
+	catalogSvc := catalog.NewService(pool)
 
 	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
@@ -121,6 +127,8 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
 		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
+		catalog:   catalog.NewHandler(catalogSvc, log),
+		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
 		admin:     admin.NewHandler(pool, documents, log),
 	})
 

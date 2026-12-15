@@ -18,6 +18,8 @@ import (
 
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
+	"maach/services/api/internal/catalog"
+	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
@@ -56,6 +58,15 @@ func newApp(t *testing.T) *app {
 	rdb := dbtest.NewRedis(t)
 	core, logs := observer.New(zap.InfoLevel)
 	log := zap.New(core)
+	// A 500 tells the test nothing; the cause is in the server's error log.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		for _, entry := range logs.FilterLevelExact(zap.ErrorLevel).All() {
+			t.Logf("server error log: %s %v", entry.Message, entry.ContextMap())
+		}
+	})
 	inbox := &smsInbox{}
 	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
 	limiter := redis.NewLimiter(rdb)
@@ -63,6 +74,7 @@ func newApp(t *testing.T) *app {
 		auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), auth.OTPTTL),
 		limiter, inbox, tokens, log)
 	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
+	catalogSvc := catalog.NewService(pool)
 
 	return &app{t: t, pool: pool, inbox: inbox, logs: logs, h: newRouter(routerDeps{
 		log:       log,
@@ -70,6 +82,8 @@ func newApp(t *testing.T) *app {
 		tokens:    tokens,
 		auth:      auth.NewHandler(authSvc, log, true, 0),
 		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
+		catalog:   catalog.NewHandler(catalogSvc, log),
+		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
 		admin:     admin.NewHandler(pool, documents, log),
 	})}
 }

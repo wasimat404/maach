@@ -129,9 +129,10 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       WEB_ORIGIN: http://localhost:3000
       AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
-      # The smoke test only calls the probes; no code is ever sent.
+      # The smoke test calls the probes and the public catalogue; no sign-in
+      # code is ever sent.
       SMS_PROVIDER: smtp
-      # The smoke test only probes health, which does not touch S3.
+      # Nothing the smoke test calls touches S3.
       S3_KYC_BUCKET: maach-kyc-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

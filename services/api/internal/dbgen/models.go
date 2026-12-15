@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"maach/services/api/internal/geo"
+	"maach/services/api/internal/i18n"
 )
 
 type Address struct {
@@ -27,6 +28,27 @@ type Address struct {
 	DeletedAt *time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type CutType struct {
+	Code      string
+	Names     i18n.Names
+	Sort      int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type Fish struct {
+	ID              uuid.UUID
+	Slug            string
+	Names           i18n.Names
+	Aliases         []string
+	Category        string
+	DefaultImageKey *string
+	IsActive        bool
+	SearchText      string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type Session struct {
@@ -99,4 +121,44 @@ type VendorDocument struct {
 	ReviewedAt  *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type VendorHour struct {
+	ID        uuid.UUID
+	VendorID  uuid.UUID
+	Weekday   int16
+	Opens     pgtype.Time
+	Closes    pgtype.Time
+	Closed    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type VendorItem struct {
+	ID                       uuid.UUID
+	VendorID                 uuid.UUID
+	FishID                   uuid.UUID
+	Sku                      *string
+	NamesOverride            i18n.Names
+	ImageKey                 *string
+	PricePerKgPaise          int32
+	WholesalePricePerKgPaise *int32
+	WholesaleMinKg           pgtype.Numeric
+	StockGrams               int32
+	Status                   string
+	MinOrderGrams            int32
+	StepGrams                int32
+	Grade                    *string
+	Tags                     []string
+	DeletedAt                *time.Time
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+}
+
+type VendorItemCut struct {
+	VendorItemID        uuid.UUID
+	CutCode             string
+	SurchargePerKgPaise int32
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }

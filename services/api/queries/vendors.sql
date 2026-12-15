@@ -49,3 +49,34 @@ UPDATE vendors
  WHERE id = @id
    AND status = ANY (@allowed_from::text[])
 RETURNING *;
+
+-- name: UpdateVendorSettings :one
+-- Changes only the settings that are given. Only an approved store has
+-- settings worth changing; anything else matches no row.
+UPDATE vendors
+   SET delivery_radius_m         = coalesce(sqlc.narg('delivery_radius_m'), delivery_radius_m),
+       accepting_orders          = coalesce(sqlc.narg('accepting_orders'), accepting_orders),
+       vacation_mode             = coalesce(sqlc.narg('vacation_mode'), vacation_mode),
+       cod_enabled               = coalesce(sqlc.narg('cod_enabled'), cod_enabled),
+       min_order_paise           = coalesce(sqlc.narg('min_order_paise'), min_order_paise),
+       delivery_fee_paise        = coalesce(sqlc.narg('delivery_fee_paise'), delivery_fee_paise),
+       free_delivery_above_paise = CASE WHEN @set_free_delivery_above::boolean
+                                        THEN sqlc.narg('free_delivery_above_paise')
+                                        ELSE free_delivery_above_paise END
+ WHERE id = @id
+   AND status = 'approved'
+RETURNING *;
+
+-- name: ListVendorHours :many
+SELECT * FROM vendor_hours WHERE vendor_id = @vendor_id ORDER BY weekday;
+
+-- name: UpsertVendorHours :exec
+INSERT INTO vendor_hours (vendor_id, weekday, opens, closes, closed)
+VALUES (@vendor_id, @weekday, @opens, @closes, @closed)
+ON CONFLICT (vendor_id, weekday) DO UPDATE
+   SET opens  = excluded.opens,
+       closes = excluded.closes,
+       closed = excluded.closed;
+
+-- name: VendorHasOpenDay :one
+SELECT EXISTS (SELECT 1 FROM vendor_hours WHERE vendor_id = @vendor_id AND NOT closed);

@@ -4,7 +4,9 @@ Multi-vendor fresh fish ordering and delivery for Kolkata. One Go API, one Next.
 app with route groups for customers, vendors and admins.
 
 - Spec: [`docs/HANDOFF.md`](docs/HANDOFF.md)
+- Build order and capacity design (75,000 concurrent sessions): [`docs/PLAN.md`](docs/PLAN.md)
 - Decisions the spec does not cover: [`docs/DECISIONS.md`](docs/DECISIONS.md)
+- API contract: [`services/api/openapi.yaml`](services/api/openapi.yaml)
 
 ## Prerequisites
 
@@ -41,14 +43,29 @@ packages/design-tokens   tokens.json and the generated Tailwind theme
 packages/api-client      TypeScript client generated from openapi.yaml
 design/vendor            Figma exports the vendor screens are built from
 load                     k6 scripts
-docs                     handoff and decision log
+docs                     handoff, plan and decision log
+```
+
+Inside `services/api/internal`, each package owns one part of the domain:
+
+```
+auth        phone OTP, access tokens, refresh rotation
+vendors     store registration, KYC documents, opening hours, settings
+catalog     the global fish catalogue, its search, and the cut types
+inventory   a store's listings: price, stock, cuts, status rules
+admin       store review
+platform    config, Postgres, Redis, S3, HTTP plumbing
 ```
 
 ## Signing in locally
 
 `make dev` sends sign-in codes to the mail catcher instead of SMS: request a
-code, then read it at http://localhost:8025. `make up` also creates an admin
-with the phone number `+919000000001` (override with `SEED_ADMIN_PHONE`).
+code, then read it at http://localhost:8025. `make up` also creates two accounts:
+
+| Phone | Who | Override |
+|---|---|---|
+| `+919000000001` | an admin | `SEED_ADMIN_PHONE` |
+| `+919000000002` | the owner of Gariahat Fish Centre, an approved demo store with twelve fish on sale | `SEED_VENDOR_PHONE` |
 
 ```sh
 curl -X POST localhost:8080/v1/auth/otp/request \
@@ -58,11 +75,18 @@ curl -X POST localhost:8080/v1/auth/otp/request \
 With `make dev` and `make web` running, sign in at http://localhost:3000/login
 and review store registrations at http://localhost:3000/admin.
 
+The catalogue needs no sign-in:
+
+```sh
+curl 'localhost:8080/v1/fish?q=hilsha'      # finds Ilish despite the spelling
+curl 'localhost:8080/v1/fish?category=prawn'
+```
+
 ## Configuration
 
 The API reads its configuration from the environment. `make` exports local
-defaults that match `docker-compose.yml`. `api migrate` and `api grant-admin`
-need only `DATABASE_URL`.
+defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
+`api seed-demo` need only `DATABASE_URL`.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|

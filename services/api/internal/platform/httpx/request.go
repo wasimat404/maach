@@ -36,6 +36,7 @@ func newValidator() *validator.Validate {
 	})
 	mustRegister(v, "in_mobile", func(fl validator.FieldLevel) bool { return indianMobile.MatchString(fl.Field().String()) })
 	mustRegister(v, "pincode", func(fl validator.FieldLevel) bool { return pincode.MatchString(fl.Field().String()) })
+	registerNullable(v)
 	return v
 }
 
@@ -74,7 +75,7 @@ func Bind(w http.ResponseWriter, r *http.Request, dst any) bool {
 		}
 		fields := make(map[string]string, len(fieldErrs))
 		for _, fe := range fieldErrs {
-			fields[fe.Field()] = fieldMessage(fe)
+			fields[fieldPath(fe)] = fieldMessage(fe)
 		}
 		WriteJSON(w, http.StatusUnprocessableEntity, ErrorBody{Error: ErrorDetail{
 			Code:      "validation_failed",
@@ -85,6 +86,17 @@ func Bind(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+// fieldPath is where the invalid value sits in the request body, in the
+// client's own terms: "phone", "cuts[1].code". The validator's namespace starts
+// with the Go struct name, which means nothing to a client, so it is dropped.
+func fieldPath(fe validator.FieldError) string {
+	_, path, found := strings.Cut(fe.Namespace(), ".")
+	if !found {
+		return fe.Field()
+	}
+	return path
 }
 
 func fieldMessage(fe validator.FieldError) string {
@@ -105,6 +117,10 @@ func fieldMessage(fe validator.FieldError) string {
 		return "is too short or too small (minimum " + fe.Param() + ")"
 	case "max":
 		return "is too long or too large (maximum " + fe.Param() + ")"
+	case "unique":
+		return "must not repeat a value"
+	case "uuid":
+		return "must be an id"
 	default:
 		return "is invalid"
 	}

@@ -41,14 +41,15 @@ type Registration struct {
 	DeliveryRadiusM int32
 }
 
-// Service implements store registration and lookup.
+// Service implements store registration, lookup and settings.
 type Service struct {
+	pool    *pgxpool.Pool
 	queries *dbgen.Queries
 }
 
 // NewService returns the vendors service.
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{queries: dbgen.New(pool)}
+	return &Service{pool: pool, queries: dbgen.New(pool)}
 }
 
 // Register submits the caller's store for admin review. A store that is still a

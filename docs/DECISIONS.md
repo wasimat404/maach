@@ -137,3 +137,60 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 
 - Vendor onboarding screens: the Figma exports are not in `design/vendor/`.
 - Google sign-in: needs the OAuth client ID.
+
+## M2: Catalogue + inventory (in progress, 2026-12-15)
+
+**Scale and process (owner, 2026-12-15)**
+
+- The target is 75,000 concurrent sessions, not the handoff's 5,000. `docs/PLAN.md` holds the derived numbers and what they change.
+- Commits that change code carry no Claude co-author line; documentation-only commits may. Commits before this date already carry it and were left as they are.
+- Starting from an existing open-source marketplace was considered and declined: the closest candidate keeps its backend proprietary, the open ones are Node and model unit-stock products, and copied code would have to keep its licence notice in any case.
+
+**Catalogue**
+
+- `fish` adds two columns to the handoff's: `aliases text[]` (other spellings and trade names) and a generated `search_text` that search runs against. Without aliases "hilsa" could not find Ilish.
+- Search (`GET /v1/fish?q=`) ranks in four tiers: a name equal to the query, a name starting with it, the text appearing anywhere in names or aliases, then a fuzzy match (pg_trgm word similarity of at least 0.5). Within a tier a fish's own names count before its aliases.
+- Search needs at least 2 characters, returns a ranked top `limit`, and is not paged. The plain listing is alphabetical by slug with a slug cursor.
+- A fish's slug is fixed once created. Fish are never deleted; an admin retires one with `is_active: false`, which hides it from the public catalogue and stops new listings.
+- English names are required everywhere; Bengali is optional. Only `en` and `bn` are accepted until Tamil is wanted.
+- The 45 launch fish and the 6 cuts are inserted by migration, because every environment needs them. English names are the ones used at a Kolkata stall (Ilish, Parshe, Golda Chingri), with the textbook name as an alias.
+- Cut types have no editing API: the codes are referenced from code and from order history, so a new cut is a migration. `GET /v1/cut-types` (not in the handoff's list) lets the apps show their names.
+- `GET /v1/fish` and `GET /v1/cut-types` need no sign-in and carry `Cache-Control: public` (60 s and 300 s).
+- The demo store the handoff asks for is `api seed-demo <phone>`, run by `make seed`. It is not a migration, refuses to run in production, and uses the same services as the API so its data obeys the same rules.
+
+**Inventory**
+
+- A store lists each fish once among its live listings. Removing a listing (`DELETE /v1/vendor/items/{id}`, added to the handoff's list along with `GET /v1/vendor/items/{id}`) keeps the row for order history and frees the fish to be listed again.
+- The database enforces that an `in_stock` listing holds at least one minimum order (`vendor_items_in_stock_needs_stock`). Everything downstream relies on it rather than re-checking.
+- `sold_out` is set by the system, never by the vendor: an `in_stock` listing whose stock falls below one minimum order becomes `sold_out`, and restocking a `sold_out` listing puts it back on sale. `out_of_stock` and `hidden` are the vendor's choices and only they change them.
+- "Mark all out of stock" also moves `sold_out` listings to `out_of_stock`, so that restocking one does not put it on sale by itself. "Mark all in stock" skips listings without stock and reports how many it skipped. Neither touches hidden listings.
+- A new listing's status defaults to `in_stock` if it has stock for one minimum order, otherwise `sold_out`.
+- Product limits: price Rs 1 to Rs 50,000 per kg, stock up to 2,000 kg, minimum order 50 g to 20 kg (default 500 g), step 50 g to 5 kg (default 250 g), cutting charge up to Rs 5,000 per kg, 1 to 6 cuts, up to 8 tags.
+- A listing needs at least one cut, since an order line always names one.
+- The wholesale columns from the handoff exist but are not in the API yet: nothing in the order flow prices wholesale. Item photos (`image_key`) wait for the public assets bucket.
+- Inventory and `PATCH /v1/vendor/profile` require an approved store (`403 store_not_approved`); `GET /v1/vendor/profile` does not.
+
+**Store hours and settings**
+
+- One opening interval per weekday, as the handoff's `UNIQUE (vendor_id, weekday)` implies; a split morning and evening session cannot be expressed yet.
+- Weekday 0 is Sunday. Times are India Standard Time, held as a fixed +05:30 offset. A day never set is closed, a closed day may keep its times, and the closing minute is itself closed.
+- Hours cannot run past midnight (`opens < closes`).
+- `hours` in a PATCH replaces the weekdays it lists and leaves the rest alone.
+- A store cannot be accepting orders with no open day: the request that would cause it is refused with `409 no_open_day` and rolled back whole.
+- `open_now` on the profile is approved, accepting orders, not on holiday and inside today's hours.
+
+**API conventions**
+
+- PATCH bodies: a field left out is unchanged; `null` clears the few fields that can be cleared (`sku`, `grade`, `names_override`, `free_delivery_above_paise`).
+- Validation errors name nested fields by path, for example `cuts[1].code` and `hours[0].opens`.
+- Rules that the database already enforces with a constraint (one listing per fish, SKU uniqueness, stock behind `in_stock`) are not checked again in Go first; the constraint's error is translated into the API error.
+
+**Web (M2)**
+
+- `/admin/fish` is the catalogue screen: search as you type (two characters or more), category filter, add, edit, retire and restore. The admin header now has a Stores and a Catalogue section, and signing in returns to whichever one was asked for.
+- Noto Sans Bengali is loaded as the fallback after Inter. Inter has no Bengali glyphs, and a device without a Bengali system font would show empty boxes for fish names. The browser fetches it only when Bengali text is on the page. This adds a font for a script Inter does not cover; it does not change the Latin typeface in the tokens.
+- The catalogue screen was verified with a Playwright script run by hand (16 steps, plus a phone-width pass); there is still no committed browser suite.
+
+**Not done in M2 yet, and why**
+
+- Vendor screens for inventory, item editing and store hours: the Figma exports are not in `design/vendor/`.

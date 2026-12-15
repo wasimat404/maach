@@ -5,6 +5,8 @@ package httpx
 import (
 	"encoding/json"
 	"net/http"
+
+	"go.uber.org/zap"
 )
 
 // ErrorBody is the envelope every non-2xx response uses.
@@ -37,6 +39,31 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, code, messag
 		Message:   message,
 		RequestID: RequestIDFrom(r.Context()),
 	}})
+}
+
+// WriteInvalidField answers 422 for a field that passed the `validate` tags but
+// broke a rule only the service could check (an unknown fish, a location
+// outside the launch area). The shape is the same one Bind produces, so a form
+// can show both kinds of error beside the field without telling them apart.
+func WriteInvalidField(w http.ResponseWriter, r *http.Request, field, message string) {
+	WriteJSON(w, http.StatusUnprocessableEntity, ErrorBody{Error: ErrorDetail{
+		Code:      "validation_failed",
+		Message:   "one or more fields are invalid",
+		RequestID: RequestIDFrom(r.Context()),
+		Fields:    map[string]string{field: message},
+	}})
+}
+
+// WriteInternal answers 500 for a failure the handler did not expect, and logs
+// the cause. The client gets no detail beyond the request id, which is what
+// ties their report to this log line. op says what was being attempted.
+func WriteInternal(w http.ResponseWriter, r *http.Request, log *zap.Logger, op string, err error) {
+	log.Error("request failed",
+		zap.String("request_id", RequestIDFrom(r.Context())),
+		zap.String("op", op),
+		zap.Error(err),
+	)
+	WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
 }
 
 // NotFound is the router's fallback for unknown paths.
