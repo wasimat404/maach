@@ -1,0 +1,60 @@
+import type { Schemas } from "@maach/api-client";
+
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { rupees, weight } from "@/lib/format";
+
+type Item = Schemas["ShopItem"];
+
+/** One fish a store sells: its names, price per kilogram and the cuts on offer. */
+function ItemCard({ item, footer }: { item: Item; footer?: React.ReactNode }) {
+  return (
+    <Card>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="font-heading text-text">{item.names.en}</h3>
+          {item.names.bn ? (
+            <p lang="bn" className="text-sm text-text-secondary">
+              {item.names.bn}
+            </p>
+          ) : null}
+        </div>
+        <p className="shrink-0 text-right">
+          <span className="font-heading text-text">{rupees(item.price_per_kg_paise)}</span>
+          <span className="text-sm text-text-secondary"> /kg</span>
+        </p>
+      </div>
+
+      {item.grade || item.tags.length > 0 ? (
+        <p className="mt-2 text-sm text-text-secondary">{[item.grade, ...item.tags].filter(Boolean).join(" · ")}</p>
+      ) : null}
+
+      {item.available ? (
+        <>
+          {item.cuts.length > 0 ? (
+            <ul aria-label="Cuts" className="mt-3 flex flex-wrap gap-2">
+              {item.cuts.map((cut) => (
+                <li key={cut.code} className="rounded-chip bg-primary-soft px-3 py-1 text-sm text-text">
+                  {cut.names.en}
+                  {cut.surcharge_per_kg_paise > 0 ? (
+                    <span className="text-text-secondary"> +{rupees(cut.surcharge_per_kg_paise)}/kg</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className="mt-3 text-sm text-text-secondary">
+            From {weight(item.min_order_grams)}, in steps of {weight(item.step_grams)}
+          </p>
+        </>
+      ) : (
+        <div className="mt-3">
+          <Badge tone="neutral">Sold out today</Badge>
+        </div>
+      )}
+      {footer}
+    </Card>
+  );
+}
+
+export { ItemCard };
