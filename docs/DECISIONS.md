@@ -240,3 +240,21 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 **Demo data**
 
 - `api seed-demo` now creates six stores across the launch area instead of one: overlapping and isolated circles, a morning-only market, one closed on Sundays, one on holiday. Their owners are the given phone number and the five after it.
+
+**Web (M3)**
+
+- There are no Figma exports for the customer screens, so `/`, `/v/[slug]`, `/search` and `/account/addresses` are built from the section 7 tokens and the components already in the app, phone-first at the customer layout's width. Nothing new was added to the tokens.
+- The storefront is browsed from a "place": a label and a point kept in this browser's local storage. It can be the device's position, a saved address or one of fifteen named localities. The localities exist so a visitor can look around without granting a permission or signing in; a locality is never used as a delivery address.
+- A signed-in customer with no place chosen in this browser starts from their default address.
+- A saved address is pinned with the device's position ("stand at the door and pin the spot"). The handoff asks for Google Places autocomplete, which needs a key that has not been provided; a map to drag the pin on waits for the same key rather than adding a second map provider now. Until then an address can only be saved from where the customer is standing.
+- The pin always asks the browser for a fresh position (`maximumAge: 0`), and Save is disabled while it is being found.
+- Shop pages and lists are fetched in the browser, not rendered on the server: what they show depends on the customer's place, which only the browser knows. Server rendering for link previews and search engines is left for when there is a public launch to index.
+- A distance under 100 m is written "under 100 m". The place is a pin, not a doorstep.
+- The customer screens were verified with a Playwright script run by hand at phone width (20 steps: place picking, every list state, a shop page, search, the address book, a refused location permission). There is still no committed browser suite.
+
+**Not done in M3 yet, and why**
+
+- Address autocomplete and a draggable map pin: no Google Places key.
+- Adding to a cart from a shop page or a search result: carts are M4.
+- Falling back to the primary when the read replica is down: M6, with the infrastructure to test it.
+
