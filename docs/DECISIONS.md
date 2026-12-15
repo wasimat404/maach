@@ -195,7 +195,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 
 - Vendor screens for inventory, item editing and store hours: the Figma exports are not in `design/vendor/`.
 
-## M3: Discovery (in progress, 2026-12-15)
+## M3: Discovery (merged 2026-12-15, PR #4)
 
 **Process (owner, 2026-12-15)**
 
@@ -257,4 +257,72 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - Address autocomplete and a draggable map pin: no Google Places key.
 - Adding to a cart from a shop page or a search result: carts are M4.
 - Falling back to the primary when the read replica is down: M6, with the infrastructure to test it.
+
+## M4: Orders, cash on delivery (2026-12-15)
+
+**Scope**
+
+- M4 is split in two. This part is ordering with cash on delivery, end to end: pricing, placing, the state machine, the store's and the admin's actions, live tracking and the ten-minute timeout. Online payment (Razorpay, the `created` and `payment_failed` statuses, stock reservations with an expiry, refunds, the webhook) follows when test keys exist. Nothing in it could be run against the real sandbox without them, and the ground rules do not allow code that has not been.
+- For the same reason `POST /orders` answers `payment_method_unavailable` to `razorpay`, and the `stock_reservations`, `payments` and `refunds` tables arrive with the code that uses them. The `orders.status` and `payment_status` columns already allow every value in the handoff.
+
+**Stock**
+
+- A cash order is `placed` the moment it exists, so its stock is taken in the transaction that creates it; there is no reservation step to expire. The statement is the handoff's (`UPDATE ... WHERE stock_grams >= $n`), and the listings are also locked first, in id order, so the price the order is written with is the price that was checked.
+- "Mark all in stock" and "mark all out of stock" now take their row locks in id order too. They used to lock in scan order, which could deadlock against an order for two of the same items.
+- An item that an order leaves with less than its minimum order goes `sold_out`. Stock returned by a declined or cancelled order puts a `sold_out` item back on sale; an item the vendor switched off or hid stays as the vendor left it.
+- When an order puts an item on or off sale, the store's cached public page is dropped, as it is when the vendor changes something.
+- While an order is being written its listings are locked, and every query made in that time is time the next buyer of the same fish waits. So the store's hours are read before the lock, and the stock updates and the order's lines each go as one batch whatever the size of the cart. Measured on one listing at 100 orders a second, that took p95 from 853 ms to 24 ms.
+
+**Money**
+
+- A line is its weight at the price per kilogram plus its weight at the cut's surcharge, each rounded half up to a paisa. Rounding the two separately makes an order's subtotal and cutting charge the exact sums of what its lines show.
+- The free-delivery line and the store's minimum order are both measured on goods (fish plus cutting), never on a total that includes the delivery fee.
+- A cart has at most 30 lines and is worth at most Rs 1,00,000. The same listing may appear once per cut; the same listing in the same cut twice is an error, not a sum.
+- `payment_status` has one value the handoff does not: `void`, for an order that ended before any money changed hands (a declined or cancelled cash order). None of the handoff's values is true of it.
+
+**Schema**
+
+- `order_items` has a `line_number` the handoff's table does not: the line's place in the cart, from 1. Without it an order's lines come back in whatever order their random ids sort, which is not the order the customer chose or the store will pack in.
+- `order_events` has no `updated_at`, the one table without it, and a trigger refuses any UPDATE. The handoff calls it an append-only audit; this makes the database hold it to that. Rows can still be deleted, with their order, by someone with a reason to.
+- A line stores the cut's code. What the cut is called is read from `cut_types` when the order is shown (`cut_names` in the API), not copied into the line as the fish's name is: a store can rename its fish, but only the platform edits the list of cuts, and a cut that an order uses cannot be deleted.
+- `orders.delivery_location` has a GIST index, as every geography column does, although nothing queries orders by place yet.
+
+**Placing an order**
+
+- `POST /cart/price` still prices a cart for a closed store or one below the minimum, and says so (`store_open`, `meets_minimum`). `POST /orders` refuses those: 409 `store_closed`, 422 `below_minimum_order`. Lines that cannot be sold are 422 `cart_invalid` from both, with a phrase per line.
+- The idempotency key is unique per customer, not globally as the handoff's `unique` suggests. A global key would let one customer's key collide with another's.
+- The order stores a hash of what was asked for. A retry with the same key and the same cart gets the original order back (200 instead of 201); the same key with a different cart is 422 `idempotency_key_reused` rather than silently returning an order for a cart the customer no longer has.
+- Order numbers are `FC-` and a sequence starting at 20001, the handoff's "FC-20491 style". The prefix stays as the vendor screens show it even though the brand is MAACH.
+- Any signed-in account may buy, as with addresses. Who may do what to an order is decided by their part in that order (its customer, its store, an admin), not by the account's role.
+
+**The state machine**
+
+- `orders.Transition` is the only writer of `orders.status`, as the handoff says, with one static table of moves and who may make each. It locks the order row first, so a store accepting while the customer cancels are decided one after the other.
+- The customer may cancel while the order is `placed` or `accepted` (the handoff's "before preparing"). An admin may cancel from any status that is not final.
+- A store must give a reason to decline, and an admin to cancel. A customer need not.
+- Every event records in what capacity the actor acted and, in the table, which account. The API shows the capacity only.
+- The handoff's "emits a notification" on every transition is M5, with the notifications table and Web Push. In M4 each transition is announced to anyone following the order live.
+
+**The worker**
+
+- The ten-minute timeout runs as `api worker`, a subcommand of the one binary, rather than a separate `cmd/worker` with asynq. One periodic sweep needs neither a second build nor a queue: it asks the database which orders are overdue and declines each through `Transition`. Any number of workers may run; each order is decided under its own lock. asynq comes with the first job that needs a queue (SMS and push in M5).
+- A store has ten full minutes: an order placed at 10:00:00 is declined by the first sweep after 10:10:00. Sweeps run every 15 seconds.
+
+**Following an order live**
+
+- `GET /orders/{id}/events` is a server-sent event stream of the order's history. The record is `order_events`; Redis pub/sub carries only a nudge that says "look again". A lost nudge costs up to 15 seconds (streams also look on a timer) and never a wrong or missing event.
+- One Redis subscription per API process, shared by all its streams, rather than one per stream: thousands of open streams must not mean thousands of Redis connections.
+- A stream ends when the order reaches a final status, when the process shuts down, or after ten minutes. A client resumes with the last event id it saw.
+- An account may follow five orders at once per process.
+- The web client reads the stream with `fetch`, not `EventSource`, because `EventSource` cannot send the `Authorization` header and the access token is deliberately not in a cookie or a URL.
+
+**Web (M4)**
+
+- The cart lives in the browser (`localStorage`), holds one shop's lines and no prices. Every amount on the cart screen is the server's quote for the cart as it stands. A cart kept on the server would let it follow a customer between devices; nothing needs that yet.
+- Adding fish from a second shop asks before emptying the cart. An order is one shop's, so a cart is too.
+- The weight stepper on a listing stops at what the shop has left, less what is already in the cart. The server still decides: a line it refuses is marked with its reason and the order cannot be placed until the line is changed or removed.
+- The cart screen keeps one idempotency key for as long as the cart, address, note and payment method do not change, so pressing "Place order" again after a network failure cannot create a second order.
+- The order page applies each event from the stream to the order it already shows rather than fetching the order again. For a cash order the payment line follows from the status (delivered is paid, declined or cancelled is nothing to pay).
+- There is no screen for the store's side of an order: those are among the Figma exports that have not arrived. Until then a store acts through the API, as the README shows.
+- The admin's order history names who acted by their part in the order (customer, vendor, admin, system), which is all the API tells it.
 
