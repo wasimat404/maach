@@ -25,3 +25,7 @@ next-env.d.ts
 .terraform/
 *.tfstate
 *.tfstate.*
+
+# This installation's Web Push keys (made by `make dev`).
+.env.push
+.env.push.tmp

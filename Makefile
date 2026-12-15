@@ -63,13 +63,22 @@ up: ## Start Postgres, Redis, LocalStack and the mail catcher; create the bucket
 down: ## Stop the local stack (data volumes are kept)
 	$(COMPOSE) down
 
+# Web Push keys. Every installation has its own, so this one's are made the
+# first time they are needed and kept out of git. Delete the file to turn push
+# off locally; browsers that subscribed against a deleted key must subscribe again.
+PUSH_ENV := .env.push
+$(PUSH_ENV):
+	cd $(API_DIR) && go run ./cmd/api vapid-keys > $(CURDIR)/$(PUSH_ENV).tmp
+	echo 'VAPID_SUBJECT=mailto:dev@example.com' >> $(PUSH_ENV).tmp
+	mv $(PUSH_ENV).tmp $(PUSH_ENV)
+
 .PHONY: dev
-dev: up ## Start the local stack, migrate, and run the API on :8080
-	cd $(API_DIR) && go run ./cmd/api
+dev: up $(PUSH_ENV) ## Start the local stack, migrate, and run the API on :8080
+	set -a && . ./$(PUSH_ENV) && set +a && cd $(API_DIR) && go run ./cmd/api
 
 .PHONY: worker
-worker: ## Run the background worker (declines orders a store has left unanswered for ten minutes)
-	cd $(API_DIR) && go run ./cmd/api worker
+worker: $(PUSH_ENV) ## Run the background worker (declines unanswered orders after ten minutes, sends push notifications)
+	set -a && . ./$(PUSH_ENV) && set +a && cd $(API_DIR) && go run ./cmd/api worker
 
 .PHONY: web
 web: ## Run the Next.js app on :3000

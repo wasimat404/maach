@@ -48,7 +48,7 @@ func main() {
 
 func run(args []string) error {
 	// Making keys needs no configuration; it is how part of it comes to exist.
-	if len(args) == 1 && args[0] == "vapid-keys" {
+	if len(args) > 0 && args[0] == "vapid-keys" {
 		return printVAPIDKeys(os.Stdout)
 	}
 	cfg, err := config.Load()
