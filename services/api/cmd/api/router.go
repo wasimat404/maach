@@ -111,6 +111,7 @@ func newRouter(d routerDeps) http.Handler {
 					r.Patch("/profile", d.vendors.UpdateProfile)
 					r.Mount("/items", d.inventory.Routes())
 					r.Route("/orders", d.orders.VendorRoutes)
+					r.Get("/stats", d.orders.Stats)
 				})
 			})
 		})

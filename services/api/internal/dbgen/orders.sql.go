@@ -1024,3 +1024,47 @@ func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) 
 	)
 	return i, err
 }
+
+const vendorOrderStats = `-- name: VendorOrderStats :one
+SELECT
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.status = 'placed')::integer AS awaiting,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1
+        AND o.status IN ('accepted', 'preparing', 'ready_for_pickup', 'out_for_delivery'))::integer AS in_progress,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.placed_at >= $2)::integer AS received,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.delivered_at >= $2)::integer AS delivered,
+    (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
+      WHERE o.vendor_id = $1 AND o.delivered_at >= $2)::bigint AS revenue_paise
+`
+
+type VendorOrderStatsParams struct {
+	VendorID uuid.UUID
+	Since    *time.Time
+}
+
+type VendorOrderStatsRow struct {
+	Awaiting     int32
+	InProgress   int32
+	Received     int32
+	Delivered    int32
+	RevenuePaise int64
+}
+
+// The store's day at a glance. Each count walks one index and only the rows
+// it counts: open orders by (vendor, status), the day's orders by when they
+// were placed, the day's deliveries by when they were delivered.
+func (q *Queries) VendorOrderStats(ctx context.Context, arg VendorOrderStatsParams) (VendorOrderStatsRow, error) {
+	row := q.db.QueryRow(ctx, vendorOrderStats, arg.VendorID, arg.Since)
+	var i VendorOrderStatsRow
+	err := row.Scan(
+		&i.Awaiting,
+		&i.InProgress,
+		&i.Received,
+		&i.Delivered,
+		&i.RevenuePaise,
+	)
+	return i, err
+}

@@ -1409,6 +1409,23 @@ paths:
         "409": { $ref: "#/components/responses/OrderMovedOn" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /v1/vendor/stats:
+    get:
+      tags: [vendor]
+      operationId: getMyStoreStats
+      summary: The caller's store today
+      description: |
+        Open orders, what the store received and delivered today, and the
+        listings that are running out. Today starts at midnight in India.
+      responses:
+        "200":
+          description: The store's numbers as of now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreStats" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /v1/admin/orders:
     get:
       tags: [admin]
@@ -2498,6 +2515,45 @@ components:
         city: { type: string }
         pincode: { type: string }
         location: { $ref: "#/components/schemas/Point" }
+
+    StoreStats:
+      type: object
+      required:
+        [since, awaiting_count, in_progress_count, received_today, delivered_today, revenue_today_paise, low_stock]
+      properties:
+        since:
+          type: string
+          format: date-time
+          description: The midnight, Indian time, that today's figures are counted from.
+        awaiting_count:
+          type: integer
+          description: Orders waiting for the store to accept or decline.
+        in_progress_count:
+          type: integer
+          description: Orders accepted and not yet delivered.
+        received_today:
+          type: integer
+          description: Orders placed today, whatever became of them.
+        delivered_today: { type: integer }
+        revenue_today_paise:
+          type: integer
+          description: The total of the orders delivered today.
+        low_stock:
+          type: array
+          maxItems: 20
+          description: |
+            Listings with fewer than three minimum orders left, or sold out
+            through orders, emptiest first. Listings the store switched off or
+            hid itself are not included.
+          items:
+            type: object
+            required: [id, names, status, stock_grams, min_order_grams]
+            properties:
+              id: { type: string, format: uuid }
+              names: { $ref: "#/components/schemas/Names" }
+              status: { $ref: "#/components/schemas/ItemStatus" }
+              stock_grams: { type: integer }
+              min_order_grams: { type: integer }
 
     Notification:
       type: object

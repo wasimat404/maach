@@ -193,3 +193,20 @@ UPDATE vendors v
 
 -- name: ListReviewsForOrders :many
 SELECT * FROM reviews WHERE order_id = ANY (@order_ids::uuid[]);
+
+-- name: VendorOrderStats :one
+-- The store's day at a glance. Each count walks one index and only the rows
+-- it counts: open orders by (vendor, status), the day's orders by when they
+-- were placed, the day's deliveries by when they were delivered.
+SELECT
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.status = 'placed')::integer AS awaiting,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id
+        AND o.status IN ('accepted', 'preparing', 'ready_for_pickup', 'out_for_delivery'))::integer AS in_progress,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.placed_at >= @since)::integer AS received,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::integer AS delivered,
+    (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::bigint AS revenue_paise;

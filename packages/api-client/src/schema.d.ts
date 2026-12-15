@@ -950,6 +950,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vendor/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's store today
+         * @description Open orders, what the store received and delivered today, and the
+         *     listings that are running out. Today starts at midnight in India.
+         */
+        get: operations["getMyStoreStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/orders": {
         parameters: {
             query?: never;
@@ -1528,6 +1549,35 @@ export interface components {
             city: string;
             pincode: string;
             location: components["schemas"]["Point"];
+        };
+        StoreStats: {
+            /**
+             * Format: date-time
+             * @description The midnight, Indian time, that today's figures are counted from.
+             */
+            since: string;
+            /** @description Orders waiting for the store to accept or decline. */
+            awaiting_count: number;
+            /** @description Orders accepted and not yet delivered. */
+            in_progress_count: number;
+            /** @description Orders placed today, whatever became of them. */
+            received_today: number;
+            delivered_today: number;
+            /** @description The total of the orders delivered today. */
+            revenue_today_paise: number;
+            /**
+             * @description Listings with fewer than three minimum orders left, or sold out
+             *     through orders, emptiest first. Listings the store switched off or
+             *     hid itself are not included.
+             */
+            low_stock: {
+                /** Format: uuid */
+                id: string;
+                names: components["schemas"]["Names"];
+                status: components["schemas"]["ItemStatus"];
+                stock_grams: number;
+                min_order_grams: number;
+            }[];
         };
         Notification: {
             /** Format: uuid */
@@ -3408,6 +3458,28 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrderMovedOn"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getMyStoreStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The store's numbers as of now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStats"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     adminListOrders: {
