@@ -1,6 +1,7 @@
 // Command api is the MAACH HTTP API. Run without arguments it serves; run as
 // `api migrate up|down|status` it manages the schema with the embedded migrations,
-// and `api grant-admin +91XXXXXXXXXX` bootstraps an administrator.
+// `api grant-admin +91XXXXXXXXXX` bootstraps an administrator, and
+// `api seed-demo +91XXXXXXXXXX` fills a development database with a demo store.
 package main
 
 import (
@@ -61,8 +62,10 @@ func run(args []string) error {
 		return migrate(ctx, cfg, log, args[1:])
 	case args[0] == "grant-admin":
 		return grantAdmin(ctx, cfg, log, args[1:])
+	case args[0] == "seed-demo":
+		return seedDemo(ctx, cfg, log, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status | grant-admin +91XXXXXXXXXX])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX])", args[0])
 	}
 }
 

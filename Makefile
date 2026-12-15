@@ -32,8 +32,9 @@ export S3_KYC_BUCKET ?= maach-kyc-dev
 export AWS_ACCESS_KEY_ID := test
 export AWS_SECRET_ACCESS_KEY := test
 unexport AWS_SESSION_TOKEN AWS_PROFILE
-# The local admin account created by `make seed`.
+# The local accounts created by `make seed`: an admin, and the owner of the demo store.
 SEED_ADMIN_PHONE ?= +919000000001
+SEED_VENDOR_PHONE ?= +919000000002
 # Integration tests create and drop their own databases and S3 buckets on these
 # servers and use a separate Redis database index.
 export TEST_DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
@@ -80,8 +81,9 @@ migrate-down: ## Roll back the most recent migration
 	cd $(API_DIR) && go run ./cmd/api migrate down
 
 .PHONY: seed
-seed: ## Local seed data: an admin who signs in with SEED_ADMIN_PHONE (code arrives at http://localhost:8025)
+seed: ## Local seed data: an admin (SEED_ADMIN_PHONE) and a stocked demo store (SEED_VENDOR_PHONE); codes arrive at http://localhost:8025
 	cd $(API_DIR) && go run ./cmd/api grant-admin $(SEED_ADMIN_PHONE)
+	cd $(API_DIR) && go run ./cmd/api seed-demo $(SEED_VENDOR_PHONE)
 
 .PHONY: sqlc
 sqlc: ## Regenerate internal/dbgen from queries/ and migrations/
