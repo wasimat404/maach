@@ -136,7 +136,7 @@ func (q *Queries) GetVendorItem(ctx context.Context, arg GetVendorItemParams) (G
 }
 
 const listCutsForItems = `-- name: ListCutsForItems :many
-SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise
+SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise, t.names AS cut_names
   FROM vendor_item_cuts c
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY ($1::uuid[])
@@ -147,6 +147,7 @@ type ListCutsForItemsRow struct {
 	VendorItemID        uuid.UUID
 	CutCode             string
 	SurchargePerKgPaise int32
+	CutNames            i18n.Names
 }
 
 func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUID) ([]ListCutsForItemsRow, error) {
@@ -158,7 +159,12 @@ func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUI
 	items := []ListCutsForItemsRow{}
 	for rows.Next() {
 		var i ListCutsForItemsRow
-		if err := rows.Scan(&i.VendorItemID, &i.CutCode, &i.SurchargePerKgPaise); err != nil {
+		if err := rows.Scan(
+			&i.VendorItemID,
+			&i.CutCode,
+			&i.SurchargePerKgPaise,
+			&i.CutNames,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

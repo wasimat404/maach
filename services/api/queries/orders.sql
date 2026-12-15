@@ -1,0 +1,169 @@
+-- name: GetStoreForCheckout :one
+-- The store an order is for, and whether its delivery circle covers the point.
+-- Measured on the sphere, like every other coverage check (see internal/geo).
+SELECT sqlc.embed(v),
+       ST_DWithin(v.location, @deliver_to::geography, v.delivery_radius_m, false)::boolean AS delivers
+  FROM vendors v
+ WHERE v.id = @id
+   AND v.status = 'approved';
+
+-- name: ListItemsForQuote :many
+-- The listings a cart names, as they are right now. Listings of another store,
+-- and removed ones, are simply absent.
+SELECT sqlc.embed(i), f.names AS fish_names
+  FROM vendor_items i
+  JOIN fish f ON f.id = i.fish_id
+ WHERE i.id = ANY (@ids::uuid[])
+   AND i.vendor_id = @vendor_id
+   AND i.deleted_at IS NULL;
+
+-- name: LockItemsForOrder :many
+-- The same rows, locked until the order commits so that price and stock cannot
+-- move under it. Always in id order: two orders that share two fish lock them
+-- in the same sequence and so cannot deadlock.
+SELECT sqlc.embed(i), f.names AS fish_names
+  FROM vendor_items i
+  JOIN fish f ON f.id = i.fish_id
+ WHERE i.id = ANY (@ids::uuid[])
+   AND i.vendor_id = @vendor_id
+   AND i.deleted_at IS NULL
+ ORDER BY i.id
+   FOR UPDATE OF i;
+
+-- name: TakeStock :batchone
+-- The one statement that sells fish. It cannot take stock below zero whatever
+-- else is running: no row comes back when there is not enough left. An item
+-- that can no longer fill its smallest order goes off sale in the same breath,
+-- which keeps the table's own rule (in_stock means orderable) true. Returns
+-- the status the item is left in.
+--
+-- Sent as a batch, one statement per listing in the order, so that an order
+-- for many fish costs one round trip here and not one each. The listings are
+-- locked while this runs; the shorter that is, the more orders a popular fish
+-- can take.
+UPDATE vendor_items
+   SET stock_grams = stock_grams - @grams,
+       status = CASE WHEN stock_grams - @grams < min_order_grams THEN 'sold_out' ELSE status END
+ WHERE id = @id
+   AND status = 'in_stock'
+   AND stock_grams >= @grams
+RETURNING status;
+
+-- name: ReturnStock :exec
+-- Puts back what an order that fell through had taken. An item that sold out
+-- through orders goes back on sale once it can fill an order again; one the
+-- vendor switched off or hid stays as the vendor left it. A listing removed in
+-- the meantime still gets its grams back: the row is kept, and the count stays
+-- honest.
+UPDATE vendor_items
+   SET stock_grams = stock_grams + @grams,
+       status = CASE WHEN status = 'sold_out' AND stock_grams + @grams >= min_order_grams
+                     THEN 'in_stock' ELSE status END
+ WHERE id = @id;
+
+-- name: CreateOrder :one
+INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location,
+                    status, payment_method, payment_status,
+                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise,
+                    customer_note, placed_at, idempotency_key, request_hash)
+VALUES (@customer_id, @vendor_id, @address_id, @address_snapshot, @delivery_location,
+        @status, @payment_method, @payment_status,
+        @subtotal_paise, @cutting_paise, @delivery_fee_paise, @total_paise,
+        @customer_note, @placed_at, @idempotency_key, @request_hash)
+RETURNING *;
+
+-- name: CreateOrderItems :batchexec
+-- One statement per line of the cart, sent together.
+INSERT INTO order_items (order_id, line_number, vendor_item_id, fish_name_snapshot, cut_code, quantity_grams,
+                         price_per_kg_paise, cut_surcharge_per_kg_paise, line_total_paise)
+VALUES (@order_id, @line_number, @vendor_item_id, @fish_name_snapshot, @cut_code, @quantity_grams,
+        @price_per_kg_paise, @cut_surcharge_per_kg_paise, @line_total_paise);
+
+-- name: CreateOrderEvent :one
+INSERT INTO order_events (order_id, from_status, to_status, actor_user_id, actor_role, note)
+VALUES (@order_id, @from_status, @to_status, @actor_user_id, @actor_role, @note)
+RETURNING *;
+
+-- name: GetOrderByIdempotencyKey :one
+SELECT * FROM orders WHERE customer_id = @customer_id AND idempotency_key = @idempotency_key;
+
+-- name: GetOrder :one
+SELECT * FROM orders WHERE id = @id;
+
+-- name: LockOrder :one
+-- Held for the length of one status change, so two actors (a vendor accepting,
+-- a customer cancelling) are decided one after the other.
+SELECT * FROM orders WHERE id = @id FOR UPDATE;
+
+-- name: SetOrderStatus :one
+-- Only orders.Transition calls this. Each timestamp is stamped the first time
+-- its status is reached.
+UPDATE orders
+   SET status         = @status,
+       payment_status = @payment_status,
+       decline_reason = coalesce(sqlc.narg('decline_reason'), decline_reason),
+       accepted_at    = CASE WHEN @status::text = 'accepted'         THEN now() ELSE accepted_at END,
+       ready_at       = CASE WHEN @status::text = 'ready_for_pickup' THEN now() ELSE ready_at END,
+       picked_up_at   = CASE WHEN @status::text = 'out_for_delivery' THEN now() ELSE picked_up_at END,
+       delivered_at   = CASE WHEN @status::text = 'delivered'        THEN now() ELSE delivered_at END,
+       cancelled_at   = CASE WHEN @status::text = 'cancelled'        THEN now() ELSE cancelled_at END
+ WHERE id = @id
+RETURNING *;
+
+-- name: ListOrderItems :many
+-- The lines of several orders at once, each order's in the sequence of its cart.
+-- A line stores the cut's code; what the cut is called comes from cut_types,
+-- which only the platform edits and whose rows an order line keeps alive.
+SELECT sqlc.embed(oi), c.names AS cut_names
+  FROM order_items oi
+  JOIN cut_types c ON c.code = oi.cut_code
+ WHERE oi.order_id = ANY (@order_ids::uuid[])
+ ORDER BY oi.order_id, oi.line_number;
+
+-- name: ListOrderEvents :many
+-- An order's history, oldest first; after_id picks up where a client left off.
+SELECT * FROM order_events WHERE order_id = @order_id AND id > @after_id ORDER BY id;
+
+-- name: ListOrdersForCustomer :many
+-- Newest first, keyset-paginated on (created_at, id).
+SELECT *
+  FROM orders
+ WHERE customer_id = @customer_id
+   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY created_at DESC, id DESC
+ LIMIT @page_limit;
+
+-- name: ListOrdersForVendor :many
+SELECT *
+  FROM orders
+ WHERE vendor_id = @vendor_id
+   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY created_at DESC, id DESC
+ LIMIT @page_limit;
+
+-- name: ListOrdersForAdmin :many
+SELECT *
+  FROM orders
+ WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+   AND (sqlc.narg('vendor_id')::uuid IS NULL OR vendor_id = sqlc.narg('vendor_id')::uuid)
+   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY created_at DESC, id DESC
+ LIMIT @page_limit;
+
+-- name: ListOrdersAwaitingVendor :many
+-- Orders a vendor has left unanswered since before the cutoff, oldest first.
+SELECT id FROM orders WHERE status = 'placed' AND placed_at < @cutoff ORDER BY placed_at LIMIT @batch;
+
+-- name: ListPartiesForOrders :many
+-- Who each order is between: the store's public name and number, and the
+-- number the store rings when it is at the customer's door.
+SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone AS vendor_phone,
+       u.phone AS customer_phone
+  FROM orders o
+  JOIN vendors v ON v.id = o.vendor_id
+  JOIN users u ON u.id = o.customer_id
+ WHERE o.id = ANY (@order_ids::uuid[]);

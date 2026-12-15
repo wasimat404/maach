@@ -143,7 +143,7 @@ ON CONFLICT (vendor_item_id, cut_code) DO UPDATE
  WHERE vendor_item_cuts.surcharge_per_kg_paise <> excluded.surcharge_per_kg_paise;
 
 -- name: ListCutsForItems :many
-SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise
+SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise, t.names AS cut_names
   FROM vendor_item_cuts c
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY (@vendor_item_ids::uuid[])
