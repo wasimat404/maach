@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"maach/services/api/internal/geo"
 )
 
@@ -91,6 +92,39 @@ func (q *Queries) GetVendorByOwner(ctx context.Context, ownerUserID uuid.UUID) (
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listVendorHours = `-- name: ListVendorHours :many
+SELECT id, vendor_id, weekday, opens, closes, closed, created_at, updated_at FROM vendor_hours WHERE vendor_id = $1 ORDER BY weekday
+`
+
+func (q *Queries) ListVendorHours(ctx context.Context, vendorID uuid.UUID) ([]VendorHour, error) {
+	rows, err := q.db.Query(ctx, listVendorHours, vendorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VendorHour{}
+	for rows.Next() {
+		var i VendorHour
+		if err := rows.Scan(
+			&i.ID,
+			&i.VendorID,
+			&i.Weekday,
+			&i.Opens,
+			&i.Closes,
+			&i.Closed,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listVendorsForAdmin = `-- name: ListVendorsForAdmin :many
@@ -313,4 +347,119 @@ func (q *Queries) SetVendorStatus(ctx context.Context, arg SetVendorStatusParams
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const updateVendorSettings = `-- name: UpdateVendorSettings :one
+UPDATE vendors
+   SET delivery_radius_m         = coalesce($1, delivery_radius_m),
+       accepting_orders          = coalesce($2, accepting_orders),
+       vacation_mode             = coalesce($3, vacation_mode),
+       cod_enabled               = coalesce($4, cod_enabled),
+       min_order_paise           = coalesce($5, min_order_paise),
+       delivery_fee_paise        = coalesce($6, delivery_fee_paise),
+       free_delivery_above_paise = CASE WHEN $7::boolean
+                                        THEN $8
+                                        ELSE free_delivery_above_paise END
+ WHERE id = $9
+   AND status = 'approved'
+RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at
+`
+
+type UpdateVendorSettingsParams struct {
+	DeliveryRadiusM        *int32
+	AcceptingOrders        *bool
+	VacationMode           *bool
+	CodEnabled             *bool
+	MinOrderPaise          *int32
+	DeliveryFeePaise       *int32
+	SetFreeDeliveryAbove   bool
+	FreeDeliveryAbovePaise *int32
+	ID                     uuid.UUID
+}
+
+// Changes only the settings that are given. Only an approved store has
+// settings worth changing; anything else matches no row.
+func (q *Queries) UpdateVendorSettings(ctx context.Context, arg UpdateVendorSettingsParams) (Vendor, error) {
+	row := q.db.QueryRow(ctx, updateVendorSettings,
+		arg.DeliveryRadiusM,
+		arg.AcceptingOrders,
+		arg.VacationMode,
+		arg.CodEnabled,
+		arg.MinOrderPaise,
+		arg.DeliveryFeePaise,
+		arg.SetFreeDeliveryAbove,
+		arg.FreeDeliveryAbovePaise,
+		arg.ID,
+	)
+	var i Vendor
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerUserID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.Phone,
+		&i.Email,
+		&i.Line1,
+		&i.Line2,
+		&i.City,
+		&i.Pincode,
+		&i.Location,
+		&i.DeliveryRadiusM,
+		&i.AcceptingOrders,
+		&i.VacationMode,
+		&i.Status,
+		&i.CodEnabled,
+		&i.MinOrderPaise,
+		&i.DeliveryFeePaise,
+		&i.FreeDeliveryAbovePaise,
+		&i.CommissionBps,
+		&i.RatingAvg,
+		&i.RatingCount,
+		&i.LogoKey,
+		&i.ApprovedAt,
+		&i.RejectedReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertVendorHours = `-- name: UpsertVendorHours :exec
+INSERT INTO vendor_hours (vendor_id, weekday, opens, closes, closed)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (vendor_id, weekday) DO UPDATE
+   SET opens  = excluded.opens,
+       closes = excluded.closes,
+       closed = excluded.closed
+`
+
+type UpsertVendorHoursParams struct {
+	VendorID uuid.UUID
+	Weekday  int16
+	Opens    pgtype.Time
+	Closes   pgtype.Time
+	Closed   bool
+}
+
+func (q *Queries) UpsertVendorHours(ctx context.Context, arg UpsertVendorHoursParams) error {
+	_, err := q.db.Exec(ctx, upsertVendorHours,
+		arg.VendorID,
+		arg.Weekday,
+		arg.Opens,
+		arg.Closes,
+		arg.Closed,
+	)
+	return err
+}
+
+const vendorHasOpenDay = `-- name: VendorHasOpenDay :one
+SELECT EXISTS (SELECT 1 FROM vendor_hours WHERE vendor_id = $1 AND NOT closed)
+`
+
+func (q *Queries) VendorHasOpenDay(ctx context.Context, vendorID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, vendorHasOpenDay, vendorID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
