@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/geo"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/dbtest"
+	"maach/services/api/internal/storefront"
+	"maach/services/api/internal/vendors"
 )
 
 func TestSeedDemoCommand(t *testing.T) {
@@ -19,7 +23,9 @@ func TestSeedDemoCommand(t *testing.T) {
 	cfg := config.Config{Env: config.EnvDevelopment, DatabaseURL: a.pool.Config().ConnString()}
 	phone := dbtest.RandomPhone(t)
 
-	for _, args := range [][]string{nil, {"9830012345"}, {phone, "extra"}} {
+	// The last is a valid number, but the neighbours' numbers would run past
+	// the end of the range.
+	for _, args := range [][]string{nil, {"9830012345"}, {phone, "extra"}, {"+919999999998"}} {
 		if err := seedDemo(ctx, cfg, zap.NewNop(), args); err == nil {
 			t.Errorf("seed-demo %v: expected a usage error", args)
 		}
@@ -63,6 +69,51 @@ func TestSeedDemoCommand(t *testing.T) {
 			t.Errorf("%s: %+v", it.Fish.Slug, it)
 		}
 	}
+
+	t.Run("the neighbourhood is on the storefront", func(t *testing.T) {
+		var approved int
+		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM vendors WHERE status = 'approved'`).Scan(&approved); err != nil || approved != len(demoShops) {
+			t.Fatalf("%d approved stores after two runs (%v), want %d", approved, err, len(demoShops))
+		}
+
+		a.now = tuesdayMorning
+		if got := shopNames(a.nearby(gariahat, "").Items); got != "Gariahat Fish Centre, Lake Market Machher Dokan" {
+			t.Fatalf("stores delivering to Gariahat = %q", got)
+		}
+
+		// The morning market is shut by the afternoon.
+		a.now = time.Date(2026, time.December, 15, 15, 0, 0, 0, vendors.IST)
+		afternoon := a.nearby(gariahat, "").Items
+		if len(afternoon) != 2 || !afternoon[0].OpenNow || afternoon[1].Name != "Lake Market Machher Dokan" || afternoon[1].OpenNow {
+			t.Fatalf("Tuesday 15:00 at Gariahat: %+v", afternoon)
+		}
+
+		// New Town's only store is on holiday; Howrah's is closed on Sundays
+		// and says when it is back.
+		newTown := a.nearby(geo.Point{Lat: 22.5822, Lng: 88.4612}, "").Items
+		if len(newTown) != 1 || newTown[0].OpenNow || newTown[0].NextOpenAt != nil {
+			t.Fatalf("New Town: %+v", newTown)
+		}
+		a.now = time.Date(2026, time.December, 13, 10, 0, 0, 0, vendors.IST) // a Sunday
+		monday := time.Date(2026, time.December, 14, 5, 0, 0, 0, vendors.IST)
+		howrah := a.nearby(geo.Point{Lat: 22.5839, Lng: 88.3370}, "&limit=100").Items
+		i := slices.IndexFunc(howrah, func(s storefront.ShopResponse) bool { return s.Slug == "howrah-machher-aarat" })
+		if i < 0 || howrah[i].OpenNow || howrah[i].NextOpenAt == nil || !howrah[i].NextOpenAt.Equal(monday) {
+			t.Fatalf("Howrah on a Sunday: %+v", howrah)
+		}
+
+		// A neighbour carries its own selection at its own prices: rohu is
+		// Rs 320 on the list and 85% of that at the wholesale market.
+		page, res := a.shopPage("howrah-machher-aarat", "")
+		if res.status != http.StatusOK || len(page.Items) != 5 {
+			t.Fatalf("Howrah's page: %d with %d items", res.status, len(page.Items))
+		}
+		for _, item := range page.Items {
+			if item.Fish.Slug == "rohu" && item.PricePerKgPaise != 27200 {
+				t.Errorf("Howrah's rohu = %d paise, want 27200", item.PricePerKgPaise)
+			}
+		}
+	})
 
 	t.Run("a partly seeded store is completed, not duplicated", func(t *testing.T) {
 		if res := a.call(http.MethodDelete, "/v1/vendor/items/"+items[0].ID.String(), token, nil); res.status != http.StatusNoContent {

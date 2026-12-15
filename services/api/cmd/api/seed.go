@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,7 +23,7 @@ import (
 	"maach/services/api/internal/vendors"
 )
 
-// demoListing is one line of the demo store's inventory.
+// demoListing is one line of a demo store's inventory.
 type demoListing struct {
 	fish        string // catalogue slug
 	rupeesPerKg int32
@@ -49,9 +52,76 @@ var demoListings = []demoListing{
 	{"crab", 600, 6, []inventory.Cut{cut(catalog.CutWhole, 0), cut(catalog.CutCleaned, 40)}},
 }
 
-// seedDemo gives a development database something to look at: one approved
-// store in Gariahat Market, open every day, with a dozen fish on sale. Its
-// owner signs in with the phone number given.
+// demoShop is one store of the demo neighbourhood.
+type demoShop struct {
+	name, description    string
+	line1, city, pincode string
+	at                   geo.Point
+	radiusM              int32
+	opens, closes        vendors.Clock
+	closedOn             []time.Weekday
+	onHoliday            bool
+	// fish names the demoListings this store carries; empty means all of them.
+	fish []string
+	// pricePercent scales the demo prices, so the same fish costs a little
+	// more in Salt Lake than at the wholesale market in Howrah.
+	pricePercent int32
+}
+
+func clock(hour, minute int) vendors.Clock { return vendors.Clock(hour*60 + minute) }
+
+// demoShops is enough of a city to exercise the storefront: stores whose
+// circles overlap and stores that are alone in their area, a morning-only
+// market, one closed on Sundays and one on holiday. The first is the store the
+// developer signs in to; the rest are its neighbours.
+var demoShops = []demoShop{
+	{
+		name: "Gariahat Fish Centre", description: "Fresh river and sea fish every morning, cut the way you ask.",
+		line1: "Stall 14, Gariahat Market", city: "Kolkata", pincode: "700019",
+		at: geo.Point{Lat: 22.5177, Lng: 88.3653}, radiusM: vendors.DefaultDeliveryRadiusM,
+		opens: clock(6, 0), closes: clock(21, 0), pricePercent: 100,
+	},
+	{
+		name: "Lake Market Machher Dokan", description: "A morning market stall. Come early for the best ilish.",
+		line1: "Lake Market, Rashbehari Avenue", city: "Kolkata", pincode: "700029",
+		at: geo.Point{Lat: 22.5167, Lng: 88.3476}, radiusM: 3000,
+		opens: clock(6, 0), closes: clock(13, 0), pricePercent: 95,
+		fish: []string{"rohu", "katla", "ilish", "pabda", "tangra", "parshe", "koi"},
+	},
+	{
+		name: "Maniktala Fish Stall", description: "River fish from the Maniktala wholesale market.",
+		line1: "Maniktala Market, APC Road", city: "Kolkata", pincode: "700006",
+		at: geo.Point{Lat: 22.5850, Lng: 88.3755}, radiusM: 4000,
+		opens: clock(6, 0), closes: clock(20, 0), pricePercent: 92,
+		fish: []string{"rohu", "katla", "ilish", "bhetki", "golda-chingri", "tiger-prawn"},
+	},
+	{
+		name: "CK Market Fresh Fish", description: "Sea fish, prawns and crab, cleaned and packed.",
+		line1: "CK Market, Sector II", city: "Salt Lake", pincode: "700091",
+		at: geo.Point{Lat: 22.5846, Lng: 88.4086}, radiusM: 4000,
+		opens: clock(7, 0), closes: clock(21, 0), pricePercent: 108,
+		fish: []string{"ilish", "bhetki", "pomfret", "tiger-prawn", "golda-chingri", "crab"},
+	},
+	{
+		name: "Howrah Machher Aarat", description: "Wholesale prices on the everyday carps. Closed on Sundays.",
+		line1: "Howrah Fish Market, Grand Foreshore Road", city: "Howrah", pincode: "711101",
+		at: geo.Point{Lat: 22.5839, Lng: 88.3370}, radiusM: 6000,
+		opens: clock(5, 0), closes: clock(12, 0), closedOn: []time.Weekday{time.Sunday}, pricePercent: 85,
+		fish: []string{"rohu", "katla", "pabda", "tangra", "koi"},
+	},
+	{
+		name: "New Town Fish Point", description: "Delivering across Action Area I, II and III.",
+		line1: "DLF Galleria Market, Action Area I", city: "New Town", pincode: "700156",
+		at: geo.Point{Lat: 22.5822, Lng: 88.4612}, radiusM: 5000,
+		opens: clock(7, 0), closes: clock(21, 0), onHoliday: true, pricePercent: 110,
+		fish: []string{"rohu", "katla", "ilish", "bhetki", "pomfret"},
+	},
+}
+
+// seedDemo gives a development database something to look at: a handful of
+// approved, stocked stores across the launch area. The first is in Gariahat
+// Market and its owner signs in with the phone number given; the others
+// belong to the numbers that follow it (…02 gives …03, …04 and so on).
 //
 // It goes through the same services the API uses, so the demo data obeys every
 // rule real data does, and each step tolerates having been done already: the
@@ -63,7 +133,10 @@ func seedDemo(ctx context.Context, cfg config.Config, log *zap.Logger, args []st
 	if len(args) != 1 || !adminPhone.MatchString(args[0]) {
 		return errors.New("usage: api seed-demo +91XXXXXXXXXX (the demo store owner's phone)")
 	}
-	phone := args[0]
+	phones, err := consecutivePhones(args[0], len(demoShops))
+	if err != nil {
+		return err
+	}
 
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -71,26 +144,43 @@ func seedDemo(ctx context.Context, cfg config.Config, log *zap.Logger, args []st
 	}
 	defer pool.Close()
 
-	store, err := demoStore(ctx, pool, phone)
-	if err != nil {
-		return err
+	for i, shop := range demoShops {
+		store, err := demoStore(ctx, pool, phones[i], shop)
+		if err != nil {
+			return err
+		}
+		listed, err := stockDemoStore(ctx, pool, store, shop)
+		if err != nil {
+			return err
+		}
+		log.Info("demo store ready",
+			zap.String("vendor_id", store.ID.String()),
+			zap.String("slug", store.Slug),
+			zap.Int("listings_added", listed),
+		)
 	}
-
-	listed, err := stockDemoStore(ctx, pool, store)
-	if err != nil {
-		return err
-	}
-	log.Info("demo store ready",
-		zap.String("vendor_id", store.ID.String()),
-		zap.String("slug", store.Slug),
-		zap.Int("listings_added", listed),
-	)
 	return nil
 }
 
-// demoStore returns the demo store, registered, approved, open all week and
-// accepting orders.
-func demoStore(ctx context.Context, pool *pgxpool.Pool, ownerPhone string) (dbgen.Vendor, error) {
+// consecutivePhones returns first and the n-1 mobile numbers after it.
+func consecutivePhones(first string, n int) ([]string, error) {
+	national, err := strconv.ParseInt(strings.TrimPrefix(first, "+91"), 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("seed-demo: %q is not a phone number", first)
+	}
+	phones := make([]string, n)
+	for i := range phones {
+		phones[i] = fmt.Sprintf("+91%010d", national+int64(i))
+		if !adminPhone.MatchString(phones[i]) {
+			return nil, fmt.Errorf("seed-demo: the %d demo stores need %d numbers in a row starting at %s; pick a lower one", n, n, first)
+		}
+	}
+	return phones, nil
+}
+
+// demoStore returns one store of the demo neighbourhood: registered,
+// approved, with its hours set and taking orders.
+func demoStore(ctx context.Context, pool *pgxpool.Pool, ownerPhone string, shop demoShop) (dbgen.Vendor, error) {
 	queries := dbgen.New(pool)
 	svc := vendors.NewService(pool)
 
@@ -102,16 +192,15 @@ func demoStore(ctx context.Context, pool *pgxpool.Pool, ownerPhone string) (dbge
 		return dbgen.Vendor{}, fmt.Errorf("seed-demo: %s belongs to a %s account; pick a number that is free or already a vendor", ownerPhone, owner.Role)
 	}
 
-	description := "Fresh river and sea fish every morning, cut the way you ask."
 	store, err := svc.Register(ctx, owner.ID, vendors.Registration{
-		Name:            "Gariahat Fish Centre",
-		Description:     &description,
+		Name:            shop.name,
+		Description:     &shop.description,
 		Phone:           ownerPhone,
-		Line1:           "Stall 14, Gariahat Market",
-		City:            "Kolkata",
-		Pincode:         "700019",
-		Location:        geo.Point{Lat: 22.5177, Lng: 88.3653},
-		DeliveryRadiusM: vendors.DefaultDeliveryRadiusM,
+		Line1:           shop.line1,
+		City:            shop.city,
+		Pincode:         shop.pincode,
+		Location:        shop.at,
+		DeliveryRadiusM: shop.radiusM,
 	})
 	if errors.Is(err, vendors.ErrAlreadyRegistered) {
 		store, err = svc.ByOwner(ctx, owner.ID)
@@ -132,22 +221,23 @@ func demoStore(ctx context.Context, pool *pgxpool.Pool, ownerPhone string) (dbge
 		return dbgen.Vendor{}, fmt.Errorf("seed-demo: the store owned by %s is %s; it has to be approved by hand", ownerPhone, store.Status)
 	}
 
-	opens, closes := vendors.Clock(6*60), vendors.Clock(21*60)
 	week := make([]vendors.Day, 0, 7)
 	for d := time.Sunday; d <= time.Saturday; d++ {
-		week = append(week, vendors.Day{Weekday: d, Opens: &opens, Closes: &closes})
+		week = append(week, vendors.Day{Weekday: d, Opens: &shop.opens, Closes: &shop.closes, Closed: slices.Contains(shop.closedOn, d)})
 	}
 	accepting := true
-	store, _, err = svc.UpdateSettings(ctx, store.ID, vendors.Settings{AcceptingOrders: &accepting, Hours: week})
+	store, _, err = svc.UpdateSettings(ctx, store.ID, vendors.Settings{
+		AcceptingOrders: &accepting, VacationMode: &shop.onHoliday, Hours: week,
+	})
 	if err != nil {
 		return dbgen.Vendor{}, fmt.Errorf("seed-demo: hours: %w", err)
 	}
 	return store, nil
 }
 
-// stockDemoStore adds the demo listings the store does not have yet and
-// reports how many it added.
-func stockDemoStore(ctx context.Context, pool *pgxpool.Pool, store dbgen.Vendor) (int, error) {
+// stockDemoStore adds the listings the store should carry and does not have
+// yet, and reports how many it added.
+func stockDemoStore(ctx context.Context, pool *pgxpool.Pool, store dbgen.Vendor, shop demoShop) (int, error) {
 	cat := catalog.NewService(pool)
 	inv := inventory.NewService(pool, cat)
 
@@ -163,13 +253,16 @@ func stockDemoStore(ctx context.Context, pool *pgxpool.Pool, store dbgen.Vendor)
 
 	added := 0
 	for _, l := range demoListings {
+		if len(shop.fish) > 0 && !slices.Contains(shop.fish, l.fish) {
+			continue
+		}
 		f, ok := bySlug[l.fish]
 		if !ok {
 			return added, fmt.Errorf("seed-demo: %q is not in the catalogue; has it been retired?", l.fish)
 		}
 		_, err := inv.Create(ctx, store.ID, inventory.NewItem{
 			FishID:          f.ID,
-			PricePerKgPaise: l.rupeesPerKg * 100,
+			PricePerKgPaise: l.rupeesPerKg * shop.pricePercent, // rupees x percent = paise
 			StockGrams:      l.stockKg * 1000,
 			MinOrderGrams:   500,
 			StepGrams:       250,
