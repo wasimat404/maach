@@ -59,3 +59,22 @@ export function clockTime(hhmm: string): string {
   const suffix = hour < 12 ? "am" : "pm";
   return `${hour % 12 === 0 ? 12 : hour % 12}:${hhmm.slice(3, 5)} ${suffix}`;
 }
+
+const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
+  timeZone: IST,
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+});
+
+/** "15 Dec, 10:05 am", in Indian time. */
+export function dateTime(iso: string): string {
+  return DATE_TIME.format(new Date(iso));
+}
+
+/** "10:05 am", in Indian time. */
+export function timeOfDay(iso: string): string {
+  return CLOCK.format(new Date(iso));
+}

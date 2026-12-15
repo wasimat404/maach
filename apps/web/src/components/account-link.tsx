@@ -20,8 +20,11 @@ function AccountLink() {
     );
   }
   return (
-    <span className="flex items-center gap-3 text-sm">
+    <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm">
       <span className="text-text-secondary">{session.user.phone ?? session.user.email}</span>
+      <Link href="/orders" className="font-heading text-primary">
+        Orders
+      </Link>
       <Link href="/account/addresses" className="font-heading text-primary">
         Addresses
       </Link>
