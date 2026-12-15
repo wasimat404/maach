@@ -40,6 +40,8 @@ services:
     image: localstack/localstack:3.8
     environment:
       SERVICES: s3
+      # Check presigned URL signatures and expiry as S3 does; the default skips both.
+      S3_SKIP_SIGNATURE_VALIDATION: "0"
     ports:
       - "127.0.0.1:${LOCALSTACK_PORT:-4566}:4566"
     healthcheck:

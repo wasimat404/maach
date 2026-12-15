@@ -311,3 +311,58 @@ func TestVendorsConstraints(t *testing.T) {
 		}
 	})
 }
+
+func TestVendorDocumentsConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	owner := insertUser(ctx, t, pool, "+919830000041", "vendor")
+	admin := insertUser(ctx, t, pool, "+919830000042", "admin")
+
+	var vendorID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO vendors (owner_user_id, name, slug, phone, line1, city, pincode, location)
+		VALUES ($1, 'Doc Fish', 'doc-fish', '+919830000041', 'Stall 1', 'Kolkata', '700019',
+		        'SRID=4326;POINT(88.3653 22.5177)')
+		RETURNING id`, owner).Scan(&vendorID); err != nil {
+		t.Fatal(err)
+	}
+
+	insert := func(kind, key, contentType string, size int) error {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO vendor_documents (vendor_id, kind, s3_key, content_type, size_bytes)
+			VALUES ($1, $2, $3, $4, $5)`, vendorID, kind, key, contentType, size)
+		return err
+	}
+
+	if err := insert("trade_license", "k/1.pdf", "application/pdf", 1000); err != nil {
+		t.Fatalf("valid document rejected: %v", err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM vendor_documents WHERE s3_key = 'k/1.pdf'`).Scan(&status); err != nil || status != "pending" {
+		t.Fatalf("default status = %q, %v", status, err)
+	}
+
+	wantPgError(t, insert("trade_license", "k/2.pdf", "application/pdf", 1000), "23505", "second document of the same kind")
+	wantPgError(t, insert("fssai", "k/1.pdf", "application/pdf", 1000), "23505", "reused object key")
+	wantPgError(t, insert("passport", "k/3.pdf", "application/pdf", 1000), "23514", "unknown kind")
+	wantPgError(t, insert("gst", "k/4.html", "text/html", 1000), "23514", "unsupported content type")
+	wantPgError(t, insert("gst", "k/5.pdf", "application/pdf", 0), "23514", "empty file")
+	wantPgError(t, insert("gst", "k/6.pdf", "application/pdf", 10485761), "23514", "file over 10 MiB")
+	if err := insert("gst", "k/7.pdf", "application/pdf", 10485760); err != nil {
+		t.Fatalf("10 MiB file rejected: %v", err)
+	}
+
+	_, err := pool.Exec(ctx, `UPDATE vendor_documents SET status = 'approved' WHERE s3_key = 'k/1.pdf'`)
+	wantPgError(t, err, "23514", "reviewed status without a review time")
+	_, err = pool.Exec(ctx, `UPDATE vendor_documents SET reviewed_at = now() WHERE s3_key = 'k/1.pdf'`)
+	wantPgError(t, err, "23514", "review time on a pending document")
+	if _, err := pool.Exec(ctx, `
+		UPDATE vendor_documents SET status = 'approved', reviewed_by = $1, reviewed_at = now()
+		 WHERE s3_key = 'k/1.pdf'`, admin); err != nil {
+		t.Fatalf("recording a review: %v", err)
+	}
+
+	_, err = pool.Exec(ctx, `DELETE FROM vendors WHERE id = $1`, vendorID)
+	wantPgError(t, err, "23503", "deleting a vendor that has documents")
+}

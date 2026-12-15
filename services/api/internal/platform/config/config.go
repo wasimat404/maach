@@ -4,7 +4,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -14,18 +16,55 @@ const (
 	EnvProduction  = "production"
 )
 
-// Config is everything the API process needs to start.
+// SMS providers accepted in SMS_PROVIDER.
+const (
+	SMSProviderMSG91 = "msg91"
+	// SMSProviderSMTP delivers OTP messages to the local mail catcher from
+	// docker-compose. It exists so that a developer can sign in without SMS
+	// credentials, and is rejected in production.
+	SMSProviderSMTP = "smtp"
+)
+
+// MinAuthSecretLen is the shortest AUTH_SECRET accepted (bytes).
+const MinAuthSecretLen = 32
+
+// DevSecretMarker appears in the AUTH_SECRET that the Makefile exports for local
+// development. That value is public (it is in the repository), so production
+// refuses to start with it.
+const DevSecretMarker = "dev-only"
+
+// Config is everything the API process reads from the environment.
 type Config struct {
 	Env         string
 	HTTPAddr    string
 	DatabaseURL string
 	RedisURL    string
 	LogLevel    string
+
+	// WebOrigin is the single browser origin allowed by CORS.
+	WebOrigin string
+	// AuthSecret keys access tokens and OTP hashes (separate keys are derived from it).
+	AuthSecret string
+	// TrustedProxyHops is how many reverse proxies sit in front of the API and
+	// append to X-Forwarded-For (1 behind an AWS load balancer, 0 locally).
+	TrustedProxyHops int
+
+	SMSProvider        string
+	MSG91BaseURL       string
+	MSG91AuthKey       string
+	MSG91OTPTemplateID string
+	SMTPAddr           string
+
+	// AWSRegion and KYCBucket locate the private bucket for vendor KYC documents.
+	AWSRegion string
+	KYCBucket string
+	// S3Endpoint overrides the S3 endpoint for LocalStack; empty means AWS.
+	S3Endpoint string
 }
 
-// Load reads configuration from environment variables. Connection strings have no
-// defaults on purpose: a process that starts against the wrong database is worse
-// than one that refuses to start.
+// Load reads configuration from environment variables and checks what every
+// command needs. Connection strings have no defaults on purpose: a process that
+// starts against the wrong database is worse than one that refuses to start.
 func Load() (Config, error) {
 	cfg := Config{
 		Env:         getenv("MAACH_ENV", EnvDevelopment),
@@ -33,6 +72,19 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		RedisURL:    os.Getenv("REDIS_URL"),
 		LogLevel:    getenv("LOG_LEVEL", "info"),
+
+		WebOrigin:  strings.TrimRight(os.Getenv("WEB_ORIGIN"), "/"),
+		AuthSecret: os.Getenv("AUTH_SECRET"),
+
+		SMSProvider:        getenv("SMS_PROVIDER", SMSProviderMSG91),
+		MSG91BaseURL:       strings.TrimRight(getenv("MSG91_BASE_URL", "https://control.msg91.com"), "/"),
+		MSG91AuthKey:       os.Getenv("MSG91_AUTH_KEY"),
+		MSG91OTPTemplateID: os.Getenv("MSG91_OTP_TEMPLATE_ID"),
+		SMTPAddr:           getenv("SMTP_ADDR", "localhost:1025"),
+
+		AWSRegion:  getenv("AWS_REGION", "ap-south-1"),
+		KYCBucket:  os.Getenv("S3_KYC_BUCKET"),
+		S3Endpoint: strings.TrimRight(os.Getenv("S3_ENDPOINT"), "/"),
 	}
 
 	var problems []string
@@ -42,13 +94,59 @@ func Load() (Config, error) {
 	if cfg.DatabaseURL == "" {
 		problems = append(problems, "DATABASE_URL is required")
 	}
-	if cfg.RedisURL == "" {
-		problems = append(problems, "REDIS_URL is required")
+	if raw := os.Getenv("TRUSTED_PROXY_HOPS"); raw != "" {
+		hops, err := strconv.Atoi(raw)
+		if err != nil || hops < 0 {
+			problems = append(problems, "TRUSTED_PROXY_HOPS must be a non-negative integer")
+		}
+		cfg.TrustedProxyHops = hops
 	}
 	if len(problems) > 0 {
 		return Config{}, errors.New("config: " + strings.Join(problems, "; "))
 	}
 	return cfg, nil
+}
+
+// ValidateServe checks the settings that only the HTTP server needs, so that
+// `api migrate` can run with nothing but DATABASE_URL.
+func (c Config) ValidateServe() error {
+	var problems []string
+	if c.RedisURL == "" {
+		problems = append(problems, "REDIS_URL is required")
+	}
+	if u, err := url.Parse(c.WebOrigin); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" {
+		problems = append(problems, "WEB_ORIGIN must be an origin such as https://app.example.com")
+	}
+	if len(c.AuthSecret) < MinAuthSecretLen {
+		problems = append(problems, fmt.Sprintf("AUTH_SECRET must be at least %d characters", MinAuthSecretLen))
+	}
+	if c.Env == EnvProduction && strings.Contains(c.AuthSecret, DevSecretMarker) {
+		problems = append(problems, "AUTH_SECRET is the local development secret; set a real one in production")
+	}
+	if c.KYCBucket == "" {
+		problems = append(problems, "S3_KYC_BUCKET is required")
+	}
+	if c.S3Endpoint != "" {
+		if u, err := url.Parse(c.S3Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			problems = append(problems, "S3_ENDPOINT must be a URL such as http://localhost:4566")
+		}
+	}
+	switch c.SMSProvider {
+	case SMSProviderMSG91:
+		if c.MSG91AuthKey == "" || c.MSG91OTPTemplateID == "" {
+			problems = append(problems, "MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID are required when SMS_PROVIDER=msg91")
+		}
+	case SMSProviderSMTP:
+		if c.Env == EnvProduction {
+			problems = append(problems, "SMS_PROVIDER=smtp is a local development transport and is not allowed in production")
+		}
+	default:
+		problems = append(problems, fmt.Sprintf("SMS_PROVIDER must be %q or %q, got %q", SMSProviderMSG91, SMSProviderSMTP, c.SMSProvider))
+	}
+	if len(problems) > 0 {
+		return errors.New("config: " + strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 func getenv(key, fallback string) string {

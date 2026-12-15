@@ -14,26 +14,7 @@ import (
 
 func openMigrated(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	ctx := testContext(t)
-	url := dbtest.NewDatabase(t)
-
-	m, err := db.NewMigrator(url)
-	if err != nil {
-		t.Fatalf("NewMigrator: %v", err)
-	}
-	if _, err := m.Up(ctx); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
-	if err := m.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return dbtest.NewMigratedPool(t)
 }
 
 // schemaSnapshot describes everything the migrations own in the public schema:

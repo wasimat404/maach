@@ -17,6 +17,8 @@ type ErrorDetail struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	RequestID string `json:"request_id,omitempty"`
+	// Fields maps a request field to what is wrong with it (validation errors only).
+	Fields map[string]string `json:"fields,omitempty"`
 }
 
 // WriteJSON writes v as a JSON response with the given status.

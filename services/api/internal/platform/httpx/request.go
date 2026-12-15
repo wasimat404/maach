@@ -1,0 +1,142 @@
+package httpx
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"reflect"
+	"regexp"
+	"strings"
+
+	"github.com/go-playground/validator/v10"
+)
+
+// maxBodyBytes bounds every JSON request body.
+const maxBodyBytes = 1 << 20
+
+var (
+	indianMobile = regexp.MustCompile(`^\+91[6-9][0-9]{9}$`)
+	pincode      = regexp.MustCompile(`^[1-9][0-9]{5}$`)
+
+	validate = newValidator()
+)
+
+func newValidator() *validator.Validate {
+	v := validator.New(validator.WithRequiredStructEnabled())
+	// Report fields by their JSON names, which is what the client sent.
+	v.RegisterTagNameFunc(func(f reflect.StructField) string {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			return f.Name
+		}
+		return name
+	})
+	mustRegister(v, "in_mobile", func(fl validator.FieldLevel) bool { return indianMobile.MatchString(fl.Field().String()) })
+	mustRegister(v, "pincode", func(fl validator.FieldLevel) bool { return pincode.MatchString(fl.Field().String()) })
+	return v
+}
+
+func mustRegister(v *validator.Validate, tag string, fn validator.Func) {
+	if err := v.RegisterValidation(tag, fn); err != nil {
+		panic("httpx: register validation " + tag + ": " + err.Error())
+	}
+}
+
+// Bind decodes the JSON request body into dst and validates it against dst's
+// `validate` tags. On failure it writes the error response and returns false.
+func Bind(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(dst); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			WriteError(w, r, http.StatusRequestEntityTooLarge, "body_too_large", "request body is too large")
+			return false
+		}
+		WriteError(w, r, http.StatusBadRequest, "invalid_json", "request body must be a JSON object with known fields")
+		return false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		WriteError(w, r, http.StatusBadRequest, "invalid_json", "request body must contain a single JSON object")
+		return false
+	}
+
+	if err := validate.Struct(dst); err != nil {
+		var fieldErrs validator.ValidationErrors
+		if !errors.As(err, &fieldErrs) {
+			WriteError(w, r, http.StatusBadRequest, "invalid_json", "request body could not be validated")
+			return false
+		}
+		fields := make(map[string]string, len(fieldErrs))
+		for _, fe := range fieldErrs {
+			fields[fe.Field()] = fieldMessage(fe)
+		}
+		WriteJSON(w, http.StatusUnprocessableEntity, ErrorBody{Error: ErrorDetail{
+			Code:      "validation_failed",
+			Message:   "one or more fields are invalid",
+			RequestID: RequestIDFrom(r.Context()),
+			Fields:    fields,
+		}})
+		return false
+	}
+	return true
+}
+
+func fieldMessage(fe validator.FieldError) string {
+	switch fe.Tag() {
+	case "required":
+		return "is required"
+	case "in_mobile":
+		return "must be an Indian mobile number in the form +91XXXXXXXXXX"
+	case "pincode":
+		return "must be a 6-digit pincode"
+	case "oneof":
+		return "must be one of: " + strings.ReplaceAll(fe.Param(), " ", ", ")
+	case "len":
+		return "must be exactly " + fe.Param() + " characters"
+	case "numeric":
+		return "must contain digits only"
+	case "min":
+		return "is too short or too small (minimum " + fe.Param() + ")"
+	case "max":
+		return "is too long or too large (maximum " + fe.Param() + ")"
+	default:
+		return "is invalid"
+	}
+}
+
+// ClientIP returns the address of the client as seen by our own edge.
+//
+// trustedHops is the number of reverse proxies we operate in front of the API.
+// Each appends the peer it saw to X-Forwarded-For, so the entry trustedHops from
+// the right is the first one a client could not have forged. With zero hops the
+// header is ignored entirely and the TCP peer is used.
+func ClientIP(r *http.Request, trustedHops int) netip.Addr {
+	if trustedHops > 0 {
+		var hops []string
+		for _, header := range r.Header.Values("X-Forwarded-For") {
+			for _, part := range strings.Split(header, ",") {
+				hops = append(hops, strings.TrimSpace(part))
+			}
+		}
+		if len(hops) >= trustedHops {
+			if addr, err := netip.ParseAddr(hops[len(hops)-trustedHops]); err == nil {
+				return addr.Unmap()
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return addr.Unmap()
+}

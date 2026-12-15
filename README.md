@@ -8,8 +8,9 @@ app with route groups for customers, vendors and admins.
 
 ## Prerequisites
 
-Go 1.23, Node 22, pnpm, and Docker (or podman with a compose provider). `k6` and
-`golangci-lint` v2 are needed only for `make smoke` and `make lint`.
+Go 1.23, Node 22, pnpm, and Docker (or podman with a compose provider). `k6` is
+needed only for `make smoke`; `golangci-lint` v2 and `sqlc` only for `make lint`
+and `make sqlc`.
 
 ## Run it
 
@@ -26,7 +27,7 @@ running the API; `make down` stops it and keeps the data volumes.
 ## Check it
 
 ```sh
-make test       # Go tests against the real Postgres and Redis (needs `make up`)
+make test       # Go tests against the real Postgres, Redis and LocalStack S3 (needs `make up`)
 make lint       # go vet, golangci-lint, token drift, ESLint, TypeScript
 make smoke      # k6 against a running API
 ```
@@ -37,20 +38,55 @@ make smoke      # k6 against a running API
 apps/web                 Next.js: (customer), (vendor), (admin) route groups
 services/api             Go API: cmd/api, internal/platform, migrations
 packages/design-tokens   tokens.json and the generated Tailwind theme
+packages/api-client      TypeScript client generated from openapi.yaml
 design/vendor            Figma exports the vendor screens are built from
 load                     k6 scripts
 docs                     handoff and decision log
 ```
 
+## Signing in locally
+
+`make dev` sends sign-in codes to the mail catcher instead of SMS: request a
+code, then read it at http://localhost:8025. `make up` also creates an admin
+with the phone number `+919000000001` (override with `SEED_ADMIN_PHONE`).
+
+```sh
+curl -X POST localhost:8080/v1/auth/otp/request \
+  -H 'Content-Type: application/json' -d '{"phone":"+919000000001"}'
+```
+
+With `make dev` and `make web` running, sign in at http://localhost:3000/login
+and review store registrations at http://localhost:3000/admin.
+
 ## Configuration
 
 The API reads its configuration from the environment. `make` exports local
-defaults that match `docker-compose.yml`.
+defaults that match `docker-compose.yml`. `api migrate` and `api grant-admin`
+need only `DATABASE_URL`.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `DATABASE_URL` | yes | | Postgres connection string |
-| `REDIS_URL` | yes | | Redis connection string |
+| `REDIS_URL` | to serve | | Redis connection string |
+| `WEB_ORIGIN` | to serve | | The one browser origin allowed by CORS |
+| `AUTH_SECRET` | to serve | | At least 32 characters; keys access tokens and OTP hashes |
+| `SMS_PROVIDER` | no | `msg91` | `msg91`, or `smtp` for the local mail catcher (refused in production) |
+| `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID` | with `msg91` | | MSG91 credentials and the DLT-approved OTP template |
+| `MSG91_BASE_URL` | no | `https://control.msg91.com` | MSG91 API host |
+| `SMTP_ADDR` | no | `localhost:1025` | Mail catcher address for `SMS_PROVIDER=smtp` |
+| `S3_KYC_BUCKET` | to serve | | Private bucket for vendor KYC documents |
+| `AWS_REGION` | no | `ap-south-1` | Region of the bucket |
+| `S3_ENDPOINT` | no | | S3 endpoint override for LocalStack (`http://localhost:4566`); unset means AWS |
+| `TRUSTED_PROXY_HOPS` | no | `0` | Reverse proxies in front of the API (1 behind an AWS load balancer) |
 | `HTTP_ADDR` | no | `:8080` | Listen address |
-| `MAACH_ENV` | no | `development` | `development` or `production` (JSON logs) |
+| `MAACH_ENV` | no | `development` | `development` or `production` (JSON logs, Secure cookies) |
 | `LOG_LEVEL` | no | `info` | zap level |
+
+The web app reads `NEXT_PUBLIC_API_URL` (see `apps/web/.env.example`). It is
+required for a production build; `next dev` falls back to `http://localhost:8080`.
+
+## API
+
+The contract is [`services/api/openapi.yaml`](services/api/openapi.yaml). The
+TypeScript client in `packages/api-client` is generated from it with
+`make api-client`.

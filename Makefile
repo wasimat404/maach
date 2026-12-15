@@ -16,10 +16,29 @@ export MAACH_ENV ?= development
 export HTTP_ADDR ?= :8080
 export DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
 export REDIS_URL ?= redis://localhost:6379/0
-# Integration tests create and drop their own databases on this server and use a
-# separate Redis database index.
+export WEB_ORIGIN ?= http://localhost:3000
+# Development-only signing secret; production refuses any secret containing "dev-only".
+export AUTH_SECRET ?= dev-only-secret-never-use-outside-local-development
+# Sign-in codes go to the local mail catcher (http://localhost:8025) instead of SMS.
+export SMS_PROVIDER ?= smtp
+export SMTP_ADDR ?= localhost:1025
+# Where the web app reaches the API.
+export NEXT_PUBLIC_API_URL ?= http://localhost:8080
+# KYC documents go to LocalStack. It only accepts presigned URLs signed with the
+# credentials "test", so these override whatever AWS identity the shell carries.
+export AWS_REGION ?= ap-south-1
+export S3_ENDPOINT ?= http://localhost:4566
+export S3_KYC_BUCKET ?= maach-kyc-dev
+export AWS_ACCESS_KEY_ID := test
+export AWS_SECRET_ACCESS_KEY := test
+unexport AWS_SESSION_TOKEN AWS_PROFILE
+# The local admin account created by `make seed`.
+SEED_ADMIN_PHONE ?= +919000000001
+# Integration tests create and drop their own databases and S3 buckets on these
+# servers and use a separate Redis database index.
 export TEST_DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
 export TEST_REDIS_URL ?= redis://localhost:6379/15
+export TEST_S3_ENDPOINT ?= http://localhost:4566
 
 API_DIR := services/api
 K6 ?= k6
@@ -31,10 +50,12 @@ help: ## List targets
 # --- local stack -------------------------------------------------------------
 
 .PHONY: up
-up: ## Start Postgres, Redis, LocalStack and the mail catcher, then migrate
+up: ## Start Postgres, Redis, LocalStack and the mail catcher; create the bucket, migrate and seed
 	$(COMPOSE) up -d
 	COMPOSE="$(COMPOSE)" ./scripts/wait-for-stack.sh
+	COMPOSE="$(COMPOSE)" ./scripts/init-localstack.sh
 	$(MAKE) migrate
+	$(MAKE) seed
 
 .PHONY: down
 down: ## Stop the local stack (data volumes are kept)
@@ -58,6 +79,14 @@ migrate: ## Apply pending migrations
 migrate-down: ## Roll back the most recent migration
 	cd $(API_DIR) && go run ./cmd/api migrate down
 
+.PHONY: seed
+seed: ## Local seed data: an admin who signs in with SEED_ADMIN_PHONE (code arrives at http://localhost:8025)
+	cd $(API_DIR) && go run ./cmd/api grant-admin $(SEED_ADMIN_PHONE)
+
+.PHONY: sqlc
+sqlc: ## Regenerate internal/dbgen from queries/ and migrations/
+	cd $(API_DIR) && sqlc generate
+
 .PHONY: migrate-status
 migrate-status: ## Show applied and pending migrations
 	cd $(API_DIR) && go run ./cmd/api migrate status
@@ -79,14 +108,20 @@ test-api-short: ## Go unit tests only, no services needed
 lint: lint-api lint-web ## Lint everything
 
 .PHONY: lint-api
-lint-api: ## go vet + golangci-lint
-	cd $(API_DIR) && go vet ./... && golangci-lint run
+lint-api: ## go vet, golangci-lint and sqlc drift check
+	cd $(API_DIR) && go vet ./... && golangci-lint run && sqlc diff
 
 .PHONY: lint-web
-lint-web: ## Token drift check, ESLint and TypeScript
+lint-web: ## Token and API client drift checks, ESLint and TypeScript
 	pnpm --filter @maach/design-tokens check
+	pnpm --filter @maach/api-client check
+	pnpm --filter @maach/api-client typecheck
 	pnpm --filter @maach/web lint
 	pnpm --filter @maach/web typecheck
+
+.PHONY: api-client
+api-client: ## Regenerate packages/api-client from services/api/openapi.yaml
+	pnpm --filter @maach/api-client generate
 
 .PHONY: tokens
 tokens: ## Regenerate packages/design-tokens/theme.css from tokens.json

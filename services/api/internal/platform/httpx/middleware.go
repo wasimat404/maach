@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -49,6 +50,27 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
+type logFieldsKey struct{}
+
+// logFields collects fields that inner middleware (authentication, vendor
+// loading) attach to the request's access log line.
+type logFields struct {
+	mu     sync.Mutex
+	fields []zap.Field
+}
+
+// AddLogField attaches an id to the current request's access log line, for
+// example user_id once the caller is authenticated. Ids only: no PII.
+func AddLogField(ctx context.Context, key, value string) {
+	lf, ok := ctx.Value(logFieldsKey{}).(*logFields)
+	if !ok {
+		return
+	}
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	lf.fields = append(lf.fields, zap.String(key, value))
+}
+
 // AccessLog writes one structured line per request. It logs the matched route
 // pattern rather than the raw URL so that path and query values (phone numbers,
 // coordinates) never reach the logs.
@@ -57,6 +79,8 @@ func AccessLog(log *zap.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+			extra := &logFields{}
+			r = r.WithContext(context.WithValue(r.Context(), logFieldsKey{}, extra))
 
 			next.ServeHTTP(ww, r)
 
@@ -76,6 +100,9 @@ func AccessLog(log *zap.Logger) func(http.Handler) http.Handler {
 				zap.Int("bytes", ww.BytesWritten()),
 				zap.Duration("duration", time.Since(start)),
 			}
+			extra.mu.Lock()
+			fields = append(fields, extra.fields...)
+			extra.mu.Unlock()
 			switch {
 			case status >= 500:
 				log.Error("http request", fields...)

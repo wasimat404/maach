@@ -4,24 +4,69 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/cors"
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/admin"
+	"maach/services/api/internal/auth"
 	"maach/services/api/internal/platform/httpx"
+	"maach/services/api/internal/vendors"
 )
 
-// newRouter assembles the HTTP surface. Domain routes are mounted under /v1 as
-// each milestone lands; M0 exposes only the probes.
-func newRouter(log *zap.Logger, readiness map[string]httpx.Check) http.Handler {
+// routerDeps is everything the HTTP surface is assembled from.
+type routerDeps struct {
+	log       *zap.Logger
+	readiness map[string]httpx.Check
+	webOrigin string
+	tokens    *auth.Tokens
+	auth      *auth.Handler
+	vendors   *vendors.Handler
+	admin     *admin.Handler
+}
+
+// newRouter assembles the HTTP surface: probes at the root, the API under /v1.
+func newRouter(d routerDeps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
-	r.Use(httpx.AccessLog(log))
-	r.Use(httpx.Recover(log))
+	r.Use(httpx.AccessLog(d.log))
+	r.Use(httpx.Recover(d.log))
 
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 
 	r.Get("/healthz", httpx.Healthz)
-	r.Get("/readyz", httpx.Readyz(log, readiness))
+	r.Get("/readyz", httpx.Readyz(d.log, d.readiness))
+
+	r.Route("/v1", func(r chi.Router) {
+		// Handoff section 8: CORS is locked to the one web origin. Credentials are
+		// allowed because the refresh token travels in a cookie.
+		r.Use(cors.Handler(cors.Options{
+			AllowedOrigins:   []string{d.webOrigin},
+			AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions},
+			AllowedHeaders:   []string{"Authorization", "Content-Type", "Idempotency-Key", httpx.RequestIDHeader},
+			ExposedHeaders:   []string{httpx.RequestIDHeader, "Retry-After"},
+			AllowCredentials: true,
+			MaxAge:           600,
+		}))
+		r.Mount("/auth", d.auth.Routes())
+
+		r.Route("/vendor", func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleVendor))
+			r.Post("/register", d.vendors.Register)
+			// Everything below acts on the caller's own store and nothing else.
+			r.Group(func(r chi.Router) {
+				r.Use(d.vendors.RequireStore)
+				r.Get("/profile", d.vendors.Profile)
+				r.Post("/documents/presign", d.vendors.PresignDocument)
+				r.Post("/documents", d.vendors.AttachDocument)
+			})
+		})
+
+		r.Route("/admin", func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleAdmin))
+			r.Mount("/", d.admin.Routes())
+		})
+	})
 
 	return r
 }

@@ -37,9 +37,22 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 2s --health-timeout 3s --health-retries 30
+      localstack:
+        image: localstack/localstack:3.8
+        env:
+          SERVICES: s3
+          S3_SKIP_SIGNATURE_VALIDATION: "0"
+        ports: ["4566:4566"]
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health"
+          --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://maach:maach@localhost:5432/maach?sslmode=disable
       TEST_REDIS_URL: redis://localhost:6379/15
+      TEST_S3_ENDPOINT: http://localhost:4566
+      # The fixed credentials LocalStack checks presigned URLs against.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
     defaults:
       run:
         working-directory: services/api
@@ -53,6 +66,11 @@ jobs:
         run: go mod tidy && git diff --exit-code -- go.mod go.sum
       - name: go vet
         run: go vet ./...
+      - uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5.0.0
+        with:
+          sqlc-version: "1.31.1"
+      - name: sqlc generated code is in sync
+        run: sqlc diff
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
@@ -63,8 +81,11 @@ jobs:
         run: go test -race -count=1 ./...
 
   web:
-    name: web (tokens, lint, typecheck, build)
+    name: web (tokens, api client, lint, typecheck, build)
     runs-on: ubuntu-24.04
+    env:
+      # A production build refuses to guess where the API is.
+      NEXT_PUBLIC_API_URL: http://localhost:8080
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -75,6 +96,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: design tokens are in sync
         run: pnpm --filter @maach/design-tokens check
+      - name: api client is in sync with openapi.yaml
+        run: pnpm --filter @maach/api-client check
+      - run: pnpm --filter @maach/api-client typecheck
       - run: pnpm --filter @maach/web lint
       - run: pnpm --filter @maach/web typecheck
       - run: pnpm --filter @maach/web build
@@ -103,6 +127,12 @@ jobs:
     env:
       DATABASE_URL: postgres://maach:maach@localhost:5432/maach?sslmode=disable
       REDIS_URL: redis://localhost:6379/0
+      WEB_ORIGIN: http://localhost:3000
+      AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      # The smoke test only calls the probes; no code is ever sent.
+      SMS_PROVIDER: smtp
+      # The smoke test only probes health, which does not touch S3.
+      S3_KYC_BUCKET: maach-kyc-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

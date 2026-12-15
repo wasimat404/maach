@@ -8,9 +8,9 @@ import { Input } from "@/components/ui/input";
 
 export const metadata: Metadata = { title: "Vendor sign in" };
 
-// M0 ships this screen as a styled shell only. The form is disabled, not faked:
-// OTP request and verification are wired to the API in M1, when this layout is
-// also matched to the Figma export.
+// This screen is a styled shell only. The form is disabled, not faked: it is
+// connected to sign-in when the layout is rebuilt from the Figma export
+// (design/vendor/), together with the rest of the vendor onboarding screens.
 export default function VendorLoginPage() {
   return (
     <main className="flex min-h-dvh flex-col px-gutter pb-8 pt-12">
@@ -49,7 +49,7 @@ export default function VendorLoginPage() {
         </form>
       </Card>
 
-      <InfoBanner className="mt-card-gap">Sign-in is not connected yet. It is switched on in milestone M1.</InfoBanner>
+      <InfoBanner className="mt-card-gap">Vendor sign-in is not connected yet.</InfoBanner>
     </main>
   );
 }

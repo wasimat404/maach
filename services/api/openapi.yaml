@@ -1,0 +1,723 @@
+openapi: 3.1.0
+info:
+  title: MAACH API
+  version: 0.1.0
+  description: |
+    REST API for the MAACH fish ordering platform.
+
+    Authentication: send `Authorization: Bearer <access token>`. Access tokens
+    last 15 minutes. `POST /v1/auth/refresh` exchanges the httpOnly
+    `maach_refresh` cookie for a new access token and rotates the cookie.
+
+    Errors always use the `Error` envelope. Money is integer paise; weights are grams.
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: health
+  - name: auth
+  - name: vendor
+    description: The signed-in vendor's own store. Requires role `vendor`.
+  - name: admin
+    description: Requires role `admin`.
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: The process is serving HTTP.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readyz
+      summary: Readiness probe (Postgres and Redis)
+      security: []
+      responses:
+        "200":
+          description: Every dependency is reachable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: At least one dependency is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/auth/otp/request:
+    post:
+      tags: [auth]
+      operationId: requestOtp
+      summary: Send a 6-digit sign-in code by SMS
+      description: |
+        Limited to 5 requests per phone and 20 per client address per hour. The
+        response is the same whether or not the number has an account.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone: { $ref: "#/components/schemas/Phone" }
+      responses:
+        "200":
+          description: The code was sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_in]
+                properties:
+                  expires_in:
+                    type: integer
+                    description: Seconds until the code expires.
+                    examples: [300]
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429":
+          description: Too many requests for this phone or address.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until another request is allowed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: The SMS provider did not accept the message (`otp_delivery_failed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/auth/otp/verify:
+    post:
+      tags: [auth]
+      operationId: verifyOtp
+      summary: Exchange a sign-in code for tokens
+      description: |
+        Creates the user on first sign-in. `role` sets the role of a new user;
+        an existing customer who signs in with `role: vendor` becomes a vendor.
+        A code allows 3 attempts and works once.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone, code]
+              properties:
+                phone: { $ref: "#/components/schemas/Phone" }
+                code:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+                role:
+                  type: string
+                  enum: [customer, vendor]
+                  default: customer
+      responses:
+        "200": { $ref: "#/components/responses/Login" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401":
+          description: "`invalid_otp` (wrong, expired or used) or `otp_attempts_exceeded` (request a new code)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/AccountSuspended" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshSession
+      summary: Rotate the refresh cookie and get a new access token
+      description: |
+        The old refresh token stops working immediately. Call this from one tab
+        at a time: a token replayed more than 10 seconds after it was rotated is
+        treated as stolen and signs the user out everywhere.
+      security:
+        - refreshCookie: []
+      responses:
+        "200": { $ref: "#/components/responses/Login" }
+        "401":
+          description: The cookie is missing, expired or no longer valid (`invalid_refresh_token`). The cookie is cleared.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/AccountSuspended" }
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the session and clear the refresh cookie
+      security:
+        - refreshCookie: []
+        - {}
+      responses:
+        "204":
+          description: Signed out (also returned when there was no session).
+
+  /v1/vendor/register:
+    post:
+      tags: [vendor]
+      operationId: registerStore
+      summary: Submit the caller's store for review
+      description: |
+        Creates the store in `pending_review`. A store that was rejected can be
+        corrected and submitted again with the same call.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StoreRegistration" }
+      responses:
+        "201":
+          description: The store is awaiting review.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Vendor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: The store is already under review, approved or suspended (`already_registered`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/vendor/profile:
+    get:
+      tags: [vendor]
+      operationId: getStoreProfile
+      summary: The caller's own store
+      responses:
+        "200":
+          description: The store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Vendor" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+
+  /v1/vendor/documents/presign:
+    post:
+      tags: [vendor]
+      operationId: presignDocumentUpload
+      summary: Get a URL to upload one KYC document to
+      description: |
+        Send the file with `method` to `upload_url`, with exactly the returned
+        `headers` and a body of exactly `size_bytes` bytes; anything else is
+        refused by the storage service. Then call `POST /v1/vendor/documents`
+        with the returned `key`. Limited to 30 requests per store per hour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, content_type, size_bytes]
+              properties:
+                kind: { $ref: "#/components/schemas/DocumentKind" }
+                content_type: { $ref: "#/components/schemas/DocumentContentType" }
+                size_bytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 10485760
+      responses:
+        "200":
+          description: An upload slot, valid for `expires_in` seconds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, upload_url, method, headers, expires_in]
+                properties:
+                  key:
+                    type: string
+                    description: Pass back to `POST /v1/vendor/documents` after uploading.
+                  upload_url: { type: string, format: uri }
+                  method:
+                    type: string
+                    enum: [PUT]
+                  headers:
+                    type: object
+                    description: Headers the upload request must carry.
+                    additionalProperties: { type: string }
+                  expires_in:
+                    type: integer
+                    examples: [300]
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429":
+          description: Too many upload requests for this store (`rate_limited`).
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until another request is allowed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/vendor/documents:
+    post:
+      tags: [vendor]
+      operationId: attachDocument
+      summary: Record an uploaded KYC document
+      description: |
+        Replaces the store's current document of the same kind, if any, and puts
+        it back in review. Safe to retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, key]
+              properties:
+                kind: { $ref: "#/components/schemas/DocumentKind" }
+                key:
+                  type: string
+                  maxLength: 200
+                  description: The `key` returned by the presign call.
+      responses:
+        "201":
+          description: The document is on file and awaiting review.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "422":
+          description: |
+            `validation_failed`. `fields.key` says whether the key belongs to
+            another store or kind, nothing has been uploaded to it yet, or the
+            uploaded file is not an accepted document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/admin/vendors:
+    get:
+      tags: [admin]
+      operationId: adminListVendors
+      summary: List stores, newest first
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/VendorStatus" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of stores.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Vendor" }
+                  next_cursor:
+                    type: [string, "null"]
+                    description: Pass as `cursor` to get the next page; null on the last page.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/vendors/{id}/approve:
+    post:
+      tags: [admin]
+      operationId: adminApproveVendor
+      summary: Approve a store that is pending review, or reinstate a suspended one
+      parameters:
+        - $ref: "#/components/parameters/VendorId"
+      responses:
+        "200": { $ref: "#/components/responses/VendorUpdated" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InvalidTransition" }
+
+  /v1/admin/vendors/{id}/reject:
+    post:
+      tags: [admin]
+      operationId: adminRejectVendor
+      summary: Reject a store that is pending review
+      parameters:
+        - $ref: "#/components/parameters/VendorId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+                  description: Shown to the vendor.
+      responses:
+        "200": { $ref: "#/components/responses/VendorUpdated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InvalidTransition" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/admin/vendors/{id}/suspend:
+    post:
+      tags: [admin]
+      operationId: adminSuspendVendor
+      summary: Suspend an approved store (it stops accepting orders)
+      parameters:
+        - $ref: "#/components/parameters/VendorId"
+      responses:
+        "200": { $ref: "#/components/responses/VendorUpdated" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InvalidTransition" }
+
+  /v1/admin/vendors/{id}/documents:
+    get:
+      tags: [admin]
+      operationId: adminListVendorDocuments
+      summary: A store's KYC documents, with links to the files
+      description: |
+        Each `url` works for `url_expires_in` seconds. A store has at most one
+        document per kind, so the list is not paginated. Every call is logged
+        with the admin's id.
+      parameters:
+        - $ref: "#/components/parameters/VendorId"
+      responses:
+        "200":
+          description: The store's documents, ordered by kind.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminDocument" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: maach_refresh
+
+  parameters:
+    VendorId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      description: The `next_cursor` of the previous page.
+      schema: { type: string }
+
+  responses:
+    Login:
+      description: Signed in. Also sets the `maach_refresh` cookie (httpOnly, SameSite=Strict, 30 days).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Login" }
+    VendorUpdated:
+      description: The store after the change.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Vendor" }
+    BadRequest:
+      description: The body is not valid JSON, has unknown fields, or a query parameter is invalid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: The access token is missing, invalid or expired.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: The caller's role may not use this endpoint.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    AccountSuspended:
+      description: The account has been suspended (`account_suspended`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    StoreNotRegistered:
+      description: The caller has not registered a store (`vendor_not_registered`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No such resource.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidTransition:
+      description: The store's current status does not allow this action (`invalid_transition`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationFailed:
+      description: One or more fields are invalid (`validation_failed`); see `error.fields`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Phone:
+      type: string
+      pattern: '^\+91[6-9][0-9]{9}$'
+      description: Indian mobile number in E.164 form.
+      examples: ["+919830012345"]
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready, unavailable]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, unavailable]
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code.
+              examples: [validation_failed]
+            message:
+              type: string
+            request_id:
+              type: string
+              description: Quote this when reporting a problem.
+            fields:
+              type: object
+              description: For `validation_failed`, what is wrong with each field.
+              additionalProperties: { type: string }
+
+    User:
+      type: object
+      required: [id, phone, email, name, role, locale]
+      properties:
+        id: { type: string, format: uuid }
+        phone:
+          oneOf:
+            - $ref: "#/components/schemas/Phone"
+            - type: "null"
+        email: { type: [string, "null"], format: email }
+        name: { type: [string, "null"] }
+        role:
+          type: string
+          enum: [customer, vendor, admin, delivery]
+        locale:
+          type: string
+          examples: [en]
+
+    Login:
+      type: object
+      required: [access, token_type, expires_in, user]
+      properties:
+        access:
+          type: string
+          description: JWT access token.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Seconds until the access token expires.
+          examples: [900]
+        user: { $ref: "#/components/schemas/User" }
+
+    Point:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number, format: double, minimum: -90, maximum: 90 }
+        lng: { type: number, format: double, minimum: -180, maximum: 180 }
+
+    VendorStatus:
+      type: string
+      enum: [draft, pending_review, approved, rejected, suspended]
+
+    DocumentKind:
+      type: string
+      enum: [trade_license, fssai, gst, bank_proof, id_proof]
+
+    DocumentContentType:
+      type: string
+      enum: [application/pdf, image/jpeg, image/png]
+
+    Document:
+      type: object
+      required: [id, kind, content_type, size_bytes, status, uploaded_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/DocumentKind" }
+        content_type: { $ref: "#/components/schemas/DocumentContentType" }
+        size_bytes: { type: integer }
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        uploaded_at: { type: string, format: date-time }
+
+    AdminDocument:
+      allOf:
+        - $ref: "#/components/schemas/Document"
+        - type: object
+          required: [url, url_expires_in]
+          properties:
+            url:
+              type: string
+              format: uri
+              description: Short-lived link to the file.
+            url_expires_in:
+              type: integer
+              examples: [300]
+
+    StoreRegistration:
+      type: object
+      additionalProperties: false
+      required: [name, phone, line1, city, pincode, lat, lng]
+      properties:
+        name: { type: string, minLength: 3, maxLength: 80 }
+        description: { type: [string, "null"], maxLength: 500 }
+        phone: { $ref: "#/components/schemas/Phone" }
+        email: { type: [string, "null"], format: email, maxLength: 254 }
+        line1: { type: string, maxLength: 120 }
+        line2: { type: [string, "null"], maxLength: 120 }
+        city: { type: string, maxLength: 60 }
+        pincode:
+          type: string
+          pattern: '^[1-9][0-9]{5}$'
+        lat:
+          type: number
+          format: double
+          description: Must be inside the launch area (Kolkata, Howrah, Salt Lake, New Town).
+        lng: { type: number, format: double }
+        delivery_radius_m:
+          type: integer
+          minimum: 500
+          maximum: 15000
+          default: 5000
+
+    Vendor:
+      type: object
+      required:
+        - id
+        - name
+        - slug
+        - description
+        - phone
+        - email
+        - line1
+        - line2
+        - city
+        - pincode
+        - location
+        - delivery_radius_m
+        - accepting_orders
+        - vacation_mode
+        - status
+        - cod_enabled
+        - min_order_paise
+        - delivery_fee_paise
+        - free_delivery_above_paise
+        - commission_bps
+        - rating_count
+        - rejected_reason
+        - approved_at
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        description: { type: [string, "null"] }
+        phone: { $ref: "#/components/schemas/Phone" }
+        email: { type: [string, "null"] }
+        line1: { type: string }
+        line2: { type: [string, "null"] }
+        city: { type: string }
+        pincode: { type: string }
+        location: { $ref: "#/components/schemas/Point" }
+        delivery_radius_m: { type: integer }
+        accepting_orders: { type: boolean }
+        vacation_mode: { type: boolean }
+        status: { $ref: "#/components/schemas/VendorStatus" }
+        cod_enabled: { type: boolean }
+        min_order_paise: { type: integer }
+        delivery_fee_paise: { type: integer }
+        free_delivery_above_paise:
+          type: [integer, "null"]
+          description: Orders at or above this subtotal are delivered free; null means the fee always applies.
+        commission_bps:
+          type: integer
+          description: Platform commission in basis points (1000 = 10%).
+        rating_count: { type: integer }
+        rejected_reason: { type: [string, "null"] }
+        approved_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
