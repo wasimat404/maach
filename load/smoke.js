@@ -1,5 +1,7 @@
 // k6 smoke test: the API is up, its dependencies are reachable, and the probes
-// answer quickly. Run by CI on every push and by `make smoke` locally.
+// and the public catalogue answer quickly. Run by CI on every push and by
+// `make smoke` locally. It needs a migrated database, nothing more: the
+// catalogue is seeded by migration.
 //
 //   k6 run load/smoke.js                       against http://localhost:8080
 //   API_URL=https://api.example k6 run load/smoke.js
@@ -32,6 +34,22 @@ export default function () {
     "readyz sees postgres": (r) => r.json("checks.postgres") === "ok",
     "readyz sees redis": (r) => r.json("checks.redis") === "ok",
   });
+
+  const catalogue = http.get(`${BASE_URL}/v1/fish?limit=100`);
+  check(catalogue, {
+    "catalogue responds 200": (r) => r.status === 200,
+    "catalogue is seeded": (r) => r.json("items").length >= 40,
+    "catalogue is cacheable": (r) => (r.headers["Cache-Control"] || "").includes("max-age"),
+  });
+
+  // A misspelling in Latin script and the name in Bengali must both land on ilish.
+  for (const q of ["hilsha", "ইলিশ"]) {
+    const search = http.get(`${BASE_URL}/v1/fish?q=${encodeURIComponent(q)}`);
+    check(search, {
+      "search responds 200": (r) => r.status === 200,
+      "search finds ilish first": (r) => r.json("items.0.slug") === "ilish",
+    });
+  }
 
   sleep(0.1);
 }
