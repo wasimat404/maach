@@ -149,18 +149,25 @@ Redis; it is not built because nothing yet needs it.
 
 `load/orders.js`, same machine and date: 40 customers ordering 1 kg of the same
 rohu from one store. Every order contends for one row, which is the worst case
-for ordering, not the usual one.
+for ordering, not the usual one. Measured again after M5, when placing an
+order also writes the store's notification and queues its push, with the
+worker running:
 
 | Stock | Rate | Placed | Refused, sold out | p95 | Oversold |
 |---|---|---|---|---|---|
-| 25 kg | 50 orders/s for 30 s | 25 | 1,475 | 22 ms | 0 |
-| 4,000 kg | 100 orders/s for 20 s | 2,001 | 0 | 24 ms | 0 |
-| 4,000 kg | 300 orders/s for 20 s | 4,000 | 1,086 | 1.9 s | 0 |
+| 25 kg | 50 orders/s for 30 s | 25 | 1,475 | 5 ms | 0 |
+| 4,000 kg | 100 orders/s for 20 s | 2,001 | 0 | 12 ms | 0 |
+| 4,000 kg | 300 orders/s for 20 s | 4,000 | 1,352 | 1.7 s | 0 |
+
+Before M5 the same three runs gave 22 ms, 24 ms and 1.9 s. The difference is
+within what this shared machine varies by from run to run; what the figures
+show is that notifications and the push queue did not slow ordering down.
 
 In every run the stock fell by exactly what the placed orders hold and no
 request failed. One listing takes a little under 200 orders a second here
-before requests queue behind its lock; at 300 a second k6 could not start 914
-of its 6,000 iterations. Orders for different fish do not wait for each other,
+before requests queue behind its lock; at 300 a second k6 could not start 649
+of its 6,000 iterations. Every placed order left exactly one notification, and
+the push queue was empty when each run ended. Orders for different fish do not wait for each other,
 so this is a ceiling per listing, not for the platform, and it is far above
 what one fish at one shop will see. What ordering does across many stores at
 once has not been measured yet; that belongs to the M6 load test.
