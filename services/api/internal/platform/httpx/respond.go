@@ -66,6 +66,15 @@ func WriteInternal(w http.ResponseWriter, r *http.Request, log *zap.Logger, op s
 	WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
 }
 
+// WriteOutsideServiceArea answers 422 for a location MAACH does not deliver to.
+// served names the places it does, for the message. It has its own error code,
+// rather than being a validation failure, because the client shows it
+// differently: the location is well formed, we are just not there yet.
+func WriteOutsideServiceArea(w http.ResponseWriter, r *http.Request, served string) {
+	WriteError(w, r, http.StatusUnprocessableEntity, "outside_service_area",
+		"that location is outside the area MAACH serves ("+served+")")
+}
+
 // NotFound is the router's fallback for unknown paths.
 func NotFound(w http.ResponseWriter, r *http.Request) {
 	WriteError(w, r, http.StatusNotFound, "not_found", "resource not found")

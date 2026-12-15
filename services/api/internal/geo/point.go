@@ -99,6 +99,9 @@ func (p *Point) Scan(src any) error {
 // keep out addresses that are plainly in another city.
 var LaunchArea = Bounds{MinLat: 22.40, MaxLat: 22.70, MinLng: 88.20, MaxLng: 88.55}
 
+// LaunchAreaName says where LaunchArea is, for messages shown to people.
+const LaunchAreaName = "Kolkata, Howrah, Salt Lake and New Town"
+
 // Bounds is a latitude/longitude bounding box.
 type Bounds struct {
 	MinLat, MaxLat, MinLng, MaxLng float64

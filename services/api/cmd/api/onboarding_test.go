@@ -425,8 +425,6 @@ func TestRegisterValidation(t *testing.T) {
 		{"missing coordinates", func(d map[string]any) { delete(d, "lat") }, "lat"},
 		{"radius too small", func(d map[string]any) { d["delivery_radius_m"] = 100 }, "delivery_radius_m"},
 		{"radius too large", func(d map[string]any) { d["delivery_radius_m"] = 20000 }, "delivery_radius_m"},
-		{"store in Delhi", func(d map[string]any) { d["lat"], d["lng"] = 28.6139, 77.2090 }, "location"},
-		{"lat and lng swapped", func(d map[string]any) { d["lat"], d["lng"] = 88.3653, 22.5177 }, "location"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -435,6 +433,23 @@ func TestRegisterValidation(t *testing.T) {
 			res := a.call(http.MethodPost, "/v1/vendor/register", token, details)
 			if res.status != http.StatusUnprocessableEntity || res.errorBody(t).Fields[tt.field] == "" {
 				t.Fatalf("got %d %s, want 422 with a message for %s", res.status, res.raw, tt.field)
+			}
+		})
+	}
+
+	// A well-formed location that we do not serve is its own error, not a
+	// validation failure.
+	elsewhere := map[string][2]float64{
+		"store in Delhi":      {28.6139, 77.2090},
+		"lat and lng swapped": {88.3653, 22.5177},
+	}
+	for name, at := range elsewhere {
+		t.Run(name, func(t *testing.T) {
+			details := storeDetails("Valid Name")
+			details["lat"], details["lng"] = at[0], at[1]
+			res := a.call(http.MethodPost, "/v1/vendor/register", token, details)
+			if res.status != http.StatusUnprocessableEntity || res.errorBody(t).Code != "outside_service_area" {
+				t.Fatalf("got %d %s, want 422 outside_service_area", res.status, res.raw)
 			}
 		})
 	}
