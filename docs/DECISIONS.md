@@ -319,10 +319,12 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 **Web (M4)**
 
 - The cart lives in the browser (`localStorage`), holds one shop's lines and no prices. Every amount on the cart screen is the server's quote for the cart as it stands. A cart kept on the server would let it follow a customer between devices; nothing needs that yet.
+- `/cart` is also the checkout; the handoff's separate `/checkout` is not built. With one way to pay and an address chosen from the book, a second screen would have nothing to ask. It comes back with online payment if that needs a step of its own.
 - Adding fish from a second shop asks before emptying the cart. An order is one shop's, so a cart is too.
 - The weight stepper on a listing stops at what the shop has left, less what is already in the cart. The server still decides: a line it refuses is marked with its reason and the order cannot be placed until the line is changed or removed.
 - The cart screen keeps one idempotency key for as long as the cart, address, note and payment method do not change, so pressing "Place order" again after a network failure cannot create a second order.
 - The order page applies each event from the stream to the order it already shows rather than fetching the order again. For a cash order the payment line follows from the status (delivered is paid, declined or cancelled is nothing to pay).
-- There is no screen for the store's side of an order: those are among the Figma exports that have not arrived. Until then a store acts through the API, as the README shows.
+- There is no screen for the store's side of an order. Working an order (`/vendor/orders/[id]`, the decline sheet, ready for pickup) is among the Figma exports that have not arrived, and the order list beside it is to be built in their style. Until then a store acts through the API, as the README shows.
+- The handoff's `/account` page is not built; signed-in customers reach their orders and addresses from the links at the top of the home screen.
 - The admin's order history names who acted by their part in the order (customer, vendor, admin, system), which is all the API tells it.
 
