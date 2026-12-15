@@ -51,6 +51,64 @@ type Fish struct {
 	UpdatedAt       time.Time
 }
 
+type Order struct {
+	ID                 uuid.UUID
+	Number             string
+	CustomerID         uuid.UUID
+	VendorID           uuid.UUID
+	AddressID          uuid.UUID
+	AddressSnapshot    []byte
+	DeliveryLocation   geo.Point
+	Status             string
+	PaymentMethod      string
+	PaymentStatus      string
+	SubtotalPaise      int32
+	CuttingPaise       int32
+	DeliveryFeePaise   int32
+	DiscountPaise      int32
+	TotalPaise         int32
+	CustomerNote       *string
+	DeclineReason      *string
+	ScheduledSlotStart *time.Time
+	ScheduledSlotEnd   *time.Time
+	PlacedAt           *time.Time
+	AcceptedAt         *time.Time
+	ReadyAt            *time.Time
+	PickedUpAt         *time.Time
+	DeliveredAt        *time.Time
+	CancelledAt        *time.Time
+	IdempotencyKey     string
+	RequestHash        []byte
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type OrderEvent struct {
+	ID          int64
+	OrderID     uuid.UUID
+	FromStatus  *string
+	ToStatus    string
+	ActorUserID uuid.NullUUID
+	ActorRole   string
+	Note        *string
+	CreatedAt   time.Time
+}
+
+type OrderItem struct {
+	ID                     uuid.UUID
+	OrderID                uuid.UUID
+	VendorItemID           uuid.UUID
+	FishNameSnapshot       i18n.Names
+	LineNumber             int16
+	CutCode                string
+	QuantityGrams          int32
+	PricePerKgPaise        int32
+	CutSurchargePerKgPaise int32
+	LineTotalPaise         int32
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
 type Session struct {
 	ID               uuid.UUID
 	UserID           uuid.UUID

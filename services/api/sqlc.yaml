@@ -42,6 +42,8 @@ sql:
             go_type: maach/services/api/internal/i18n.Names
           - column: vendor_items.names_override
             go_type: maach/services/api/internal/i18n.Names
+          - column: order_items.fish_name_snapshot
+            go_type: maach/services/api/internal/i18n.Names
           - db_type: inet
             nullable: true
             go_type:

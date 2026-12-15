@@ -188,7 +188,9 @@ SELECT c.relname,
                 WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND p.proname = 'set_updated_at') AS has_trigger
   FROM pg_class c
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
-   AND c.relname NOT IN ('goose_db_version', 'spatial_ref_sys')`
+   AND c.relname NOT IN ('goose_db_version', 'spatial_ref_sys')
+   -- An append-only log has nothing to update; see the next subtest.
+   AND c.relname <> 'order_events'`
 		rows, err := pool.Query(ctx, q)
 		if err != nil {
 			t.Fatalf("query: %v", err)
@@ -217,6 +219,26 @@ SELECT c.relname,
 		}
 		if tables == 0 {
 			t.Fatal("no tables found")
+		}
+	})
+
+	t.Run("the order history is append-only", func(t *testing.T) {
+		var createdAt, refusesUpdate bool
+		err := pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'order_events' AND column_name = 'created_at'
+                  AND udt_name = 'timestamptz' AND is_nullable = 'NO' AND column_default = 'now()'),
+       EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+                WHERE tg.tgrelid = 'order_events'::regclass AND NOT tg.tgisinternal
+                  AND p.proname = 'order_events_are_append_only')`).Scan(&createdAt, &refusesUpdate)
+		if err != nil {
+			t.Fatalf("query: %v", err)
+		}
+		if !createdAt {
+			t.Error("order_events must have created_at as timestamptz NOT NULL DEFAULT now()")
+		}
+		if !refusesUpdate {
+			t.Error("order_events has no trigger refusing updates")
 		}
 	})
 
