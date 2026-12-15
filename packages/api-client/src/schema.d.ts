@@ -754,8 +754,9 @@ export interface paths {
          * Review a delivered order
          * @description One review per order, by the customer who placed it, once it has been
          *     delivered. The store's `rating_avg` and `rating_count` take it into
-         *     account at once on its page; lists of stores may show the old figures
-         *     for up to half a minute.
+         *     account at once. A client that has just loaded the store's page, and
+         *     lists of stores, may show the old figures for up to half a minute, as
+         *     with any change to a store.
          */
         post: operations["reviewMyOrder"];
         delete?: never;
