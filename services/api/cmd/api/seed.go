@@ -68,7 +68,7 @@ type demoShop struct {
 	pricePercent int32
 }
 
-func clock(hour, minute int) vendors.Clock { return vendors.Clock(hour*60 + minute) }
+func oClock(hour int) vendors.Clock { return vendors.Clock(hour * 60) }
 
 // demoShops is enough of a city to exercise the storefront: stores whose
 // circles overlap and stores that are alone in their area, a morning-only
@@ -79,41 +79,41 @@ var demoShops = []demoShop{
 		name: "Gariahat Fish Centre", description: "Fresh river and sea fish every morning, cut the way you ask.",
 		line1: "Stall 14, Gariahat Market", city: "Kolkata", pincode: "700019",
 		at: geo.Point{Lat: 22.5177, Lng: 88.3653}, radiusM: vendors.DefaultDeliveryRadiusM,
-		opens: clock(6, 0), closes: clock(21, 0), pricePercent: 100,
+		opens: oClock(6), closes: oClock(21), pricePercent: 100,
 	},
 	{
 		name: "Lake Market Machher Dokan", description: "A morning market stall. Come early for the best ilish.",
 		line1: "Lake Market, Rashbehari Avenue", city: "Kolkata", pincode: "700029",
 		at: geo.Point{Lat: 22.5167, Lng: 88.3476}, radiusM: 3000,
-		opens: clock(6, 0), closes: clock(13, 0), pricePercent: 95,
+		opens: oClock(6), closes: oClock(13), pricePercent: 95,
 		fish: []string{"rohu", "katla", "ilish", "pabda", "tangra", "parshe", "koi"},
 	},
 	{
 		name: "Maniktala Fish Stall", description: "River fish from the Maniktala wholesale market.",
 		line1: "Maniktala Market, APC Road", city: "Kolkata", pincode: "700006",
 		at: geo.Point{Lat: 22.5850, Lng: 88.3755}, radiusM: 4000,
-		opens: clock(6, 0), closes: clock(20, 0), pricePercent: 92,
+		opens: oClock(6), closes: oClock(20), pricePercent: 92,
 		fish: []string{"rohu", "katla", "ilish", "bhetki", "golda-chingri", "tiger-prawn"},
 	},
 	{
 		name: "CK Market Fresh Fish", description: "Sea fish, prawns and crab, cleaned and packed.",
 		line1: "CK Market, Sector II", city: "Salt Lake", pincode: "700091",
 		at: geo.Point{Lat: 22.5846, Lng: 88.4086}, radiusM: 4000,
-		opens: clock(7, 0), closes: clock(21, 0), pricePercent: 108,
+		opens: oClock(7), closes: oClock(21), pricePercent: 108,
 		fish: []string{"ilish", "bhetki", "pomfret", "tiger-prawn", "golda-chingri", "crab"},
 	},
 	{
 		name: "Howrah Machher Aarat", description: "Wholesale prices on the everyday carps. Closed on Sundays.",
 		line1: "Howrah Fish Market, Grand Foreshore Road", city: "Howrah", pincode: "711101",
 		at: geo.Point{Lat: 22.5839, Lng: 88.3370}, radiusM: 6000,
-		opens: clock(5, 0), closes: clock(12, 0), closedOn: []time.Weekday{time.Sunday}, pricePercent: 85,
+		opens: oClock(5), closes: oClock(12), closedOn: []time.Weekday{time.Sunday}, pricePercent: 85,
 		fish: []string{"rohu", "katla", "pabda", "tangra", "koi"},
 	},
 	{
 		name: "New Town Fish Point", description: "Delivering across Action Area I, II and III.",
 		line1: "DLF Galleria Market, Action Area I", city: "New Town", pincode: "700156",
 		at: geo.Point{Lat: 22.5822, Lng: 88.4612}, radiusM: 5000,
-		opens: clock(7, 0), closes: clock(21, 0), onHoliday: true, pricePercent: 110,
+		opens: oClock(7), closes: oClock(21), onHoliday: true, pricePercent: 110,
 		fish: []string{"rohu", "katla", "ilish", "bhetki", "pomfret"},
 	},
 }
