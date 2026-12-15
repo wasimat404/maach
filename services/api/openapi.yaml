@@ -18,6 +18,13 @@ tags:
   - name: auth
   - name: catalogue
     description: The fish catalogue and the list of cuts. Public and cacheable.
+  - name: storefront
+    description: |
+      What a customer sees before ordering: the stores that deliver to them, a
+      store's page and search. Public. Answers are served from a cache and may
+      be up to 30 seconds behind.
+  - name: account
+    description: What a signed-in person keeps for themselves. Any role.
   - name: vendor
     description: The signed-in vendor's own store. Requires role `vendor`.
   - name: inventory
@@ -203,7 +210,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "422": { $ref: "#/components/responses/InvalidOrOutsideServiceArea" }
 
   /v1/vendor/profile:
     get:
@@ -504,6 +511,7 @@ paths:
                     items: { $ref: "#/components/schemas/Fish" }
                   next_cursor: { $ref: "#/components/schemas/NextCursor" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/cut-types:
     get:
@@ -763,6 +771,226 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /v1/vendors:
+    get:
+      tags: [storefront]
+      operationId: listNearbyStores
+      summary: Stores that deliver to a point
+      description: |
+        The approved stores whose delivery circle covers the point. Stores that
+        are open now come first; within that, nearest first. A closed store is
+        still listed, with `open_now` false and, where it can be said,
+        `next_open_at`.
+
+        The point must be inside the area MAACH serves.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Lat"
+        - $ref: "#/components/parameters/Lng"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of stores. `distance_m` is never null here.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=30" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Shop" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400": { $ref: "#/components/responses/BadLocation" }
+        "422": { $ref: "#/components/responses/OutsideServiceArea" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/vendors/{slug}:
+    get:
+      tags: [storefront]
+      operationId: getStore
+      summary: A store's page
+      description: |
+        The store and what it lists: items that can be bought first, then the
+        ones it is out of, alphabetical within each. Items the store has hidden
+        or removed are not listed.
+
+        `lat` and `lng` are optional here. With them, the store says how far
+        away it is and whether it delivers there. Every page of items repeats
+        the store.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", maxLength: 100 }
+        - $ref: "#/components/parameters/OptionalLat"
+        - $ref: "#/components/parameters/OptionalLng"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: The store and one page of its items.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=30" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shop, items, next_cursor]
+                properties:
+                  shop: { $ref: "#/components/schemas/ShopDetail" }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ShopItem" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400": { $ref: "#/components/responses/BadLocation" }
+        "404":
+          description: No approved store has this slug.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/search:
+    get:
+      tags: [storefront]
+      operationId: searchItems
+      summary: Search for a fish across the stores that deliver to a point
+      description: |
+        Items on sale whose fish matches `q`, from stores that deliver to the
+        point. The fish is matched as in `GET /v1/fish`: English, Bengali,
+        aliases and misspellings. Results for the best-matching fish come
+        first; for the same fish, open stores before closed ones and nearer
+        before farther.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search text, at least 2 characters.
+          schema: { type: string, minLength: 2 }
+        - $ref: "#/components/parameters/Lat"
+        - $ref: "#/components/parameters/Lng"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of offers. Empty when nothing nearby matches.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=30" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Offer" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          description: |
+            `lat` or `lng` is missing or malformed (`invalid_location`), `q` is
+            shorter than 2 characters (`query_too_short`), or `limit` or
+            `cursor` is invalid (`invalid_page`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/OutsideServiceArea" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/me/addresses:
+    get:
+      tags: [account]
+      operationId: listAddresses
+      summary: The caller's saved addresses
+      description: |
+        The default address first, then newest first. An account holds at most
+        10 addresses, so this is always a single page and `next_cursor` is
+        always null.
+      responses:
+        "200":
+          description: The address book.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 10
+                    items: { $ref: "#/components/schemas/Address" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [account]
+      operationId: createAddress
+      summary: Save an address
+      description: |
+        The first address of an account becomes its default whether or not
+        `is_default` is sent. After that an address becomes the default only if
+        it asks to, and the previous default gives it up.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewAddress" }
+      responses:
+        "201": { $ref: "#/components/responses/Address" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: The account already has 10 addresses (`address_limit_reached`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/InvalidOrOutsideServiceArea" }
+
+  /v1/me/addresses/{id}:
+    parameters:
+      - $ref: "#/components/parameters/AddressId"
+    patch:
+      tags: [account]
+      operationId: updateAddress
+      summary: Change an address
+      description: |
+        Only the fields sent change. `line2` and `landmark` are cleared by
+        sending null. `lat` and `lng` move together or not at all.
+
+        `is_default: true` makes this the default address. The default cannot
+        be switched off: it moves when another address takes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddressPatch" }
+      responses:
+        "200": { $ref: "#/components/responses/Address" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidOrOutsideServiceArea" }
+    delete:
+      tags: [account]
+      operationId: removeAddress
+      summary: Remove an address
+      description: |
+        If the removed address was the default, the newest remaining address
+        becomes the default.
+      responses:
+        "204":
+          description: Removed.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 security:
   - bearerAuth: []
 
@@ -788,6 +1016,35 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    AddressId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Lat:
+      name: lat
+      in: query
+      required: true
+      description: Latitude of the delivery point, in decimal degrees.
+      schema: { type: number, minimum: -90, maximum: 90 }
+      example: 22.5177
+    Lng:
+      name: lng
+      in: query
+      required: true
+      description: Longitude of the delivery point, in decimal degrees.
+      schema: { type: number, minimum: -180, maximum: 180 }
+      example: 88.3653
+    OptionalLat:
+      name: lat
+      in: query
+      description: Latitude of the delivery point. Send with `lng` or not at all.
+      schema: { type: number, minimum: -90, maximum: 90 }
+    OptionalLng:
+      name: lng
+      in: query
+      description: Longitude of the delivery point. Send with `lat` or not at all.
+      schema: { type: number, minimum: -180, maximum: 180 }
     Limit:
       name: limit
       in: query
@@ -833,6 +1090,45 @@ components:
       description: |
         The caller is not a vendor (`forbidden`), or their store is not
         approved yet, was rejected or is suspended (`store_not_approved`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Address:
+      description: The address.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Address" }
+    BadLocation:
+      description: |
+        `lat` or `lng` is missing where required, sent without the other, or
+        not a coordinate (`invalid_location`); or `limit` or `cursor` is
+        invalid (`invalid_page`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    OutsideServiceArea:
+      description: |
+        The location is well formed but outside the area MAACH serves
+        (`outside_service_area`): Kolkata, Howrah, Salt Lake and New Town.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidOrOutsideServiceArea:
+      description: |
+        One or more fields are invalid (`validation_failed`; see
+        `error.fields`), or the location is outside the area MAACH serves
+        (`outside_service_area`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: |
+        This client address has made too many requests (`rate_limited`). The
+        ceiling is far above what a person browsing can reach.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: Seconds until another request is allowed.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1340,3 +1636,180 @@ components:
             open_now:
               type: boolean
               description: Approved, accepting orders, not on holiday and inside today's hours.
+
+    Address:
+      type: object
+      required: [id, label, line1, line2, landmark, city, pincode, location, is_default, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, example: Home }
+        line1: { type: string }
+        line2: { type: [string, "null"] }
+        landmark: { type: [string, "null"] }
+        city: { type: string }
+        pincode: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        location: { $ref: "#/components/schemas/Point" }
+        is_default:
+          type: boolean
+          description: Exactly one address is the default while the account has any.
+        created_at: { type: string, format: date-time }
+
+    NewAddress:
+      type: object
+      required: [label, line1, city, pincode, lat, lng]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 30, example: Home }
+        line1: { type: string, minLength: 1, maxLength: 120 }
+        line2: { type: [string, "null"], maxLength: 120 }
+        landmark: { type: [string, "null"], maxLength: 120 }
+        city: { type: string, minLength: 1, maxLength: 60 }
+        pincode: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+        is_default: { type: boolean, default: false }
+
+    AddressPatch:
+      type: object
+      properties:
+        label: { type: string, minLength: 1, maxLength: 30 }
+        line1: { type: string, minLength: 1, maxLength: 120 }
+        line2: { type: [string, "null"], maxLength: 120 }
+        landmark: { type: [string, "null"], maxLength: 120 }
+        city: { type: string, minLength: 1, maxLength: 60 }
+        pincode: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+        is_default:
+          type: boolean
+          description: |
+            `true` makes this the default. `false` is accepted only for an
+            address that is not the default.
+
+    Shop:
+      type: object
+      description: A store as a customer sees it in a list.
+      required:
+        - id
+        - slug
+        - name
+        - description
+        - city
+        - cod_enabled
+        - min_order_paise
+        - delivery_fee_paise
+        - free_delivery_above_paise
+        - rating_avg
+        - rating_count
+        - open_now
+        - next_open_at
+        - distance_m
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        city: { type: string }
+        cod_enabled: { type: boolean }
+        min_order_paise: { type: integer }
+        delivery_fee_paise: { type: integer }
+        free_delivery_above_paise:
+          type: [integer, "null"]
+          description: Orders of at least this much are delivered free; null if never.
+        rating_avg: { type: [number, "null"], minimum: 1, maximum: 5 }
+        rating_count: { type: integer }
+        open_now:
+          type: boolean
+          description: Whether the store would take an order placed now.
+        next_open_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When a closed store opens again. Null for a store that is open, and
+            for one that is switched off or on holiday and has not said when it
+            will be back.
+        distance_m:
+          type: [integer, "null"]
+          description: |
+            Metres from the point in the request to the store, in a straight
+            line. Null only on a store's page asked for without a point.
+
+    ShopDetail:
+      description: A store on its own page.
+      allOf:
+        - $ref: "#/components/schemas/Shop"
+        - type: object
+          required: [line1, line2, pincode, location, delivery_radius_m, hours, delivers]
+          properties:
+            line1: { type: string }
+            line2: { type: [string, "null"] }
+            pincode: { type: string }
+            location: { $ref: "#/components/schemas/Point" }
+            delivery_radius_m: { type: integer }
+            hours:
+              type: array
+              minItems: 7
+              maxItems: 7
+              description: The week, Sunday first. A closed day has no times.
+              items: { $ref: "#/components/schemas/StoreHours" }
+            delivers:
+              type: [boolean, "null"]
+              description: Whether the store delivers to the point in the request; null without a point.
+
+    ShopItemCut:
+      type: object
+      required: [code, names, surcharge_per_kg_paise]
+      properties:
+        code: { $ref: "#/components/schemas/CutCode" }
+        names: { $ref: "#/components/schemas/Names" }
+        surcharge_per_kg_paise:
+          type: integer
+          description: Cutting charge per kilogram, on top of the item's price.
+
+    ShopItem:
+      type: object
+      description: A store's listing as a customer sees it.
+      required:
+        - id
+        - fish
+        - names
+        - price_per_kg_paise
+        - available
+        - available_grams
+        - min_order_grams
+        - step_grams
+        - grade
+        - tags
+        - cuts
+      properties:
+        id: { type: string, format: uuid }
+        fish: { $ref: "#/components/schemas/Fish" }
+        names:
+          $ref: "#/components/schemas/Names"
+          description: What the store calls the item; the catalogue's names unless the store set its own.
+        price_per_kg_paise: { type: integer }
+        available:
+          type: boolean
+          description: False for an item the store lists but cannot sell right now.
+        available_grams:
+          type: integer
+          description: The most that can be ordered. Zero when not available.
+        min_order_grams: { type: integer }
+        step_grams:
+          type: integer
+          description: Quantities go up from `min_order_grams` in steps of this many grams.
+        grade: { type: [string, "null"] }
+        tags:
+          type: array
+          items: { type: string }
+        cuts:
+          type: array
+          description: In the catalogue's display order.
+          items: { $ref: "#/components/schemas/ShopItemCut" }
+
+    Offer:
+      type: object
+      description: One search result, an item on sale and the store selling it.
+      required: [item, shop]
+      properties:
+        item: { $ref: "#/components/schemas/ShopItem" }
+        shop: { $ref: "#/components/schemas/Shop" }
