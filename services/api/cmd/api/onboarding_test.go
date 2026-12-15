@@ -23,6 +23,7 @@ import (
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/inventory"
+	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
@@ -57,8 +58,10 @@ type app struct {
 	inbox          *smsInbox
 	logs           *observer.ObservedLogs
 	h              http.Handler
-	// now is the storefront's clock. Tests move it to open and close stores.
-	now time.Time
+	// now is the clock stores open and close by. Tests move it.
+	now    time.Time
+	hub    *orders.Hub
+	orders *orders.Service
 }
 
 func newApp(t *testing.T) *app {
@@ -91,6 +94,21 @@ func newApp(t *testing.T) *app {
 	storefrontSvc := storefront.NewService(pool, catalogSvc, redis.NewCache(rdb, cacheNamespace, log), log)
 
 	a := &app{t: t, pool: pool, rdb: rdb, cacheNamespace: cacheNamespace, inbox: inbox, logs: logs, now: time.Now()}
+	clock := func() time.Time { return a.now }
+
+	// The order hub runs for the life of the test, as it does for the life of
+	// the server, and is subscribed before any test code can place an order.
+	hubCtx, stopHub := context.WithCancel(context.Background())
+	a.hub = orders.NewHub(rdb, cacheNamespace, log)
+	hubDone := make(chan struct{})
+	go func() { defer close(hubDone); a.hub.Run(hubCtx) }()
+	t.Cleanup(func() { stopHub(); <-hubDone })
+	select {
+	case <-a.hub.Ready():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the order hub did not subscribe")
+	}
+	a.orders = newOrders(pool, a.hub, storefrontSvc, log, clock)
 	a.h = newRouter(routerDeps{
 		log:          log,
 		webOrigin:    testOrigin,
@@ -100,8 +118,9 @@ func newApp(t *testing.T) *app {
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
 		catalog:      catalog.NewHandler(catalogSvc, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
-		storefront:   storefront.NewHandler(storefrontSvc, log, func() time.Time { return a.now }),
+		storefront:   storefront.NewHandler(storefrontSvc, log, clock),
 		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		orders:       orders.NewHandler(a.orders, a.hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
 	})
 	return a
@@ -130,6 +149,12 @@ func (r result) errorBody(t *testing.T) httpx.ErrorDetail {
 // call sends a JSON request through the full router. token may be empty.
 func (a *app) call(method, path, token string, body any) result {
 	a.t.Helper()
+	return a.callWith(method, path, token, body, nil)
+}
+
+// callWith is call with extra request headers.
+func (a *app) callWith(method, path, token string, body any, headers map[string]string) result {
+	a.t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&buf).Encode(body); err != nil {
@@ -140,6 +165,9 @@ func (a *app) call(method, path, token string, body any) result {
 	req.RemoteAddr = dbtest.RandomIP(a.t).String() + ":40000"
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	rec := httptest.NewRecorder()
 	a.h.ServeHTTP(rec, req)

@@ -67,6 +67,10 @@ down: ## Stop the local stack (data volumes are kept)
 dev: up ## Start the local stack, migrate, and run the API on :8080
 	cd $(API_DIR) && go run ./cmd/api
 
+.PHONY: worker
+worker: ## Run the background worker (declines orders a store has left unanswered for ten minutes)
+	cd $(API_DIR) && go run ./cmd/api worker
+
 .PHONY: web
 web: ## Run the Next.js app on :3000
 	pnpm --filter @maach/web dev
