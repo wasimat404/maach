@@ -26,6 +26,12 @@ sql:
               pointer: true
           - db_type: geography
             go_type: maach/services/api/internal/geo.Point
+          - db_type: geography
+            nullable: true
+            go_type:
+              import: maach/services/api/internal/geo
+              type: Point
+              pointer: true
           - column: fish.names
             go_type: maach/services/api/internal/i18n.Names
           - column: cut_types.names
