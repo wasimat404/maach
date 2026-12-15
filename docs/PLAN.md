@@ -147,6 +147,24 @@ The cost at 300 stores is decoding an 88 KB cell entry on every request. If
 that ever matters, the lever is a few seconds of in-process cache in front of
 Redis; it is not built because nothing yet needs it.
 
+`load/orders.js`, same machine and date: 40 customers ordering 1 kg of the same
+rohu from one store. Every order contends for one row, which is the worst case
+for ordering, not the usual one.
+
+| Stock | Rate | Placed | Refused, sold out | p95 | Oversold |
+|---|---|---|---|---|---|
+| 25 kg | 50 orders/s for 30 s | 25 | 1,475 | 22 ms | 0 |
+| 4,000 kg | 100 orders/s for 20 s | 2,001 | 0 | 24 ms | 0 |
+| 4,000 kg | 300 orders/s for 20 s | 4,000 | 1,086 | 1.9 s | 0 |
+
+In every run the stock fell by exactly what the placed orders hold and no
+request failed. One listing takes a little under 200 orders a second here
+before requests queue behind its lock; at 300 a second k6 could not start 914
+of its 6,000 iterations. Orders for different fish do not wait for each other,
+so this is a ceiling per listing, not for the platform, and it is far above
+what one fish at one shop will see. What ordering does across many stores at
+once has not been measured yet; that belongs to the M6 load test.
+
 ## Order of work
 
 | Milestone | Contents | Blocked on |
@@ -154,8 +172,8 @@ Redis; it is not built because nothing yet needs it.
 | M0 Skeleton | merged, PR #1 | |
 | M1 Auth and onboarding | API, `/login` and `/admin` merged, PR #2 | vendor onboarding screens need the Figma exports; Google sign-in needs a client ID |
 | M2 Catalogue and inventory | API and `/admin/fish` merged, PR #3 | item and hours screens need the Figma exports |
-| M3 Discovery | addresses, shops near a point, shop page, search, customer screens | Google Places key for autocomplete |
-| M4 Orders and payments | cart pricing, order state machine, Razorpay, COD, SSE tracking, auto-decline worker, refunds | Razorpay test keys (COD is not blocked) |
+| M3 Discovery | merged, PR #4 | Google Places key for address autocomplete |
+| M4 Orders | cash-on-delivery ordering end to end: pricing, placing, state machine, live tracking, timeout worker, customer and admin screens | Razorpay test keys for online payment and refunds; Figma exports for the store's order screens |
 | M5 Notifications, history, payouts | Web Push, SMS on order events, order history, payouts, reviews | MSG91 key |
 | M6 Infra and hardening | Terraform, Helm, Argo CD, dashboards and alerts, 75k load test, restore drill | AWS account |
 

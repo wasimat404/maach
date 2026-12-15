@@ -67,6 +67,10 @@ down: ## Stop the local stack (data volumes are kept)
 dev: up ## Start the local stack, migrate, and run the API on :8080
 	cd $(API_DIR) && go run ./cmd/api
 
+.PHONY: worker
+worker: ## Run the background worker (declines orders a store has left unanswered for ten minutes)
+	cd $(API_DIR) && go run ./cmd/api worker
+
 .PHONY: web
 web: ## Run the Next.js app on :3000
 	pnpm --filter @maach/web dev
@@ -133,6 +137,10 @@ tokens: ## Regenerate packages/design-tokens/theme.css from tokens.json
 .PHONY: smoke
 smoke: ## k6 smoke test against a running API
 	$(K6) run load/smoke.js
+
+.PHONY: load-orders
+load-orders: ## k6: a rush on one fish; fails if stock and orders disagree (scratch database, API with TRUSTED_PROXY_HOPS=1)
+	$(K6) run load/orders.js
 
 .PHONY: load-nearby
 load-nearby: ## k6: GET /v1/vendors at 500 rps, p95 under 150 ms (API must run with TRUSTED_PROXY_HOPS=1)

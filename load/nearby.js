@@ -11,7 +11,7 @@
 // with TRUSTED_PROXY_HOPS=1 to believe it. That way the cap is exercised as
 // real traffic exercises it, rather than switched off for the test.
 //
-//   make seed && TRUSTED_PROXY_HOPS=1 make api      one terminal
+//   make seed && TRUSTED_PROXY_HOPS=1 make dev      one terminal
 //   make load-nearby                                another
 //
 //   RATE=1000 DURATION=2m k6 run load/nearby.js     to push harder

@@ -25,6 +25,7 @@ import (
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/notify"
+	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/httpx"
@@ -66,8 +67,10 @@ func run(args []string) error {
 		return grantAdmin(ctx, cfg, log, args[1:])
 	case args[0] == "seed-demo":
 		return seedDemo(ctx, cfg, log, args[1:])
+	case args[0] == "worker":
+		return work(ctx, cfg, log)
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX])", args[0])
 	}
 }
 
@@ -122,6 +125,12 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	browseCatalog := catalog.NewService(browse)
 	storefrontSvc := storefront.NewService(browse, browseCatalog, redis.NewCache(rdb, "", log), log)
 
+	// The hub stops when ctx does, which ends the live order streams and lets
+	// the server shut down without waiting on them.
+	hub := orders.NewHub(rdb, "", log)
+	go hub.Run(ctx)
+	ordersSvc := newOrders(pool, hub, storefrontSvc, log, time.Now)
+
 	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
 		pool,
@@ -147,6 +156,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, time.Now),
 		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		orders:       orders.NewHandler(ordersSvc, hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
 		browseThrottle: httpx.Throttle("browse", func(ctx context.Context, key string) (bool, time.Duration, error) {
 			d, err := limiter.Allow(ctx, key, browseRequestsPerMinute, time.Minute)

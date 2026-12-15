@@ -12,6 +12,7 @@ import (
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/inventory"
+	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
@@ -32,6 +33,7 @@ type routerDeps struct {
 	catalogAdmin *catalog.Handler
 	storefront   *storefront.Handler
 	inventory    *inventory.Handler
+	orders       *orders.Handler
 	admin        *admin.Handler
 	// browseThrottle caps how fast one client address may read the public
 	// endpoints. Nil leaves them uncapped.
@@ -57,7 +59,7 @@ func newRouter(d routerDeps) http.Handler {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins:   []string{d.webOrigin},
 			AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions},
-			AllowedHeaders:   []string{"Authorization", "Content-Type", "Idempotency-Key", httpx.RequestIDHeader},
+			AllowedHeaders:   []string{"Authorization", "Content-Type", "Idempotency-Key", "Last-Event-ID", httpx.RequestIDHeader},
 			ExposedHeaders:   []string{httpx.RequestIDHeader, "Retry-After"},
 			AllowCredentials: true,
 			MaxAge:           600,
@@ -83,6 +85,13 @@ func newRouter(d routerDeps) http.Handler {
 			r.Mount("/addresses", d.addresses.Routes())
 		})
 
+		// Buying. Any signed-in account may: a store owner eats fish too.
+		r.Group(func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens))
+			r.Post("/cart/price", d.orders.Price)
+			r.Route("/orders", d.orders.CustomerRoutes)
+		})
+
 		r.Route("/vendor", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleVendor))
 			r.Post("/register", d.vendors.Register)
@@ -98,6 +107,7 @@ func newRouter(d routerDeps) http.Handler {
 					r.Use(vendors.RequireApproved)
 					r.Patch("/profile", d.vendors.UpdateProfile)
 					r.Mount("/items", d.inventory.Routes())
+					r.Route("/orders", d.orders.VendorRoutes)
 				})
 			})
 		})
@@ -105,6 +115,7 @@ func newRouter(d routerDeps) http.Handler {
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleAdmin))
 			r.Mount("/fish", d.catalogAdmin.AdminRoutes())
+			r.Route("/orders", d.orders.AdminRoutes)
 			r.Mount("/", d.admin.Routes())
 		})
 	})

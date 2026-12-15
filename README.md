@@ -20,6 +20,7 @@ and `make sqlc`.
 pnpm install
 make dev        # Postgres + Redis + LocalStack + mail catcher, migrations, API on :8080
 curl localhost:8080/healthz
+make worker     # in another terminal: the background worker (order timeouts)
 pnpm dev        # web on :3000, e.g. http://localhost:3000/vendor/login
 ```
 
@@ -33,6 +34,7 @@ make test       # Go tests against the real Postgres, Redis and LocalStack S3 (n
 make lint       # go vet, golangci-lint, token drift, ESLint, TypeScript
 make smoke      # k6 against a running API
 make load-nearby  # k6: stores near a point at 500 rps (start the API with TRUSTED_PROXY_HOPS=1)
+make load-orders  # k6: a rush on one fish; fails on any oversell (scratch database, same API flag)
 ```
 
 ## Layout
@@ -55,6 +57,7 @@ addresses   a customer's saved delivery addresses
 vendors     store registration, KYC documents, opening hours, settings
 catalog     the global fish catalogue, its search, and the cut types
 inventory   a store's listings: price, stock, cuts, status rules
+orders      cart pricing, placing an order, the order state machine, live tracking
 storefront  what customers browse: stores that deliver to a point, a store's page, search
 admin       store review
 geo         points, distance and the cache grid, all pinned to PostGIS
@@ -123,6 +126,29 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 
 The web app reads `NEXT_PUBLIC_API_URL` (see `apps/web/.env.example`). It is
 required for a production build; `next dev` falls back to `http://localhost:8080`.
+
+## Ordering locally
+
+With `make dev`, `make worker` and `make web` running, sign in as a customer at
+http://localhost:3000 (any new number; the code arrives at http://localhost:8025),
+pick Gariahat, add fish to the cart and place the order. Payment is cash on
+delivery; online payment waits for Razorpay test keys.
+
+The store's side has no screens yet (they wait for the Figma exports), so the
+store answers through the API. Sign in as the demo store's owner and walk the
+order forward:
+
+```sh
+TOKEN=...   # "access" from POST /v1/auth/otp/verify for +919000000002, role vendor
+curl -H "Authorization: Bearer $TOKEN" 'localhost:8080/v1/vendor/orders?status=placed'
+for step in accept preparing ready out-for-delivery delivered; do
+  curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/vendor/orders/$ORDER_ID/$step
+done
+```
+
+The customer's order page follows along live. An order the store does not
+accept within ten minutes is declined by the worker and its fish goes back on
+sale. Admins see every order at http://localhost:3000/admin/orders.
 
 ## API
 

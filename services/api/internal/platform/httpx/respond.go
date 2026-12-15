@@ -54,6 +54,18 @@ func WriteInvalidField(w http.ResponseWriter, r *http.Request, field, message st
 	}})
 }
 
+// WriteFieldErrors answers 422 with a code of its own and a message per field,
+// for failures that are about particular parts of a request but are not
+// validation: the lines of a cart that have sold out, for one.
+func WriteFieldErrors(w http.ResponseWriter, r *http.Request, code, message string, fields map[string]string) {
+	WriteJSON(w, http.StatusUnprocessableEntity, ErrorBody{Error: ErrorDetail{
+		Code:      code,
+		Message:   message,
+		RequestID: RequestIDFrom(r.Context()),
+		Fields:    fields,
+	}})
+}
+
 // WriteInternal answers 500 for a failure the handler did not expect, and logs
 // the cause. The client gets no detail beyond the request id, which is what
 // ties their report to this log line. op says what was being attempted.

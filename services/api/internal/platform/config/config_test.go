@@ -144,3 +144,14 @@ func TestValidateServe(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateWorker(t *testing.T) {
+	// The worker signs nobody in and serves no HTTP: Redis is all it adds to
+	// the database every command needs.
+	if err := (Config{RedisURL: "redis://localhost:6379/0"}).ValidateWorker(); err != nil {
+		t.Errorf("a worker with Redis rejected: %v", err)
+	}
+	if err := (Config{}).ValidateWorker(); err == nil || !strings.Contains(err.Error(), "REDIS_URL") {
+		t.Errorf("a worker without Redis: %v, want an error naming REDIS_URL", err)
+	}
+}

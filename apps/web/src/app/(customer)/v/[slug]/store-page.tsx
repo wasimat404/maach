@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { AddToCart } from "@/components/add-to-cart";
 import { InfoBanner } from "@/components/info-banner";
 import { ItemCard } from "@/components/item-card";
 import { deliveryTerms, ShopStatus } from "@/components/shop-status";
@@ -160,7 +161,15 @@ function StorePage({ slug }: { slug: string }) {
               <ul className="mt-4 grid gap-card-gap">
                 {page.items.map((item) => (
                   <li key={item.id}>
-                    <ItemCard item={item} />
+                    <ItemCard
+                      item={item}
+                      controls={
+                        // Nothing can be ordered to a place the shop does not reach.
+                        page.shop.delivers === false ? undefined : (
+                          <AddToCart store={{ id: page.shop.id, slug: page.shop.slug, name: page.shop.name }} item={item} />
+                        )
+                      }
+                    />
                   </li>
                 ))}
               </ul>

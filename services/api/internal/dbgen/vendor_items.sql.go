@@ -136,7 +136,7 @@ func (q *Queries) GetVendorItem(ctx context.Context, arg GetVendorItemParams) (G
 }
 
 const listCutsForItems = `-- name: ListCutsForItems :many
-SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise
+SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise, t.names AS cut_names
   FROM vendor_item_cuts c
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY ($1::uuid[])
@@ -147,6 +147,7 @@ type ListCutsForItemsRow struct {
 	VendorItemID        uuid.UUID
 	CutCode             string
 	SurchargePerKgPaise int32
+	CutNames            i18n.Names
 }
 
 func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUID) ([]ListCutsForItemsRow, error) {
@@ -158,7 +159,12 @@ func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUI
 	items := []ListCutsForItemsRow{}
 	for rows.Next() {
 		var i ListCutsForItemsRow
-		if err := rows.Scan(&i.VendorItemID, &i.CutCode, &i.SurchargePerKgPaise); err != nil {
+		if err := rows.Scan(
+			&i.VendorItemID,
+			&i.CutCode,
+			&i.SurchargePerKgPaise,
+			&i.CutNames,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -278,6 +284,7 @@ WITH candidates AS (
      WHERE v.vendor_id = $1
        AND v.deleted_at IS NULL
        AND v.status IN ('out_of_stock', 'sold_out')
+     ORDER BY v.id
        FOR UPDATE
 ), updated AS (
     UPDATE vendor_items i
@@ -300,7 +307,8 @@ type MarkItemsInStockRow struct {
 // had sold out, back on sale, provided it can fill a minimum order. The rest
 // are counted as skipped so the vendor knows which need restocking. Hidden
 // listings are left alone. The row locks keep a concurrent order from draining
-// an item between the check and the update.
+// an item between the check and the update. They are taken in id order, as an
+// order takes them (LockItemsForOrder), so the two cannot deadlock.
 func (q *Queries) MarkItemsInStock(ctx context.Context, vendorID uuid.UUID) (MarkItemsInStockRow, error) {
 	row := q.db.QueryRow(ctx, markItemsInStock, vendorID)
 	var i MarkItemsInStockRow
@@ -309,15 +317,24 @@ func (q *Queries) MarkItemsInStock(ctx context.Context, vendorID uuid.UUID) (Mar
 }
 
 const markItemsOutOfStock = `-- name: MarkItemsOutOfStock :execrows
-UPDATE vendor_items
+WITH candidates AS (
+    SELECT v.id
+      FROM vendor_items v
+     WHERE v.vendor_id = $1
+       AND v.deleted_at IS NULL
+       AND v.status IN ('in_stock', 'sold_out')
+     ORDER BY v.id
+       FOR UPDATE
+)
+UPDATE vendor_items i
    SET status = 'out_of_stock'
- WHERE vendor_id = $1
-   AND deleted_at IS NULL
-   AND status IN ('in_stock', 'sold_out')
+  FROM candidates c
+ WHERE i.id = c.id
 `
 
 // "Mark all out of stock": nothing sells until the vendor says so. Sold-out
 // listings move too, so that restocking one does not quietly put it on sale.
+// Locks in id order first, for the same reason as MarkItemsInStock.
 func (q *Queries) MarkItemsOutOfStock(ctx context.Context, vendorID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, markItemsOutOfStock, vendorID)
 	if err != nil {

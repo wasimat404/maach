@@ -154,6 +154,15 @@ func (c Config) ValidateServe() error {
 	return nil
 }
 
+// ValidateWorker checks the settings the background worker needs. It serves no
+// HTTP and signs nobody in, so it needs far less than the server does.
+func (c Config) ValidateWorker() error {
+	if c.RedisURL == "" {
+		return errors.New("config: REDIS_URL is required")
+	}
+	return nil
+}
+
 func getenv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

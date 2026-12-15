@@ -6,8 +6,18 @@ import { rupees, weight } from "@/lib/format";
 
 type Item = Schemas["ShopItem"];
 
+interface ItemCardProps {
+  item: Item;
+  /**
+   * Shown in place of the list of cuts when the item can be bought: the shop
+   * page passes the controls that add it to the cart.
+   */
+  controls?: React.ReactNode;
+  footer?: React.ReactNode;
+}
+
 /** One fish a store sells: its names, price per kilogram and the cuts on offer. */
-function ItemCard({ item, footer }: { item: Item; footer?: React.ReactNode }) {
+function ItemCard({ item, controls, footer }: ItemCardProps) {
   return (
     <Card>
       <div className="flex items-start justify-between gap-3">
@@ -29,7 +39,9 @@ function ItemCard({ item, footer }: { item: Item; footer?: React.ReactNode }) {
         <p className="mt-2 text-sm text-text-secondary">{[item.grade, ...item.tags].filter(Boolean).join(" · ")}</p>
       ) : null}
 
-      {item.available ? (
+      {item.available && controls ? (
+        controls
+      ) : item.available ? (
         <>
           {item.cuts.length > 0 ? (
             <ul aria-label="Cuts" className="mt-3 flex flex-wrap gap-2">

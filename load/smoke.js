@@ -70,5 +70,15 @@ export default function () {
     "outside the service area is refused": (r) => r.status === 422 && r.json("error.code") === "outside_service_area",
   });
 
+  // Ordering is for signed-in customers. Without a token the routes must
+  // exist and must refuse.
+  const expectUnauthorized = { responseCallback: http.expectedStatuses(401) };
+  check(http.get(`${BASE_URL}/v1/orders`, expectUnauthorized), {
+    "orders need a sign-in": (r) => r.status === 401,
+  });
+  check(http.post(`${BASE_URL}/v1/cart/price`, "{}", Object.assign({ headers: { "Content-Type": "application/json" } }, expectUnauthorized)), {
+    "pricing a cart needs a sign-in": (r) => r.status === 401,
+  });
+
   sleep(0.1);
 }

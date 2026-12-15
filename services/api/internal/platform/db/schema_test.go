@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	checkViolation  = "23514"
-	uniqueViolation = "23505"
-	fkViolation     = "23503"
+	checkViolation    = "23514"
+	uniqueViolation   = "23505"
+	fkViolation       = "23503"
+	restrictViolation = "23001"
 )
 
 func wantPgError(t *testing.T, err error, code, what string) {
@@ -580,5 +581,143 @@ func TestVendorItemsConstraints(t *testing.T) {
 	t.Run("referenced rows cannot be deleted", func(t *testing.T) {
 		wantPgError(t, exec(`DELETE FROM fish WHERE id = $1`, rohu), fkViolation, "deleting a listed fish")
 		wantPgError(t, exec(`DELETE FROM vendors WHERE id = $1`, vendorID), fkViolation, "deleting a vendor with listings")
+	})
+}
+
+func TestOrdersConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	vendorID := newVendor(ctx, t, pool, "+919830000071", "orders-fish")
+	customer := insertUser(ctx, t, pool, "+919830000072", "customer")
+	neighbour := insertUser(ctx, t, pool, "+919830000073", "customer")
+
+	var addressID, itemID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO addresses (user_id, label, line1, city, pincode, location)
+		VALUES ($1, 'Home', '12 Hindustan Park', 'Kolkata', '700029', ST_SetSRID(ST_MakePoint(88.3653, 22.5177), 4326))
+		RETURNING id`, customer).Scan(&addressID); err != nil {
+		t.Fatalf("address: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO vendor_items (vendor_id, fish_id, price_per_kg_paise)
+		SELECT $1, id, 32000 FROM fish WHERE slug = 'rohu'
+		RETURNING id`, vendorID).Scan(&itemID); err != nil {
+		t.Fatalf("item: %v", err)
+	}
+
+	// order inserts a Rs 320 cash order with the given overrides, which are
+	// "column" => SQL literal.
+	order := func(who, key string, overrides map[string]string) (string, error) {
+		cols := map[string]string{
+			"status": "'placed'", "payment_method": "'cod'", "payment_status": "'cod_due'",
+			"subtotal_paise": "32000", "cutting_paise": "0", "delivery_fee_paise": "0", "total_paise": "32000",
+		}
+		for k, v := range overrides {
+			cols[k] = v
+		}
+		names, values := "", ""
+		for k, v := range cols {
+			names += ", " + k
+			values += ", " + v
+		}
+		var id string
+		err := pool.QueryRow(ctx, `
+			INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location,
+			                    idempotency_key, request_hash`+names+`)
+			SELECT $1, $2, a.id, '{"line1": "12 Hindustan Park"}', a.location, $4, sha256('x')`+values+`
+			  FROM addresses a WHERE a.id = $3
+			RETURNING id`, who, vendorID, addressID, key).Scan(&id)
+		return id, err
+	}
+
+	first, err := order(customer, "key-00000001", nil)
+	if err != nil {
+		t.Fatalf("a plain cash order rejected: %v", err)
+	}
+	var number string
+	if err := pool.QueryRow(ctx, `SELECT number FROM orders WHERE id = $1`, first).Scan(&number); err != nil || number != "FC-20001" {
+		t.Errorf("first order number = %q (%v), want FC-20001", number, err)
+	}
+
+	t.Run("an idempotency key is unique per customer, not across them", func(t *testing.T) {
+		_, err := order(customer, "key-00000001", nil)
+		wantPgError(t, err, uniqueViolation, "the same customer reusing a key")
+		if _, err := order(neighbour, "key-00000001", nil); err != nil {
+			t.Errorf("another customer using the same key rejected: %v", err)
+		}
+		_, err = order(customer, "short", nil)
+		wantPgError(t, err, checkViolation, "a seven-character key")
+	})
+
+	t.Run("the total is the sum of its parts", func(t *testing.T) {
+		_, err := order(customer, "key-00000002", map[string]string{"total_paise": "31999"})
+		wantPgError(t, err, checkViolation, "a total one paisa short")
+		_, err = order(customer, "key-00000003", map[string]string{"delivery_fee_paise": "3000"})
+		wantPgError(t, err, checkViolation, "a fee the total leaves out")
+		if _, err := order(customer, "key-00000004", map[string]string{"delivery_fee_paise": "3000", "cutting_paise": "2000", "total_paise": "37000"}); err != nil {
+			t.Errorf("fish + cutting + delivery rejected: %v", err)
+		}
+		_, err = order(customer, "key-00000005", map[string]string{"subtotal_paise": "0", "total_paise": "0"})
+		wantPgError(t, err, checkViolation, "an order for nothing")
+	})
+
+	t.Run("statuses and methods come from the lists", func(t *testing.T) {
+		for column, value := range map[string]string{"status": "'lost'", "payment_method": "'barter'", "payment_status": "'maybe'"} {
+			_, err := order(customer, "key-00000006", map[string]string{column: value})
+			wantPgError(t, err, checkViolation, column+" = "+value)
+		}
+	})
+
+	exec := func(sql string, args ...any) error {
+		_, err := pool.Exec(ctx, sql, args...)
+		return err
+	}
+	line := func(number int, cut string) error {
+		return exec(`
+			INSERT INTO order_items (order_id, line_number, vendor_item_id, fish_name_snapshot, cut_code, quantity_grams,
+			                         price_per_kg_paise, cut_surcharge_per_kg_paise, line_total_paise)
+			VALUES ($1, $2, $3, '{"en": "Rohu"}', $4, 1000, 32000, 0, 32000)`, first, number, itemID, cut)
+	}
+
+	t.Run("one line per fish per cut, numbered from one", func(t *testing.T) {
+		if err := line(1, "whole"); err != nil {
+			t.Fatalf("a line rejected: %v", err)
+		}
+		wantPgError(t, line(2, "whole"), uniqueViolation, "the same fish in the same cut twice")
+		wantPgError(t, line(1, "bengali_cut"), uniqueViolation, "two lines with the same number")
+		if err := line(2, "bengali_cut"); err != nil {
+			t.Errorf("the same fish in another cut rejected: %v", err)
+		}
+		wantPgError(t, line(3, "butterfly"), fkViolation, "a cut that does not exist")
+		wantPgError(t, line(0, "curry_cut"), checkViolation, "line number zero")
+		wantPgError(t, line(31, "curry_cut"), checkViolation, "a thirty-first line")
+	})
+
+	t.Run("an event by the system has no user, and one by a person has", func(t *testing.T) {
+		event := func(role string, user any) error {
+			return exec(`INSERT INTO order_events (order_id, from_status, to_status, actor_user_id, actor_role)
+			             VALUES ($1, 'placed', 'declined', $2, $3)`, first, user, role)
+		}
+		if err := event("system", nil); err != nil {
+			t.Errorf("a system event rejected: %v", err)
+		}
+		if err := event("customer", customer); err != nil {
+			t.Errorf("a customer event rejected: %v", err)
+		}
+		wantPgError(t, event("system", customer), checkViolation, "a system event with a user")
+		wantPgError(t, event("vendor", nil), checkViolation, "a vendor event with no user")
+		wantPgError(t, event("courier", customer), checkViolation, "an unknown role")
+	})
+
+	t.Run("history cannot be rewritten", func(t *testing.T) {
+		wantPgError(t, exec(`UPDATE order_events SET note = 'never happened' WHERE order_id = $1`, first),
+			restrictViolation, "editing an event")
+	})
+
+	t.Run("orders and what they point at cannot be deleted from under them", func(t *testing.T) {
+		wantPgError(t, exec(`DELETE FROM orders WHERE id = $1`, first), fkViolation, "deleting an order with lines")
+		wantPgError(t, exec(`DELETE FROM vendor_items WHERE id = $1`, itemID), fkViolation, "deleting a listing an order holds")
+		wantPgError(t, exec(`DELETE FROM addresses WHERE id = $1`, addressID), fkViolation, "deleting an address an order went to")
 	})
 }
