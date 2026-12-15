@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"maach/services/api/internal/vendors"
 )
@@ -242,18 +244,38 @@ func TestStoreSettings(t *testing.T) {
 		}
 	})
 
-	t.Run("a suspension between the guard and the write is still refused", func(t *testing.T) {
-		// RequireApproved reads the store before the handler runs; the update
-		// itself re-checks, so flipping the status underneath must not slip through.
-		if _, err := a.pool.Exec(context.Background(), `UPDATE vendors SET status = 'suspended' WHERE id = $1`, store.ID); err != nil {
+	t.Run("the write itself refuses a store that is no longer approved", func(t *testing.T) {
+		// RequireApproved reads the store before the handler runs, so an admin
+		// can suspend it in between. The update re-checks the status in its
+		// WHERE clause; calling the service directly is that late moment.
+		ctx := context.Background()
+		if _, err := a.pool.Exec(ctx, `UPDATE vendors SET status = 'suspended' WHERE id = $1`, store.ID); err != nil {
 			t.Fatal(err)
 		}
+		radius := int32(9000)
+		_, _, err := vendors.NewService(a.pool).UpdateSettings(ctx, store.ID, vendors.Settings{
+			DeliveryRadiusM: &radius,
+			Hours:           []vendors.Day{{Weekday: time.Monday, Closed: true}},
+		})
+		if !errors.Is(err, vendors.ErrNotApproved) {
+			t.Fatalf("err = %v, want ErrNotApproved", err)
+		}
+		var got int32
+		var mondays int
+		if err := a.pool.QueryRow(ctx, `
+			SELECT delivery_radius_m,
+			       (SELECT count(*) FROM vendor_hours WHERE vendor_id = v.id AND weekday = 1 AND closed)
+			  FROM vendors v WHERE id = $1`, store.ID).Scan(&got, &mondays); err != nil {
+			t.Fatal(err)
+		}
+		if got == 9000 || mondays != 0 {
+			t.Fatalf("a suspended store was changed: radius %d, monday rows %d", got, mondays)
+		}
+
+		// And through the API the guard answers first.
 		_, res := a.patchProfile(token, map[string]any{"delivery_radius_m": 9000})
 		if res.status != http.StatusForbidden || res.errorBody(t).Code != "store_not_approved" {
-			t.Fatalf("suspended store: %d %s", res.status, res.raw)
-		}
-		if got := a.profile(token); got.DeliveryRadiusM == 9000 {
-			t.Fatal("a suspended store changed its radius")
+			t.Fatalf("suspended store over HTTP: %d %s", res.status, res.raw)
 		}
 	})
 }

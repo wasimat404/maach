@@ -40,10 +40,11 @@ const (
 
 	// minSimilarity is how close a typed word must be to a word in a fish's
 	// names or aliases to count as a match (pg_trgm word similarity, 0 to 1).
-	// At 0.4 a dropped or swapped letter still matches ("ilsh" finds ilish,
-	// "pomfrt" finds pomfret) without unrelated fish creeping in; the
-	// catalogue search test pins both sides of that.
-	minSimilarity = 0.4
+	// 0.5 is where the catalogue separates cleanly: common misspellings score
+	// 0.57 and up ("hilsha", "tangda", "chingdi", "pomfrt"), while the nearest
+	// false friend, "macher" (Bengali for "of fish") against mackerel, scores
+	// 0.43. TestFishSearch holds one case on each side of the line.
+	minSimilarity = 0.5
 
 	maxAliases     = 20
 	maxAliasLength = 40

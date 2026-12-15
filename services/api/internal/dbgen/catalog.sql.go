@@ -167,6 +167,7 @@ SELECT id, slug, names, aliases, category, default_image_key, is_active, search_
               WHEN search_text LIKE $3::text THEN 2
               ELSE 3
           END,
+          word_similarity($4::text, fish_search_text(names, '{}')) DESC,
           word_similarity($4::text, search_text) DESC,
           slug
  LIMIT $7
@@ -194,6 +195,9 @@ type SearchFishParams struct {
 //	2  it appears somewhere in the names or aliases
 //	3  it is only close to a word
 //
+// Within a tier, closeness to the fish's own names counts before closeness to
+// an alias: "tangda" is one letter from both Tangra and "bangda" (an alias of
+// Mackerel), and Tangra should come first.
 // like_pattern and prefix_pattern are the query with LIKE wildcards escaped,
 // as %query% and query%.
 func (q *Queries) SearchFish(ctx context.Context, arg SearchFishParams) ([]Fish, error) {

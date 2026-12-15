@@ -154,6 +154,8 @@ func TestFishSearch(t *testing.T) {
 		"রুই":        "rohu",
 		"rui":        "rohu",
 		"pomfrt":     "pomfret",
+		"hilsha":     "ilish",  // 0.57 against "hilsa": just above the similarity floor
+		"tangda":     "tangra", // also one letter from "bangda", an alias of mackerel
 		"barramundi": "bhetki",
 		"bombay duk": "lote",
 		"tiger":      "tiger-prawn",
@@ -180,10 +182,16 @@ func TestFishSearch(t *testing.T) {
 		if slices.Contains(got, "rohu") || slices.Contains(got, "crab") {
 			t.Errorf("q=chingri returned unrelated fish: %v", got)
 		}
+		// The Hindi-influenced spelling finds the same family.
+		if misspelt := a.fishSlugs("q=chingdi"); !slices.Contains(misspelt, "golda-chingri") || !slices.Contains(misspelt, "tiger-prawn") {
+			t.Errorf("q=chingdi = %v", misspelt)
+		}
 	})
 
-	t.Run("nonsense finds nothing", func(t *testing.T) {
-		for _, query := range []string{"xyzzy", "qqqq", "12345"} {
+	t.Run("nonsense and near misses find nothing", func(t *testing.T) {
+		// "macher" ("of fish", as in macher jhol) is the closest false friend
+		// in the catalogue: 0.43 against mackerel, just below the floor.
+		for _, query := range []string{"xyzzy", "qqqq", "12345", "macher"} {
 			if got := a.fishSlugs("q=" + query); len(got) != 0 {
 				t.Errorf("q=%s returned %v", query, got)
 			}

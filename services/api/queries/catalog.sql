@@ -22,6 +22,9 @@ SELECT *
 --   1  a name starts with it (search-as-you-type)
 --   2  it appears somewhere in the names or aliases
 --   3  it is only close to a word
+-- Within a tier, closeness to the fish's own names counts before closeness to
+-- an alias: "tangda" is one letter from both Tangra and "bangda" (an alias of
+-- Mackerel), and Tangra should come first.
 -- like_pattern and prefix_pattern are the query with LIKE wildcards escaped,
 -- as %query% and query%.
 SELECT *
@@ -36,6 +39,7 @@ SELECT *
               WHEN search_text LIKE @like_pattern::text THEN 2
               ELSE 3
           END,
+          word_similarity(@query::text, fish_search_text(names, '{}')) DESC,
           word_similarity(@query::text, search_text) DESC,
           slug
  LIMIT @page_limit;

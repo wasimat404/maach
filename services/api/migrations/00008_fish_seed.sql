@@ -19,7 +19,7 @@ INSERT INTO fish (slug, names, aliases, category) VALUES
     ('aar',             '{"en": "Aar",             "bn": "আড়"}',             '{ayre,aor,"long whiskered catfish"}',      'freshwater'),
     ('chitol',          '{"en": "Chitol",          "bn": "চিতল"}',           '{chital,"clown knifefish"}',               'freshwater'),
     ('folui',           '{"en": "Folui",           "bn": "ফলুই"}',           '{foli,pholui,featherback}',                'freshwater'),
-    ('bata',            '{"en": "Bata",            "bn": "বাটা"}',           '{"bata fish"}',                            'freshwater'),
+    ('bata',            '{"en": "Bata",            "bn": "বাটা"}',           '{}',                                       'freshwater'),
     ('parshe',          '{"en": "Parshe",          "bn": "পার্শে"}',          '{parse,parshey,mullet}',                   'freshwater'),
     ('mourala',         '{"en": "Mourala",         "bn": "মৌরলা"}',          '{morola,mola,"mola carplet"}',             'freshwater'),
     ('puti',            '{"en": "Puti",            "bn": "পুঁটি"}',           '{punti,puthi,barb}',                       'freshwater'),
