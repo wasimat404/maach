@@ -544,6 +544,15 @@ type Position struct {
 	ID        uuid.UUID
 }
 
+// Filter narrows a list of orders. The zero Filter keeps them all.
+type Filter struct {
+	// Statuses, when not empty, keeps the orders that are in one of them.
+	Statuses []string
+	// From and Before bound when the order was made: on or after From, and
+	// earlier than Before.
+	From, Before *time.Time
+}
+
 func (p Page) before() (*time.Time, uuid.NullUUID) {
 	if p.Before == nil {
 		return nil, uuid.NullUUID{}
@@ -552,10 +561,11 @@ func (p Page) before() (*time.Time, uuid.NullUUID) {
 }
 
 // ListForCustomer returns the orders a customer has placed.
-func (s *Service) ListForCustomer(ctx context.Context, customerID uuid.UUID, p Page) ([]Summary, error) {
+func (s *Service) ListForCustomer(ctx context.Context, customerID uuid.UUID, f Filter, p Page) ([]Summary, error) {
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForCustomer(ctx, dbgen.ListOrdersForCustomerParams{
-		CustomerID: customerID, BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
+		CustomerID: customerID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("orders: list for customer: %w", err)
@@ -563,11 +573,12 @@ func (s *Service) ListForCustomer(ctx context.Context, customerID uuid.UUID, p P
 	return s.summarise(ctx, rows)
 }
 
-// ListForVendor returns a store's orders, optionally only those in one status.
-func (s *Service) ListForVendor(ctx context.Context, vendorID uuid.UUID, status *string, p Page) ([]Summary, error) {
+// ListForVendor returns a store's orders.
+func (s *Service) ListForVendor(ctx context.Context, vendorID uuid.UUID, f Filter, p Page) ([]Summary, error) {
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForVendor(ctx, dbgen.ListOrdersForVendorParams{
-		VendorID: vendorID, Status: status, BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
+		VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("orders: list for vendor: %w", err)
@@ -575,12 +586,12 @@ func (s *Service) ListForVendor(ctx context.Context, vendorID uuid.UUID, status 
 	return s.summarise(ctx, rows)
 }
 
-// ListForAdmin returns orders across the platform, optionally narrowed to a
-// status, a store or both.
-func (s *Service) ListForAdmin(ctx context.Context, status *string, vendorID uuid.NullUUID, p Page) ([]Summary, error) {
+// ListForAdmin returns orders across the platform, or one store's.
+func (s *Service) ListForAdmin(ctx context.Context, vendorID uuid.NullUUID, f Filter, p Page) ([]Summary, error) {
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForAdmin(ctx, dbgen.ListOrdersForAdminParams{
-		Status: status, VendorID: vendorID, BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
+		VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("orders: list for admin: %w", err)

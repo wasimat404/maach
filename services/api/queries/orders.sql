@@ -127,10 +127,15 @@ SELECT sqlc.embed(oi), c.names AS cut_names
 SELECT * FROM order_events WHERE order_id = @order_id AND id > @after_id ORDER BY id;
 
 -- name: ListOrdersForCustomer :many
--- Newest first, keyset-paginated on (created_at, id).
+-- Newest first, keyset-paginated on (created_at, id). The three lists take the
+-- same optional narrowing: to some statuses, and to orders made from one
+-- moment up to another.
 SELECT *
   FROM orders
  WHERE customer_id = @customer_id
+   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY created_at DESC, id DESC
@@ -140,7 +145,9 @@ SELECT *
 SELECT *
   FROM orders
  WHERE vendor_id = @vendor_id
-   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY created_at DESC, id DESC
@@ -149,8 +156,10 @@ SELECT *
 -- name: ListOrdersForAdmin :many
 SELECT *
   FROM orders
- WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
-   AND (sqlc.narg('vendor_id')::uuid IS NULL OR vendor_id = sqlc.narg('vendor_id')::uuid)
+ WHERE (sqlc.narg('vendor_id')::uuid IS NULL OR vendor_id = sqlc.narg('vendor_id')::uuid)
+   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY created_at DESC, id DESC

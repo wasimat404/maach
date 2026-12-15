@@ -3,6 +3,7 @@ package orders
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -314,8 +315,8 @@ func (h *Handler) listMine(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "missing bearer token")
 		return
 	}
-	h.list(w, r, func(_ *string, p Page) ([]Summary, error) {
-		return h.svc.ListForCustomer(r.Context(), who.UserID, p)
+	h.list(w, r, func(f Filter, p Page) ([]Summary, error) {
+		return h.svc.ListForCustomer(r.Context(), who.UserID, f, p)
 	})
 }
 
@@ -325,8 +326,8 @@ func (h *Handler) listForStore(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusForbidden, "forbidden", "this account cannot do that")
 		return
 	}
-	h.list(w, r, func(status *string, p Page) ([]Summary, error) {
-		return h.svc.ListForVendor(r.Context(), who.VendorID, status, p)
+	h.list(w, r, func(f Filter, p Page) ([]Summary, error) {
+		return h.svc.ListForVendor(r.Context(), who.VendorID, f, p)
 	})
 }
 
@@ -340,8 +341,8 @@ func (h *Handler) listAll(w http.ResponseWriter, r *http.Request) {
 		}
 		store = uuid.NullUUID{UUID: id, Valid: true}
 	}
-	h.list(w, r, func(status *string, p Page) ([]Summary, error) {
-		return h.svc.ListForAdmin(r.Context(), status, store, p)
+	h.list(w, r, func(f Filter, p Page) ([]Summary, error) {
+		return h.svc.ListForAdmin(r.Context(), store, f, p)
 	})
 }
 
@@ -351,29 +352,82 @@ var statuses = map[string]bool{
 	StatusPaymentFailed: true, StatusDeclined: true, StatusCancelled: true,
 }
 
-// list reads the paging and the optional ?status filter that all three lists
-// share, runs the query one row long to learn whether there is a next page,
-// and writes the page.
-func (h *Handler) list(w http.ResponseWriter, r *http.Request, query func(status *string, p Page) ([]Summary, error)) {
+// dateLayout is how ?from and ?to are written: a calendar day.
+const dateLayout = "2006-01-02"
+
+// filterFrom reads the narrowing all three lists share.
+//
+//   - status: one or more statuses, separated by commas or given as repeated
+//     parameters.
+//   - from, to: the first and the last day, both included, on which the
+//     orders were made. A day is a day in India, like the store's hours.
+//
+// It returns the code and message of the 400 to answer with when one of them
+// is not what it should be.
+func filterFrom(query url.Values) (f Filter, code, message string) {
+	seen := map[string]bool{}
+	for _, raw := range query["status"] {
+		for _, status := range strings.Split(raw, ",") {
+			if status == "" {
+				continue
+			}
+			if !statuses[status] {
+				return Filter{}, "invalid_status", "status must be order statuses, such as placed or delivered"
+			}
+			if !seen[status] {
+				seen[status] = true
+				f.Statuses = append(f.Statuses, status)
+			}
+		}
+	}
+	day := func(name string) (*time.Time, bool) {
+		raw := query.Get(name)
+		if raw == "" {
+			return nil, true
+		}
+		t, err := time.ParseInLocation(dateLayout, raw, vendors.IST)
+		if err != nil {
+			return nil, false
+		}
+		return &t, true
+	}
+	from, ok := day("from")
+	to, ok2 := day("to")
+	if !ok || !ok2 {
+		return Filter{}, "invalid_date", "from and to must be dates such as 2026-12-15"
+	}
+	if from != nil && to != nil && to.Before(*from) {
+		return Filter{}, "invalid_date", "to must not be earlier than from"
+	}
+	f.From = from
+	if to != nil {
+		// "To the 15th" includes the whole of the 15th.
+		next := to.AddDate(0, 0, 1)
+		f.Before = &next
+	}
+	return f, "", ""
+}
+
+// list reads the paging and the narrowing that all three lists share, runs
+// the query one row long to learn whether there is a next page, and writes
+// the page.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request, query func(f Filter, p Page) ([]Summary, error)) {
 	limit, cursor, err := httpx.PageParams(r)
 	if err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_page", "limit must be 1 to 100 and cursor must come from next_cursor")
 		return
 	}
-	var status *string
-	if raw := r.URL.Query().Get("status"); raw != "" {
-		if !statuses[raw] {
-			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_status", "status must be an order status, such as placed or delivered")
-			return
-		}
-		status = &raw
+	filter, code, message := filterFrom(r.URL.Query())
+	if code != "" {
+		httpx.WriteError(w, r, http.StatusBadRequest, code, message)
+		return
 	}
 	p := Page{Limit: int32(limit) + 1} //nolint:gosec // limit is bounded by PageParams
 	if cursor != nil {
 		p.Before = &Position{CreatedAt: cursor.CreatedAt, ID: cursor.ID}
 	}
 
-	rows, err := query(status, p)
+	rows, err := query(filter, p)
 	if err != nil {
 		httpx.WriteInternal(w, r, h.log, "list orders", err)
 		return
