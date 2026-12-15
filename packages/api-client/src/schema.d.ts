@@ -1595,6 +1595,13 @@ export interface components {
             body: string;
             /** @description For order notifications, the order it is about. */
             data: {
+                /**
+                 * @description Which side of the order this notice was written for. Someone
+                 *     who owns a store and also buys has both kinds in one inbox; a
+                 *     client uses this to open the order on the right screen.
+                 * @enum {string}
+                 */
+                audience?: "customer" | "store";
                 /** Format: uuid */
                 order_id?: string;
                 order_number?: string;

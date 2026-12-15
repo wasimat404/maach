@@ -2575,6 +2575,13 @@ components:
           type: object
           description: For order notifications, the order it is about.
           properties:
+            audience:
+              type: string
+              enum: [customer, store]
+              description: |
+                Which side of the order this notice was written for. Someone
+                who owns a store and also buys has both kinds in one inbox; a
+                client uses this to open the order on the right screen.
             order_id: { type: string, format: uuid }
             order_number: { type: string }
             status: { $ref: "#/components/schemas/OrderStatus" }
