@@ -32,6 +32,7 @@ running the API; `make down` stops it and keeps the data volumes.
 make test       # Go tests against the real Postgres, Redis and LocalStack S3 (needs `make up`)
 make lint       # go vet, golangci-lint, token drift, ESLint, TypeScript
 make smoke      # k6 against a running API
+make load-nearby  # k6: stores near a point at 500 rps (start the API with TRUSTED_PROXY_HOPS=1)
 ```
 
 ## Layout
@@ -50,22 +51,30 @@ Inside `services/api/internal`, each package owns one part of the domain:
 
 ```
 auth        phone OTP, access tokens, refresh rotation
+addresses   a customer's saved delivery addresses
 vendors     store registration, KYC documents, opening hours, settings
 catalog     the global fish catalogue, its search, and the cut types
 inventory   a store's listings: price, stock, cuts, status rules
+storefront  what customers browse: stores that deliver to a point, a store's page, search
 admin       store review
+geo         points, distance and the cache grid, all pinned to PostGIS
 platform    config, Postgres, Redis, S3, HTTP plumbing
 ```
 
 ## Signing in locally
 
 `make dev` sends sign-in codes to the mail catcher instead of SMS: request a
-code, then read it at http://localhost:8025. `make up` also creates two accounts:
+code, then read it at http://localhost:8025. `make up` also creates these accounts:
 
 | Phone | Who | Override |
 |---|---|---|
 | `+919000000001` | an admin | `SEED_ADMIN_PHONE` |
 | `+919000000002` | the owner of Gariahat Fish Centre, an approved demo store with twelve fish on sale | `SEED_VENDOR_PHONE` |
+| `+919000000003` to `…007` | the owners of five more demo stores: Lake Market, Maniktala, Salt Lake, Howrah and New Town | follow `SEED_VENDOR_PHONE` |
+
+The six stores are spread so that the storefront has something to show in
+every state: circles that overlap and circles that do not, a market that
+closes at one, a store shut on Sundays and one on holiday.
 
 ```sh
 curl -X POST localhost:8080/v1/auth/otp/request \
@@ -75,11 +84,16 @@ curl -X POST localhost:8080/v1/auth/otp/request \
 With `make dev` and `make web` running, sign in at http://localhost:3000/login
 and review store registrations at http://localhost:3000/admin.
 
-The catalogue needs no sign-in:
+Browsing needs no sign-in:
 
 ```sh
 curl 'localhost:8080/v1/fish?q=hilsha'      # finds Ilish despite the spelling
 curl 'localhost:8080/v1/fish?category=prawn'
+
+# Standing in Gariahat: who delivers here, what a store sells, who has ilish
+curl 'localhost:8080/v1/vendors?lat=22.5177&lng=88.3653'
+curl 'localhost:8080/v1/vendors/gariahat-fish-centre?lat=22.5177&lng=88.3653'
+curl 'localhost:8080/v1/search?q=hilsha&lat=22.5177&lng=88.3653'
 ```
 
 ## Configuration
@@ -91,6 +105,7 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `DATABASE_URL` | yes | | Postgres connection string |
+| `DATABASE_READ_URL` | no | `DATABASE_URL` | Where public browsing reads from; a read replica in production |
 | `REDIS_URL` | to serve | | Redis connection string |
 | `WEB_ORIGIN` | to serve | | The one browser origin allowed by CORS |
 | `AUTH_SECRET` | to serve | | At least 32 characters; keys access tokens and OTP hashes |

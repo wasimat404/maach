@@ -138,7 +138,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - Vendor onboarding screens: the Figma exports are not in `design/vendor/`.
 - Google sign-in: needs the OAuth client ID.
 
-## M2: Catalogue + inventory (in progress, 2026-12-15)
+## M2: Catalogue + inventory (merged 2026-12-15)
 
 **Scale and process (owner, 2026-12-15)**
 
@@ -194,3 +194,49 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 **Not done in M2 yet, and why**
 
 - Vendor screens for inventory, item editing and store hours: the Figma exports are not in `design/vendor/`.
+
+## M3: Discovery (in progress, 2026-12-15)
+
+**Process (owner, 2026-12-15)**
+
+- Pull request descriptions carry no Claude Code attribution lines. Milestone pull requests are merged once CI is green, without waiting for a review; PRs #1 to #3 were merged that way, as merge commits so the small commits survive.
+
+**Distance and coverage**
+
+- "Does this store deliver here" is decided on a sphere, not the ellipsoid: `ST_DWithin(..., false)` in SQL and haversine with the same radius in Go. The two agree to under a millimetre (tested against PostGIS), which is what lets the API filter stores from cached data and have the database agree at checkout. The sphere is at most 0.3% off the true distance, 15 m over a 5 km radius.
+- The nearby list is cached per geohash-6 cell, as the handoff says, but an entry holds the stores that deliver to any part of the cell, not the answer for one point. Caching one point's answer and serving it to the next person in the cell would show stores that do not deliver to them. Each request filters the entry down to its own point.
+- The geohash is computed in Go (40 lines, checked against `ST_GeoHash`) rather than pulling in a library.
+- The handoff says `GET /vendors` returns stores that are "open now". Closed stores that deliver to the point are returned too, after the open ones, with `open_now` false and `next_open_at` where it can be said. A customer looking at 22:00 sees who opens in the morning instead of an empty page.
+- A point outside the launch area is refused with 422 `outside_service_area` on `/vendors` and `/search`, and the same code now answers a store registration or an address there (registration used to report a validation error on `location`). One condition, one code; the client words it as "we are not in your city yet".
+- `GET /vendors/{slug}` takes an optional point and then says how far the store is and whether it delivers there. It can be viewed from anywhere.
+
+**Caching**
+
+- Nothing cached depends on the time or the caller: hours are cached, open-now is computed per request. Tests move the clock without touching the cache to hold this.
+- Cache entries are JSON under keys prefixed `sf1:`. The prefix is bumped when a cached shape changes, so old and new pods do not read each other's entries during a deploy.
+- A slug that names no store is cached as "not found" for the same 30 s. A string that cannot be a slug is rejected before any lookup.
+- A vendor's change drops that store's cached page through one middleware behind `RequireStore`, rather than a call in each handler: a route added later cannot forget. Admin approve, reject and suspend do the same. The nearby list and search are keyed by place and wait for their TTL.
+- If Redis cannot be read or written, the request is answered from Postgres and a warning is logged.
+- `redis.NewCache` takes a namespace. Production passes none; each test passes its own, because tests share one Redis but have a database each.
+
+**Connections and limits**
+
+- The 20 connections a pod may hold are split 14 and 6. The 6 are a read-only pool for public browsing, opened from `DATABASE_READ_URL` (default: `DATABASE_URL`). Read-only is enforced by the session, so a write on that path fails in development as it would on a replica. The replica is not part of `/readyz`: losing it must not take every pod out of rotation.
+- Not done: falling back to the primary when the replica is down. That needs a real replica to test against and belongs with the M6 infrastructure.
+- Public browsing has a ceiling of 3,000 requests a minute per client address, counted in Redis. It fails open. The number is loose on purpose (carrier NAT); see `docs/PLAN.md`.
+- Search results are a ranked top ten fish followed up across the stores in reach. The fish ranking is the catalogue's own (`GET /fish?q=`).
+
+**Paging**
+
+- The three storefront lists are sorted in memory from a cached entry and paged by sort key, not by row number: the cursor is the key of the last row seen. A store that appears or opens between two requests does not shift the next page.
+- `GET /me/addresses` returns the page envelope with `next_cursor` always null. An account holds at most ten addresses, so there is never a second page.
+
+**Addresses**
+
+- Any signed-in account keeps addresses, whatever its role. A vendor buys fish too, and a role is fixed per account.
+- An account with addresses always has exactly one default. The first address becomes it unasked; removing the default promotes the newest of the rest; `is_default: false` is refused on the default itself. Changes to one account's addresses are serialised with a row lock on the user.
+- Removing an address is a soft delete, so an order can keep pointing at where it was sent.
+
+**Demo data**
+
+- `api seed-demo` now creates six stores across the launch area instead of one: overlapping and isolated circles, a morning-only market, one closed on Sundays, one on holiday. Their owners are the given phone number and the five after it.
