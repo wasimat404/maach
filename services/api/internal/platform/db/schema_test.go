@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -365,4 +366,219 @@ func TestVendorDocumentsConstraints(t *testing.T) {
 
 	_, err = pool.Exec(ctx, `DELETE FROM vendors WHERE id = $1`, vendorID)
 	wantPgError(t, err, "23503", "deleting a vendor that has documents")
+}
+
+func newVendor(ctx context.Context, t *testing.T, pool *pgxpool.Pool, phone, slug string) string {
+	t.Helper()
+	owner := insertUser(ctx, t, pool, phone, "vendor")
+	var id string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO vendors (owner_user_id, name, slug, phone, line1, city, pincode, location)
+		VALUES ($1, $2, $2, $3, 'Stall 1', 'Kolkata', '700019', 'SRID=4326;POINT(88.3653 22.5177)')
+		RETURNING id`, owner, slug, phone).Scan(&id); err != nil {
+		t.Fatalf("insert vendor %s: %v", slug, err)
+	}
+	return id
+}
+
+func TestVendorHoursConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	vendorID := newVendor(ctx, t, pool, "+919830000051", "hours-fish")
+
+	insert := func(weekday int, opens, closes any, closed bool) error {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO vendor_hours (vendor_id, weekday, opens, closes, closed)
+			VALUES ($1, $2, $3::time, $4::time, $5)`, vendorID, weekday, opens, closes, closed)
+		return err
+	}
+
+	if err := insert(1, "06:00", "13:00", false); err != nil {
+		t.Fatalf("an ordinary open day was rejected: %v", err)
+	}
+	if err := insert(2, nil, nil, true); err != nil {
+		t.Fatalf("a closed day without times was rejected: %v", err)
+	}
+	if err := insert(3, "06:00", "13:00", true); err != nil {
+		t.Fatalf("a closed day keeping its times was rejected: %v", err)
+	}
+
+	wantPgError(t, insert(1, "15:00", "20:00", false), uniqueViolation, "second interval on the same weekday")
+	wantPgError(t, insert(7, "06:00", "13:00", false), checkViolation, "weekday 7")
+	wantPgError(t, insert(-1, "06:00", "13:00", false), checkViolation, "weekday -1")
+	wantPgError(t, insert(4, nil, nil, false), checkViolation, "open day with no times")
+	wantPgError(t, insert(4, "06:00", nil, false), checkViolation, "open day with no closing time")
+	wantPgError(t, insert(4, "13:00", "06:00", false), checkViolation, "closing before opening")
+	wantPgError(t, insert(4, "06:00", "06:00", false), checkViolation, "zero-length day")
+	wantPgError(t, insert(4, "13:00", "06:00", true), checkViolation, "closed day with times the wrong way round")
+}
+
+func TestCatalogueConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+
+	insert := func(slug, names, category string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO fish (slug, names, category) VALUES ($1, $2::jsonb, $3)`, slug, names, category)
+		return err
+	}
+	if err := insert("test-fish", `{"en": "Test Fish", "bn": "পরীক্ষা"}`, "sea"); err != nil {
+		t.Fatalf("a valid fish was rejected: %v", err)
+	}
+	wantPgError(t, insert("test-fish", `{"en": "Again"}`, "sea"), uniqueViolation, "duplicate slug")
+	wantPgError(t, insert("Bad Slug", `{"en": "X"}`, "sea"), checkViolation, "slug with spaces and capitals")
+	wantPgError(t, insert("no-english", `{"bn": "মাছ"}`, "sea"), checkViolation, "names without en")
+	wantPgError(t, insert("blank-english", `{"en": "  "}`, "sea"), checkViolation, "blank en name")
+	wantPgError(t, insert("array-names", `["Rohu"]`, "sea"), checkViolation, "names that are not an object")
+	wantPgError(t, insert("null-names", `null`, "sea"), checkViolation, "JSON null names")
+	wantPgError(t, insert("whale", `{"en": "Whale"}`, "mammal"), checkViolation, "unknown category")
+
+	t.Run("search text follows names and aliases", func(t *testing.T) {
+		var text string
+		if err := pool.QueryRow(ctx, `
+			UPDATE fish SET aliases = '{"Trial Fish", sample}' WHERE slug = 'test-fish' RETURNING search_text`).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"test fish", "পরীক্ষা", "trial fish", "sample"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("search_text %q does not contain %q", text, want)
+			}
+		}
+		if text != strings.ToLower(text) {
+			t.Errorf("search_text is not lower case: %q", text)
+		}
+		_, err := pool.Exec(ctx, `UPDATE fish SET search_text = 'x' WHERE slug = 'test-fish'`)
+		wantPgError(t, err, "428C9", "writing the generated column directly")
+	})
+
+	t.Run("the seed is complete and well formed", func(t *testing.T) {
+		var fish, missingBengali, cuts int
+		if err := pool.QueryRow(ctx, `
+			SELECT (SELECT count(*) FROM fish WHERE slug <> 'test-fish'),
+			       (SELECT count(*) FROM fish WHERE names ->> 'bn' IS NULL AND slug <> 'test-fish'),
+			       (SELECT count(*) FROM cut_types)`).Scan(&fish, &missingBengali, &cuts); err != nil {
+			t.Fatal(err)
+		}
+		if fish != 45 || missingBengali != 0 || cuts != 6 {
+			t.Errorf("seed: %d fish, %d without a Bengali name, %d cuts; want 45, 0, 6", fish, missingBengali, cuts)
+		}
+	})
+
+	_, err := pool.Exec(ctx, `INSERT INTO cut_types (code, names, sort) VALUES ('Butterfly Cut', '{"en": "Butterfly"}', 70)`)
+	wantPgError(t, err, checkViolation, "cut code that is not snake_case")
+}
+
+func TestVendorItemsConstraints(t *testing.T) {
+	t.Parallel()
+	pool := openMigrated(t)
+	ctx := context.Background()
+	vendorID := newVendor(ctx, t, pool, "+919830000061", "items-fish")
+	otherVendor := newVendor(ctx, t, pool, "+919830000062", "other-items-fish")
+
+	fishID := func(slug string) string {
+		var id string
+		if err := pool.QueryRow(ctx, `SELECT id FROM fish WHERE slug = $1`, slug).Scan(&id); err != nil {
+			t.Fatalf("fish %s: %v", slug, err)
+		}
+		return id
+	}
+	rohu, katla, ilish := fishID("rohu"), fishID("katla"), fishID("ilish")
+
+	var itemID, status string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO vendor_items (vendor_id, fish_id, price_per_kg_paise) VALUES ($1, $2, 32000)
+		RETURNING id, status`, vendorID, rohu).Scan(&itemID, &status); err != nil {
+		t.Fatalf("minimal item rejected: %v", err)
+	}
+	if status != "out_of_stock" {
+		t.Errorf("default status = %s, want out_of_stock (no stock, nothing on sale)", status)
+	}
+
+	exec := func(sql string, args ...any) error {
+		_, err := pool.Exec(ctx, sql, args...)
+		return err
+	}
+	update := func(set string) error {
+		return exec(`UPDATE vendor_items SET `+set+` WHERE id = $1`, itemID)
+	}
+
+	t.Run("in_stock needs at least one minimum order", func(t *testing.T) {
+		wantPgError(t, update(`status = 'in_stock'`), checkViolation, "in_stock with no stock")
+		wantPgError(t, update(`status = 'in_stock', stock_grams = 499`), checkViolation, "in_stock one gram short")
+		if err := update(`status = 'in_stock', stock_grams = 500`); err != nil {
+			t.Fatalf("in_stock with exactly one minimum order rejected: %v", err)
+		}
+		wantPgError(t, update(`stock_grams = 0`), checkViolation, "draining an in_stock item without changing status")
+		wantPgError(t, update(`min_order_grams = 501`), checkViolation, "raising the minimum above the stock")
+		if err := update(`stock_grams = 0, status = 'sold_out'`); err != nil {
+			t.Fatalf("selling out rejected: %v", err)
+		}
+	})
+
+	t.Run("value ranges", func(t *testing.T) {
+		wantPgError(t, update(`price_per_kg_paise = 0`), checkViolation, "free fish")
+		wantPgError(t, update(`stock_grams = -1`), checkViolation, "negative stock")
+		wantPgError(t, update(`min_order_grams = 0`), checkViolation, "zero minimum order")
+		wantPgError(t, update(`step_grams = 0`), checkViolation, "zero step")
+		wantPgError(t, update(`status = 'discontinued'`), checkViolation, "unknown status")
+		wantPgError(t, update(`sku = 'has space'`), checkViolation, "sku with a space")
+		wantPgError(t, update(`wholesale_price_per_kg_paise = 28000`), checkViolation, "wholesale price without a minimum")
+		wantPgError(t, update(`wholesale_min_kg = 10`), checkViolation, "wholesale minimum without a price")
+		if err := update(`wholesale_price_per_kg_paise = 28000, wholesale_min_kg = 10`); err != nil {
+			t.Fatalf("complete wholesale terms rejected: %v", err)
+		}
+	})
+
+	t.Run("names_override is absent or a proper name", func(t *testing.T) {
+		if err := update(`names_override = NULL`); err != nil {
+			t.Fatalf("no override rejected: %v", err)
+		}
+		if err := update(`names_override = '{"en": "Padma Ilish"}'`); err != nil {
+			t.Fatalf("valid override rejected: %v", err)
+		}
+		wantPgError(t, update(`names_override = '{"bn": "ইলিশ"}'`), checkViolation, "override without en")
+		wantPgError(t, update(`names_override = '{}'`), checkViolation, "empty override")
+		wantPgError(t, update(`names_override = 'null'`), checkViolation, "JSON null override")
+	})
+
+	t.Run("one live listing per fish per store", func(t *testing.T) {
+		insert := func(vendor, fish string, sku any) error {
+			return exec(`INSERT INTO vendor_items (vendor_id, fish_id, price_per_kg_paise, sku) VALUES ($1, $2, 1000, $3)`, vendor, fish, sku)
+		}
+		wantPgError(t, insert(vendorID, rohu, nil), uniqueViolation, "second rohu in the same store")
+		if err := insert(otherVendor, rohu, "RH-1"); err != nil {
+			t.Fatalf("rohu in another store rejected: %v", err)
+		}
+		if err := insert(vendorID, katla, "RH-1"); err != nil {
+			t.Fatalf("the same sku in a different store rejected: %v", err)
+		}
+		wantPgError(t, insert(vendorID, ilish, "RH-1"), uniqueViolation, "the same sku twice in one store")
+
+		// A removed listing frees both the fish and the sku.
+		if err := exec(`UPDATE vendor_items SET deleted_at = now(), status = 'hidden' WHERE vendor_id = $1 AND fish_id = $2`, vendorID, katla); err != nil {
+			t.Fatal(err)
+		}
+		if err := insert(vendorID, katla, "RH-1"); err != nil {
+			t.Fatalf("relisting a removed fish with its old sku rejected: %v", err)
+		}
+	})
+
+	t.Run("cuts", func(t *testing.T) {
+		addCut := func(code string, surcharge int) error {
+			return exec(`INSERT INTO vendor_item_cuts (vendor_item_id, cut_code, surcharge_per_kg_paise) VALUES ($1, $2, $3)`, itemID, code, surcharge)
+		}
+		if err := addCut("whole", 0); err != nil {
+			t.Fatalf("valid cut rejected: %v", err)
+		}
+		wantPgError(t, addCut("whole", 500), uniqueViolation, "the same cut twice")
+		wantPgError(t, addCut("minced", 0), fkViolation, "a cut that is not in cut_types")
+		wantPgError(t, addCut("fillet", -1), checkViolation, "negative surcharge")
+		wantPgError(t, exec(`DELETE FROM cut_types WHERE code = 'whole'`), fkViolation, "deleting a cut type in use")
+	})
+
+	t.Run("referenced rows cannot be deleted", func(t *testing.T) {
+		wantPgError(t, exec(`DELETE FROM fish WHERE id = $1`, rohu), fkViolation, "deleting a listed fish")
+		wantPgError(t, exec(`DELETE FROM vendors WHERE id = $1`, vendorID), fkViolation, "deleting a vendor with listings")
+	})
 }
