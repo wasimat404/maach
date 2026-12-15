@@ -9,7 +9,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
-		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
+		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "DATABASE_READ_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
 		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT",
 	} {
@@ -27,14 +27,16 @@ func TestLoad(t *testing.T) {
 			t.Fatalf("Load: %v", err)
 		}
 		want := Config{
-			Env:          EnvDevelopment,
-			HTTPAddr:     ":8080",
-			DatabaseURL:  "postgres://u:p@localhost/db",
-			LogLevel:     "info",
-			SMSProvider:  SMSProviderMSG91,
-			MSG91BaseURL: "https://control.msg91.com",
-			SMTPAddr:     "localhost:1025",
-			AWSRegion:    "ap-south-1",
+			Env:         EnvDevelopment,
+			HTTPAddr:    ":8080",
+			DatabaseURL: "postgres://u:p@localhost/db",
+			// Without a replica, browsing reads from the same database.
+			DatabaseReadURL: "postgres://u:p@localhost/db",
+			LogLevel:        "info",
+			SMSProvider:     SMSProviderMSG91,
+			MSG91BaseURL:    "https://control.msg91.com",
+			SMTPAddr:        "localhost:1025",
+			AWSRegion:       "ap-south-1",
 		}
 		if cfg != want {
 			t.Fatalf("got  %+v\nwant %+v", cfg, want)
@@ -47,6 +49,7 @@ func TestLoad(t *testing.T) {
 		t.Setenv("HTTP_ADDR", ":9000")
 		t.Setenv("LOG_LEVEL", "debug")
 		t.Setenv("DATABASE_URL", "postgres://x")
+		t.Setenv("DATABASE_READ_URL", "postgres://replica")
 		t.Setenv("WEB_ORIGIN", "https://app.maach.example/")
 		t.Setenv("TRUSTED_PROXY_HOPS", "1")
 		t.Setenv("AWS_REGION", "ap-south-2")
@@ -59,6 +62,9 @@ func TestLoad(t *testing.T) {
 		}
 		if cfg.Env != EnvProduction || cfg.HTTPAddr != ":9000" || cfg.LogLevel != "debug" || cfg.TrustedProxyHops != 1 {
 			t.Fatalf("overrides not applied: %+v", cfg)
+		}
+		if cfg.DatabaseReadURL != "postgres://replica" {
+			t.Fatalf("DatabaseReadURL = %q, want the replica", cfg.DatabaseReadURL)
 		}
 		if cfg.WebOrigin != "https://app.maach.example" {
 			t.Fatalf("WebOrigin = %q, want the trailing slash trimmed", cfg.WebOrigin)
