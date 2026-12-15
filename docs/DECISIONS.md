@@ -185,7 +185,12 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - Validation errors name nested fields by path, for example `cuts[1].code` and `hours[0].opens`.
 - Rules that the database already enforces with a constraint (one listing per fish, SKU uniqueness, stock behind `in_stock`) are not checked again in Go first; the constraint's error is translated into the API error.
 
+**Web (M2)**
+
+- `/admin/fish` is the catalogue screen: search as you type (two characters or more), category filter, add, edit, retire and restore. The admin header now has a Stores and a Catalogue section, and signing in returns to whichever one was asked for.
+- Noto Sans Bengali is loaded as the fallback after Inter. Inter has no Bengali glyphs, and a device without a Bengali system font would show empty boxes for fish names. The browser fetches it only when Bengali text is on the page. This adds a font for a script Inter does not cover; it does not change the Latin typeface in the tokens.
+- The catalogue screen was verified with a Playwright script run by hand (16 steps, plus a phone-width pass); there is still no committed browser suite.
+
 **Not done in M2 yet, and why**
 
 - Vendor screens for inventory, item editing and store hours: the Figma exports are not in `design/vendor/`.
-- The admin catalogue screen (`/admin/fish`) is next; it needs no design.
