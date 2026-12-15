@@ -85,20 +85,83 @@ func (d Day) validate() error {
 	return nil
 }
 
-// OpenAt reports whether the given hours have the store open at the instant t.
-// A weekday without a row is closed. The closing minute itself is closed:
-// 06:00 to 13:00 means the last order is taken at 12:59.
-func OpenAt(hours []dbgen.VendorHour, t time.Time) bool {
-	local := t.In(IST)
-	now := Clock(local.Hour()*60 + local.Minute())
+// Span is the part of a day a store is open: from Opens up to, but not
+// including, Closes.
+type Span struct {
+	Opens  Clock `json:"opens"`
+	Closes Clock `json:"closes"`
+}
+
+// Week is a store's opening hours, indexed by time.Weekday. A nil day is
+// closed. It holds nothing but the hours, so it can be cached and asked about
+// any instant later.
+type Week [7]*Span
+
+// WeekFrom builds a Week from stored rows. A weekday without a row is closed,
+// and so is a day flagged closed, whatever times it still carries.
+func WeekFrom(hours []dbgen.VendorHour) Week {
+	var week Week
 	for _, h := range hours {
-		if time.Weekday(h.Weekday) != local.Weekday() || h.Closed {
+		opens, closes := clockFrom(h.Opens), clockFrom(h.Closes)
+		if h.Closed || opens == nil || closes == nil || h.Weekday < 0 || int(h.Weekday) >= len(week) {
 			continue
 		}
-		opens, closes := clockFrom(h.Opens), clockFrom(h.Closes)
-		return opens != nil && closes != nil && *opens <= now && now < *closes
+		week[h.Weekday] = &Span{Opens: *opens, Closes: *closes}
 	}
-	return false
+	return week
+}
+
+// OpenAt reports whether the store is open at the instant t. The closing
+// minute itself is closed: 06:00 to 13:00 means the last order is taken at
+// 12:59.
+func (w Week) OpenAt(t time.Time) bool {
+	local := t.In(IST)
+	span := w[local.Weekday()]
+	if span == nil {
+		return false
+	}
+	now := Clock(local.Hour()*60 + local.Minute())
+	return span.Opens <= now && now < span.Closes
+}
+
+// NextOpening returns the first time after t at which the store opens, and
+// false if it has no open day at all. While the store is open, that is the
+// start of its next day of trading, not the one in progress.
+func (w Week) NextOpening(t time.Time) (time.Time, bool) {
+	local := t.In(IST)
+	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, IST)
+	// Seven days ahead is today's weekday again, for the store that opens once
+	// a week and has already opened today.
+	for ahead := 0; ahead <= 7; ahead++ {
+		day := midnight.AddDate(0, 0, ahead)
+		span := w[day.Weekday()]
+		if span == nil {
+			continue
+		}
+		if opening := day.Add(time.Duration(span.Opens) * time.Minute); opening.After(t) {
+			return opening, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// Response lays the week out for an API response, Sunday first. A closed day
+// carries no times.
+func (w Week) Response() []HoursResponse {
+	days := make([]HoursResponse, len(w))
+	for i, span := range w {
+		days[i] = HoursResponse{Weekday: i, Closed: span == nil}
+		if span != nil {
+			opens, closes := span.Opens.String(), span.Closes.String()
+			days[i].Opens, days[i].Closes = &opens, &closes
+		}
+	}
+	return days
+}
+
+// OpenAt reports whether the given stored hours have the store open at t.
+func OpenAt(hours []dbgen.VendorHour, t time.Time) bool {
+	return WeekFrom(hours).OpenAt(t)
 }
 
 // HoursResponse is the JSON view of one weekday. weekday 0 is Sunday.

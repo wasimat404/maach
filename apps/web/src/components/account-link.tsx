@@ -22,6 +22,9 @@ function AccountLink() {
   return (
     <span className="flex items-center gap-3 text-sm">
       <span className="text-text-secondary">{session.user.phone ?? session.user.email}</span>
+      <Link href="/account/addresses" className="font-heading text-primary">
+        Addresses
+      </Link>
       <button type="button" className="font-heading text-primary" onClick={() => void signOut()}>
         Sign out
       </button>

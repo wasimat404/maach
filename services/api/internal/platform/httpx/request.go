@@ -36,6 +36,8 @@ func newValidator() *validator.Validate {
 	})
 	mustRegister(v, "in_mobile", func(fl validator.FieldLevel) bool { return indianMobile.MatchString(fl.Field().String()) })
 	mustRegister(v, "pincode", func(fl validator.FieldLevel) bool { return pincode.MatchString(fl.Field().String()) })
+	// `required` accepts a string of spaces; notblank does not.
+	mustRegister(v, "notblank", func(fl validator.FieldLevel) bool { return strings.TrimSpace(fl.Field().String()) != "" })
 	registerNullable(v)
 	return v
 }
@@ -107,6 +109,8 @@ func fieldMessage(fe validator.FieldError) string {
 		return "must be an Indian mobile number in the form +91XXXXXXXXXX"
 	case "pincode":
 		return "must be a 6-digit pincode"
+	case "notblank":
+		return "must not be blank"
 	case "oneof":
 		return "must be one of: " + strings.ReplaceAll(fe.Param(), " ", ", ")
 	case "len":

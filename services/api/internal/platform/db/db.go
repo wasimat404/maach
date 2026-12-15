@@ -10,23 +10,47 @@ import (
 )
 
 const (
-	// MaxConns is the per-pod pool ceiling (handoff section 8).
+	// MaxConns is the per-pod ceiling on connections, across both pools
+	// (handoff section 8).
 	MaxConns = 20
-	// StatementTimeout bounds every statement issued through the pool.
+	// BrowseConns is the share of that ceiling set aside for public browsing.
+	// Browsing answers from Redis and only reaches Postgres on a cache miss, so
+	// it needs few; the point of the split is the other fourteen, which a flood
+	// of searches can then never take away from orders and payments.
+	BrowseConns = 6
+	// StatementTimeout bounds every statement issued through either pool.
 	StatementTimeout = 5 * time.Second
 )
 
-// Open creates the application pool and verifies connectivity.
+// Open creates the pool the application reads and writes through, and verifies
+// connectivity.
 func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return open(ctx, databaseURL, MaxConns-BrowseConns, "maach-api", false)
+}
+
+// OpenBrowse creates the pool that serves public browsing: nearby stores, a
+// store's page, search. In production it points at a read replica; without one
+// it points at the primary and still keeps browsing in its own lane.
+//
+// Its sessions are read-only, so a query that writes fails here in development
+// exactly as it would against a replica.
+func OpenBrowse(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return open(ctx, databaseURL, BrowseConns, "maach-api-browse", true)
+}
+
+func open(ctx context.Context, databaseURL string, maxConns int32, name string, readOnly bool) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("db: parse url: %w", err)
 	}
-	cfg.MaxConns = MaxConns
+	cfg.MaxConns = maxConns
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.MaxConnLifetime = time.Hour
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = fmt.Sprintf("%d", StatementTimeout.Milliseconds())
-	cfg.ConnConfig.RuntimeParams["application_name"] = "maach-api"
+	cfg.ConnConfig.RuntimeParams["application_name"] = name
+	if readOnly {
+		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

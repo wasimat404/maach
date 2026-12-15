@@ -1,0 +1,61 @@
+// How MAACH writes money, weights, distances and times for people.
+
+const RUPEES = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2, minimumFractionDigits: 0 });
+
+/** 32000 → "₹320"; 32050 → "₹320.5". Amounts are integer paise everywhere else. */
+export function rupees(paise: number): string {
+  return RUPEES.format(paise / 100);
+}
+
+/** 500 → "500 g"; 1500 → "1.5 kg". */
+export function weight(grams: number): string {
+  if (grams < 1000) {
+    return `${grams} g`;
+  }
+  return `${Number((grams / 1000).toFixed(2))} kg`;
+}
+
+/** 40 → "under 100 m"; 850 → "850 m"; 1822 → "1.8 km". */
+export function distance(metres: number): string {
+  // A place is a pin on a map, not a doorstep: "0 m" would claim too much.
+  if (metres < 100) {
+    return "under 100 m";
+  }
+  if (metres < 1000) {
+    return `${Math.round(metres / 10) * 10} m`;
+  }
+  return `${(metres / 1000).toFixed(1)} km`;
+}
+
+// Stores keep Indian time whatever the device is set to.
+const IST = "Asia/Kolkata";
+const CLOCK = new Intl.DateTimeFormat("en-IN", { timeZone: IST, hour: "numeric", minute: "2-digit", hour12: true });
+const WEEKDAY = new Intl.DateTimeFormat("en-IN", { timeZone: IST, weekday: "long" });
+const DAY = new Intl.DateTimeFormat("en-CA", { timeZone: IST, year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** Whole days between two instants on the Indian calendar. */
+function daysApart(from: Date, to: Date): number {
+  const midnight = (d: Date) => Date.parse(`${DAY.format(d)}T00:00:00Z`);
+  return Math.round((midnight(to) - midnight(from)) / 86_400_000);
+}
+
+/** "Opens at 6:00 am", "Opens tomorrow at 6:00 am", "Opens Monday at 5:00 am". */
+export function opensAt(iso: string, now: Date = new Date()): string {
+  const at = new Date(iso);
+  const clock = CLOCK.format(at);
+  switch (daysApart(now, at)) {
+    case 0:
+      return `Opens at ${clock}`;
+    case 1:
+      return `Opens tomorrow at ${clock}`;
+    default:
+      return `Opens ${WEEKDAY.format(at)} at ${clock}`;
+  }
+}
+
+/** "06:00" → "6:00 am", for a store's weekly hours. */
+export function clockTime(hhmm: string): string {
+  const hour = Number(hhmm.slice(0, 2));
+  const suffix = hour < 12 ? "am" : "pm";
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${hhmm.slice(3, 5)} ${suffix}`;
+}

@@ -38,8 +38,11 @@ type Config struct {
 	Env         string
 	HTTPAddr    string
 	DatabaseURL string
-	RedisURL    string
-	LogLevel    string
+	// DatabaseReadURL is where public browsing reads from: a read replica in
+	// production. It defaults to DatabaseURL.
+	DatabaseReadURL string
+	RedisURL        string
+	LogLevel        string
 
 	// WebOrigin is the single browser origin allowed by CORS.
 	WebOrigin string
@@ -70,8 +73,10 @@ func Load() (Config, error) {
 		Env:         getenv("MAACH_ENV", EnvDevelopment),
 		HTTPAddr:    getenv("HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
-		RedisURL:    os.Getenv("REDIS_URL"),
-		LogLevel:    getenv("LOG_LEVEL", "info"),
+		// An unset replica is not an error: one database then does both jobs.
+		DatabaseReadURL: getenv("DATABASE_READ_URL", os.Getenv("DATABASE_URL")),
+		RedisURL:        os.Getenv("REDIS_URL"),
+		LogLevel:        getenv("LOG_LEVEL", "info"),
 
 		WebOrigin:  strings.TrimRight(os.Getenv("WEB_ORIGIN"), "/"),
 		AuthSecret: os.Getenv("AUTH_SECRET"),

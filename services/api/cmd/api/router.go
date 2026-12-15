@@ -7,11 +7,13 @@ import (
 	"github.com/go-chi/cors"
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/addresses"
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/platform/httpx"
+	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
 
@@ -23,9 +25,17 @@ type routerDeps struct {
 	tokens    *auth.Tokens
 	auth      *auth.Handler
 	vendors   *vendors.Handler
-	catalog   *catalog.Handler
-	inventory *inventory.Handler
-	admin     *admin.Handler
+	addresses *addresses.Handler
+	// catalog serves the public catalogue from the browse pool; catalogAdmin
+	// edits it through the main one.
+	catalog      *catalog.Handler
+	catalogAdmin *catalog.Handler
+	storefront   *storefront.Handler
+	inventory    *inventory.Handler
+	admin        *admin.Handler
+	// browseThrottle caps how fast one client address may read the public
+	// endpoints. Nil leaves them uncapped.
+	browseThrottle func(http.Handler) http.Handler
 }
 
 // newRouter assembles the HTTP surface: probes at the root, the API under /v1.
@@ -54,17 +64,31 @@ func newRouter(d routerDeps) http.Handler {
 		}))
 		r.Mount("/auth", d.auth.Routes())
 
-		// The catalogue is public: customers browse it signed out, and the
-		// responses are cacheable by the CDN.
-		r.Get("/fish", d.catalog.ListFish)
-		r.Get("/cut-types", d.catalog.ListCutTypes)
+		// Browsing is public: customers look around signed out. Everything here
+		// reads through the browse pool and says how long it may be cached.
+		r.Group(func(r chi.Router) {
+			if d.browseThrottle != nil {
+				r.Use(d.browseThrottle)
+			}
+			r.Get("/fish", d.catalog.ListFish)
+			r.Get("/cut-types", d.catalog.ListCutTypes)
+			r.Get("/vendors", d.storefront.Nearby)
+			r.Get("/vendors/{slug}", d.storefront.Shop)
+			r.Get("/search", d.storefront.Search)
+		})
+
+		// What a signed-in person keeps for themselves, whatever their role.
+		r.Route("/me", func(r chi.Router) {
+			r.Use(auth.Authenticate(d.tokens))
+			r.Mount("/addresses", d.addresses.Routes())
+		})
 
 		r.Route("/vendor", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleVendor))
 			r.Post("/register", d.vendors.Register)
 			// Everything below acts on the caller's own store and nothing else.
 			r.Group(func(r chi.Router) {
-				r.Use(d.vendors.RequireStore)
+				r.Use(d.vendors.RequireStore, d.storefront.ForgetOnChange)
 				r.Get("/profile", d.vendors.Profile)
 				r.Post("/documents/presign", d.vendors.PresignDocument)
 				r.Post("/documents", d.vendors.AttachDocument)
@@ -80,7 +104,7 @@ func newRouter(d routerDeps) http.Handler {
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleAdmin))
-			r.Mount("/fish", d.catalog.AdminRoutes())
+			r.Mount("/fish", d.catalogAdmin.AdminRoutes())
 			r.Mount("/", d.admin.Routes())
 		})
 	})

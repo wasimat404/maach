@@ -466,6 +466,140 @@ export interface paths {
         patch: operations["adminUpdateFish"];
         trace?: never;
     };
+    "/v1/vendors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stores that deliver to a point
+         * @description The approved stores whose delivery circle covers the point. Stores that
+         *     are open now come first; within that, nearest first. A closed store is
+         *     still listed, with `open_now` false and, where it can be said,
+         *     `next_open_at`.
+         *
+         *     The point must be inside the area MAACH serves.
+         */
+        get: operations["listNearbyStores"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendors/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A store's page
+         * @description The store and what it lists: items that can be bought first, then the
+         *     ones it is out of, alphabetical within each. Items the store has hidden
+         *     or removed are not listed.
+         *
+         *     `lat` and `lng` are optional here. With them, the store says how far
+         *     away it is and whether it delivers there. Every page of items repeats
+         *     the store.
+         */
+        get: operations["getStore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search for a fish across the stores that deliver to a point
+         * @description Items on sale whose fish matches `q`, from stores that deliver to the
+         *     point. The fish is matched as in `GET /v1/fish`: English, Bengali,
+         *     aliases and misspellings. Results for the best-matching fish come
+         *     first; for the same fish, open stores before closed ones and nearer
+         *     before farther.
+         */
+        get: operations["searchItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's saved addresses
+         * @description The default address first, then newest first. An account holds at most
+         *     10 addresses, so this is always a single page and `next_cursor` is
+         *     always null.
+         */
+        get: operations["listAddresses"];
+        put?: never;
+        /**
+         * Save an address
+         * @description The first address of an account becomes its default whether or not
+         *     `is_default` is sent. After that an address becomes the default only if
+         *     it asks to, and the previous default gives it up.
+         */
+        post: operations["createAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/addresses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an address
+         * @description If the removed address was the default, the newest remaining address
+         *     becomes the default.
+         */
+        delete: operations["removeAddress"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an address
+         * @description Only the fields sent change. `line2` and `landmark` are cleared by
+         *     sending null. `lat` and `lng` move together or not at all.
+         *
+         *     `is_default: true` makes this the default address. The default cannot
+         *     be switched off: it moves when another address takes it.
+         */
+        patch: operations["updateAddress"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -762,6 +896,123 @@ export interface components {
             /** @description Approved, accepting orders, not on holiday and inside today's hours. */
             open_now: boolean;
         };
+        Address: {
+            /** Format: uuid */
+            id: string;
+            /** @example Home */
+            label: string;
+            line1: string;
+            line2: string | null;
+            landmark: string | null;
+            city: string;
+            pincode: string;
+            location: components["schemas"]["Point"];
+            /** @description Exactly one address is the default while the account has any. */
+            is_default: boolean;
+            /** Format: date-time */
+            created_at: string;
+        };
+        NewAddress: {
+            /** @example Home */
+            label: string;
+            line1: string;
+            line2?: string | null;
+            landmark?: string | null;
+            city: string;
+            pincode: string;
+            lat: number;
+            lng: number;
+            /** @default false */
+            is_default: boolean;
+        };
+        AddressPatch: {
+            label?: string;
+            line1?: string;
+            line2?: string | null;
+            landmark?: string | null;
+            city?: string;
+            pincode?: string;
+            lat?: number;
+            lng?: number;
+            /**
+             * @description `true` makes this the default. `false` is accepted only for an
+             *     address that is not the default.
+             */
+            is_default?: boolean;
+        };
+        /** @description A store as a customer sees it in a list. */
+        Shop: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            description: string | null;
+            city: string;
+            cod_enabled: boolean;
+            min_order_paise: number;
+            delivery_fee_paise: number;
+            /** @description Orders of at least this much are delivered free; null if never. */
+            free_delivery_above_paise: number | null;
+            rating_avg: number | null;
+            rating_count: number;
+            /** @description Whether the store would take an order placed now. */
+            open_now: boolean;
+            /**
+             * Format: date-time
+             * @description When a closed store opens again. Null for a store that is open, and
+             *     for one that is switched off or on holiday and has not said when it
+             *     will be back.
+             */
+            next_open_at: string | null;
+            /**
+             * @description Metres from the point in the request to the store, in a straight
+             *     line. Null only on a store's page asked for without a point.
+             */
+            distance_m: number | null;
+        };
+        /** @description A store on its own page. */
+        ShopDetail: components["schemas"]["Shop"] & {
+            line1: string;
+            line2: string | null;
+            pincode: string;
+            location: components["schemas"]["Point"];
+            delivery_radius_m: number;
+            /** @description The week, Sunday first. A closed day has no times. */
+            hours: components["schemas"]["StoreHours"][];
+            /** @description Whether the store delivers to the point in the request; null without a point. */
+            delivers: boolean | null;
+        };
+        ShopItemCut: {
+            code: components["schemas"]["CutCode"];
+            names: components["schemas"]["Names"];
+            /** @description Cutting charge per kilogram, on top of the item's price. */
+            surcharge_per_kg_paise: number;
+        };
+        /** @description A store's listing as a customer sees it. */
+        ShopItem: {
+            /** Format: uuid */
+            id: string;
+            fish: components["schemas"]["Fish"];
+            /** @description What the store calls the item; the catalogue's names unless the store set its own. */
+            names: components["schemas"]["Names"];
+            price_per_kg_paise: number;
+            /** @description False for an item the store lists but cannot sell right now. */
+            available: boolean;
+            /** @description The most that can be ordered. Zero when not available. */
+            available_grams: number;
+            min_order_grams: number;
+            /** @description Quantities go up from `min_order_grams` in steps of this many grams. */
+            step_grams: number;
+            grade: string | null;
+            tags: string[];
+            /** @description In the catalogue's display order. */
+            cuts: components["schemas"]["ShopItemCut"][];
+        };
+        /** @description One search result, an item on sale and the store selling it. */
+        Offer: {
+            item: components["schemas"]["ShopItem"];
+            shop: components["schemas"]["Shop"];
+        };
     };
     responses: {
         /** @description Signed in. Also sets the `maach_refresh` cookie (httpOnly, SameSite=Strict, 30 days). */
@@ -824,6 +1075,67 @@ export interface components {
          */
         StoreNotApproved: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The address. */
+        Address: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Address"];
+            };
+        };
+        /**
+         * @description `lat` or `lng` is missing where required, sent without the other, or
+         *     not a coordinate (`invalid_location`); or `limit` or `cursor` is
+         *     invalid (`invalid_page`).
+         */
+        BadLocation: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The location is well formed but outside the area MAACH serves
+         *     (`outside_service_area`): Kolkata, Howrah, Salt Lake and New Town.
+         */
+        OutsideServiceArea: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description One or more fields are invalid (`validation_failed`; see
+         *     `error.fields`), or the location is outside the area MAACH serves
+         *     (`outside_service_area`).
+         */
+        InvalidOrOutsideServiceArea: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description This client address has made too many requests (`rate_limited`). The
+         *     ceiling is far above what a person browsing can reach.
+         */
+        RateLimited: {
+            headers: {
+                /** @description Seconds until another request is allowed. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -906,6 +1218,21 @@ export interface components {
     parameters: {
         VendorId: string;
         ItemId: string;
+        AddressId: string;
+        /**
+         * @description Latitude of the delivery point, in decimal degrees.
+         * @example 22.5177
+         */
+        Lat: number;
+        /**
+         * @description Longitude of the delivery point, in decimal degrees.
+         * @example 88.3653
+         */
+        Lng: number;
+        /** @description Latitude of the delivery point. Send with `lng` or not at all. */
+        OptionalLat: number;
+        /** @description Longitude of the delivery point. Send with `lat` or not at all. */
+        OptionalLng: number;
         Limit: number;
         /** @description The `next_cursor` of the previous page. */
         Cursor: string;
@@ -1129,7 +1456,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            422: components["responses"]["ValidationFailed"];
+            422: components["responses"]["InvalidOrOutsideServiceArea"];
         };
     };
     getStoreProfile: {
@@ -1431,6 +1758,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listCutTypes: {
@@ -1712,6 +2040,244 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listNearbyStores: {
+        parameters: {
+            query: {
+                /**
+                 * @description Latitude of the delivery point, in decimal degrees.
+                 * @example 22.5177
+                 */
+                lat: components["parameters"]["Lat"];
+                /**
+                 * @description Longitude of the delivery point, in decimal degrees.
+                 * @example 88.3653
+                 */
+                lng: components["parameters"]["Lng"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of stores. `distance_m` is never null here. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Shop"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadLocation"];
+            422: components["responses"]["OutsideServiceArea"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getStore: {
+        parameters: {
+            query?: {
+                /** @description Latitude of the delivery point. Send with `lng` or not at all. */
+                lat?: components["parameters"]["OptionalLat"];
+                /** @description Longitude of the delivery point. Send with `lat` or not at all. */
+                lng?: components["parameters"]["OptionalLng"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The store and one page of its items. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        shop: components["schemas"]["ShopDetail"];
+                        items: components["schemas"]["ShopItem"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadLocation"];
+            /** @description No approved store has this slug. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    searchItems: {
+        parameters: {
+            query: {
+                /** @description Search text, at least 2 characters. */
+                q: string;
+                /**
+                 * @description Latitude of the delivery point, in decimal degrees.
+                 * @example 22.5177
+                 */
+                lat: components["parameters"]["Lat"];
+                /**
+                 * @description Longitude of the delivery point, in decimal degrees.
+                 * @example 88.3653
+                 */
+                lng: components["parameters"]["Lng"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of offers. Empty when nothing nearby matches. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Offer"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            /**
+             * @description `lat` or `lng` is missing or malformed (`invalid_location`), `q` is
+             *     shorter than 2 characters (`query_too_short`), or `limit` or
+             *     `cursor` is invalid (`invalid_page`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["OutsideServiceArea"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address book. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Address"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAddress"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Address"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The account already has 10 addresses (`address_limit_reached`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["InvalidOrOutsideServiceArea"];
+        };
+    };
+    removeAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddressPatch"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Address"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidOrOutsideServiceArea"];
         };
     };
 }

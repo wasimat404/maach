@@ -46,18 +46,30 @@ Browsing is almost all of the traffic and almost all of it is the same few
 answers: shops near a point, a shop's page, the fish catalogue.
 
 - **Redis first.** `GET /vendors?lat&lng` is cached for 30 s under the geohash-6
-  cell of the point (a cell is roughly 1.2 km by 0.6 km, so one entry serves a
-  whole neighbourhood). Shop pages are cached per slug. A cache entry is rebuilt
-  by one request per pod at a time (`singleflight`), and TTLs carry jitter so a
-  city's worth of keys does not expire in the same second.
-- **Stock is the exception.** A shop page may be 30 s stale about price and
-  description, never about what can be bought: changing an item's stock or status
-  drops that shop's cache entry, and the order path always reads the row itself.
+  cell of the point (a cell is roughly 1.2 km by 0.6 km). The entry is not the
+  answer for one point: it holds every shop that delivers to any part of the
+  cell, and each request keeps the ones whose circle covers its own point,
+  measured in Go on the same sphere PostGIS uses. One entry therefore serves a
+  whole neighbourhood and is still exact for each person in it. Search is
+  cached the same way, per cell and query; shop pages per slug.
+- **Nothing cached depends on the clock or the caller.** Opening hours are
+  cached; "open now" is decided per request. An entry is as right at 05:59 as
+  at 06:00.
+- **One reload at a time.** A missing entry is rebuilt by one request per pod
+  (`singleflight`) while the rest wait for it, and TTLs carry jitter so a
+  city's worth of keys does not expire in the same second. If Redis is down the
+  request is answered from Postgres; the cache is never a dependency.
+- **A shop's own changes show at once.** Anything a vendor changes, and an
+  admin approving or suspending a shop, drops that shop's cached page. The
+  nearby list and search are keyed by place, not by shop, and catch up within
+  30 s. The order path trusts none of it and reads the rows itself.
 - **CDN in front.** Public, unauthenticated GETs carry `Cache-Control` so
   CloudFront answers repeats without reaching a pod.
-- **Replicas behind.** Cache misses on public reads go to a read replica.
-  Anything a user just wrote (their own orders, a vendor's own inventory) is read
-  from the primary, so nobody sees their own change missing.
+- **A lane of their own.** Public reads use a separate, read-only connection
+  pool (`DATABASE_READ_URL`, a replica in production, the primary without
+  one). A flood of searches can exhaust that pool and nothing else. Anything a
+  user just wrote (their own orders, a vendor's own inventory) is read from
+  the primary, so nobody sees their own change missing.
 
 ### Writes
 
@@ -72,17 +84,23 @@ answers: shops near a point, a shop's page, the fish catalogue.
 
 ### Connections
 
-- Each API pod keeps at most 20 database connections. At 30 to 40 pods that is
-  more than a Postgres primary should hold, so production puts PgBouncer
-  (transaction pooling) between the pods and the database.
+- Each API pod keeps at most 20 database connections: 14 for the application
+  and 6 for public browsing. At 30 to 40 pods that is more than a Postgres
+  primary should hold, so production puts PgBouncer (transaction pooling)
+  between the pods and the database.
 - SSE streams are held by the Go process directly; each costs a goroutine and a
   few kilobytes. Order events reach the right pod through Redis pub/sub. Streams
   are capped per user and send a heartbeat so dead connections are reaped.
 
 ### Protection
 
-- Per-phone and per-IP limits on sign-in (in place), per-user limits on writes,
-  per-IP limits on public search.
+- Per-phone and per-IP limits on sign-in (in place) and per-user limits on
+  writes.
+- A ceiling of 3,000 requests a minute per client address on public browsing
+  (in place). It is deliberately loose: Indian mobile carriers put hundreds of
+  subscribers behind one address. It stops a script in a loop; distributed
+  abuse is the WAF's job (M6). If the limiter cannot be reached, browsing goes
+  on.
 - A 5 s statement timeout and request timeouts everywhere, so a slow query sheds
   load instead of piling up.
 
@@ -115,13 +133,27 @@ The last one runs in M6 against the real cluster from distributed k6 runners. A
 laptop cannot generate that load, so until then the claim is "designed for",
 not "tested at".
 
+### Results so far
+
+`load/nearby.js`, one API process, k6 on the same 6-core machine, 2026-12-15:
+
+| Stores | Rate | p95 | Failed | Note |
+|---|---|---|---|---|
+| 6 (the demo seed) | 500 rps | 1.0 ms | 0 of 30,001 | the M3 gate |
+| 300, radii 1 to 8 km | 500 rps | 2.4 ms | 0 of 20,001 | about 150 candidate shops per cell |
+| 300, radii 1 to 8 km | 2,000 rps | 5.4 ms | 0 of 79,931 | the process used about 1.2 cores |
+
+The cost at 300 stores is decoding an 88 KB cell entry on every request. If
+that ever matters, the lever is a few seconds of in-process cache in front of
+Redis; it is not built because nothing yet needs it.
+
 ## Order of work
 
 | Milestone | Contents | Blocked on |
 |---|---|---|
-| M0 Skeleton | done, PR #1 | |
-| M1 Auth and onboarding | API, `/login` and `/admin` done, PR #2 | vendor onboarding screens need the Figma exports; Google sign-in needs a client ID |
-| M2 Catalogue and inventory | fish catalogue, cut types, shop items, stock rules, bulk status, store hours and settings | item and hours screens need the Figma exports |
+| M0 Skeleton | merged, PR #1 | |
+| M1 Auth and onboarding | API, `/login` and `/admin` merged, PR #2 | vendor onboarding screens need the Figma exports; Google sign-in needs a client ID |
+| M2 Catalogue and inventory | API and `/admin/fish` merged, PR #3 | item and hours screens need the Figma exports |
 | M3 Discovery | addresses, shops near a point, shop page, search, customer screens | Google Places key for autocomplete |
 | M4 Orders and payments | cart pricing, order state machine, Razorpay, COD, SSE tracking, auto-decline worker, refunds | Razorpay test keys (COD is not blocked) |
 | M5 Notifications, history, payouts | Web Push, SMS on order events, order history, payouts, reviews | MSG91 key |

@@ -75,7 +75,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	vendor, err := h.svc.Register(r.Context(), principal.UserID, reg)
 	switch {
 	case errors.Is(err, ErrOutsideLaunchArea):
-		httpx.WriteInvalidField(w, r, "location", "is outside the area MAACH currently serves (Kolkata, Howrah, Salt Lake, New Town)")
+		httpx.WriteOutsideServiceArea(w, r, geo.LaunchAreaName)
 	case errors.Is(err, ErrAlreadyRegistered):
 		httpx.WriteError(w, r, http.StatusConflict, "already_registered", "your store is already registered")
 	case err != nil:

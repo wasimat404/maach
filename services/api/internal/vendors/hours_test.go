@@ -1,6 +1,7 @@
 package vendors_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -94,5 +95,67 @@ func TestNewWeekResponseFillsMissingDaysAsClosed(t *testing.T) {
 		if !day.Closed || day.Opens != nil || day.Closes != nil {
 			t.Errorf("day %d = %+v, want closed with no times", i, day)
 		}
+	}
+}
+
+func TestNextOpening(t *testing.T) {
+	// Tuesday and Thursday mornings. Wednesday keeps its times but is closed.
+	week := vendors.WeekFrom([]dbgen.VendorHour{
+		{Weekday: int16(time.Tuesday), Opens: pgTime(6, 0), Closes: pgTime(13, 0)},
+		{Weekday: int16(time.Wednesday), Opens: pgTime(6, 0), Closes: pgTime(13, 0), Closed: true},
+		{Weekday: int16(time.Thursday), Opens: pgTime(7, 30), Closes: pgTime(12, 0)},
+	})
+	// 15 December 2026 is a Tuesday.
+	ist := func(day, hour, minute int) time.Time {
+		return time.Date(2026, time.December, day, hour, minute, 0, 0, vendors.IST)
+	}
+	cases := []struct {
+		name string
+		at   time.Time
+		want time.Time
+	}{
+		{"before opening, the same day", ist(15, 5, 0), ist(15, 6, 0)},
+		{"the opening minute itself is not 'after'", ist(15, 6, 0), ist(17, 7, 30)},
+		{"while open, the next day of trading", ist(15, 9, 0), ist(17, 7, 30)},
+		{"after closing, skipping the closed Wednesday", ist(15, 14, 0), ist(17, 7, 30)},
+		{"on the closed day", ist(16, 9, 0), ist(17, 7, 30)},
+		{"after the week's last opening, next Tuesday", ist(17, 8, 0), ist(22, 6, 0)},
+		{"on a day with no hours", ist(20, 10, 0), ist(22, 6, 0)},
+		// 23:00 UTC on Monday is 04:30 IST on Tuesday, so the store opens the same Indian day.
+		{"instant given in UTC", time.Date(2026, time.December, 14, 23, 0, 0, 0, time.UTC), ist(15, 6, 0)},
+	}
+	for _, tt := range cases {
+		got, ok := week.NextOpening(tt.at)
+		if !ok || !got.Equal(tt.want) {
+			t.Errorf("%s: NextOpening = %v (%v), want %v", tt.name, got, ok, tt.want)
+		}
+	}
+
+	// A store that opens one day a week, asked just after it opened today.
+	weekly := vendors.WeekFrom([]dbgen.VendorHour{{Weekday: int16(time.Tuesday), Opens: pgTime(6, 0), Closes: pgTime(13, 0)}})
+	if got, ok := weekly.NextOpening(ist(15, 6, 1)); !ok || !got.Equal(ist(22, 6, 0)) {
+		t.Errorf("once-a-week store: NextOpening = %v (%v), want next Tuesday 06:00", got, ok)
+	}
+
+	if _, ok := (vendors.Week{}).NextOpening(ist(15, 9, 0)); ok {
+		t.Error("a store with no open day has no next opening")
+	}
+}
+
+func TestWeekSurvivesTheCache(t *testing.T) {
+	week := vendors.WeekFrom([]dbgen.VendorHour{
+		{Weekday: int16(time.Tuesday), Opens: pgTime(6, 0), Closes: pgTime(13, 0)},
+	})
+	encoded, err := json.Marshal(week)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded vendors.Week
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, time.December, 15, 9, 0, 0, 0, vendors.IST)
+	if !decoded.OpenAt(at) || decoded[time.Wednesday] != nil || *decoded[time.Tuesday] != *week[time.Tuesday] {
+		t.Errorf("week changed across JSON: %s", encoded)
 	}
 }

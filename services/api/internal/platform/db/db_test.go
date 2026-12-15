@@ -2,8 +2,11 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/dbtest"
@@ -24,8 +27,8 @@ func TestOpenAppliesPoolLimits(t *testing.T) {
 	}
 	defer pool.Close()
 
-	if got := pool.Config().MaxConns; got != 20 {
-		t.Errorf("MaxConns = %d, want 20", got)
+	if got := pool.Config().MaxConns; got != 14 {
+		t.Errorf("MaxConns = %d, want 14", got)
 	}
 
 	var timeout string
@@ -49,5 +52,48 @@ func TestOpenFailsWhenServerUnreachable(t *testing.T) {
 	// Port 1 on loopback is never a Postgres server.
 	if _, err := db.Open(ctx, "postgres://u:p@127.0.0.1:1/none?connect_timeout=2"); err == nil {
 		t.Fatal("expected an error for an unreachable server")
+	}
+}
+
+func TestBrowsePoolIsSmallAndReadOnly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	url := dbtest.NewDatabase(t)
+	primary, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer primary.Close()
+	browse, err := db.OpenBrowse(ctx, url)
+	if err != nil {
+		t.Fatalf("OpenBrowse: %v", err)
+	}
+	defer browse.Close()
+
+	// Handoff section 8: at most 20 connections per pod, however they are split.
+	if total := primary.Config().MaxConns + browse.Config().MaxConns; total != db.MaxConns {
+		t.Errorf("the two pools allow %d connections together, want %d", total, db.MaxConns)
+	}
+
+	if _, err := primary.Exec(ctx, `CREATE TABLE note (body text)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := primary.Exec(ctx, `INSERT INTO note VALUES ('fresh today')`); err != nil {
+		t.Fatal(err)
+	}
+
+	var body, name string
+	if err := browse.QueryRow(ctx, `SELECT body, current_setting('application_name') FROM note`).Scan(&body, &name); err != nil {
+		t.Fatalf("read through the browse pool: %v", err)
+	}
+	if body != "fresh today" || name != "maach-api-browse" {
+		t.Errorf("got body %q from %q", body, name)
+	}
+
+	_, err = browse.Exec(ctx, `INSERT INTO note VALUES ('should not land')`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "25006" {
+		t.Fatalf("write through the browse pool: err = %v, want read_only_sql_transaction (25006)", err)
 	}
 }

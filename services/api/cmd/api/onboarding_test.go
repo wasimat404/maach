@@ -12,10 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
+	"maach/services/api/internal/addresses"
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
@@ -24,6 +27,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
 
@@ -45,11 +49,16 @@ func (s *smsInbox) SendOTP(_ context.Context, phone, code string) error {
 }
 
 type app struct {
-	t     *testing.T
-	pool  *pgxpool.Pool
-	inbox *smsInbox
-	logs  *observer.ObservedLogs
-	h     http.Handler
+	t    *testing.T
+	pool *pgxpool.Pool
+	rdb  *goredis.Client
+	// cacheNamespace prefixes this test's storefront cache entries.
+	cacheNamespace string
+	inbox          *smsInbox
+	logs           *observer.ObservedLogs
+	h              http.Handler
+	// now is the storefront's clock. Tests move it to open and close stores.
+	now time.Time
 }
 
 func newApp(t *testing.T) *app {
@@ -75,17 +84,27 @@ func newApp(t *testing.T) *app {
 		limiter, inbox, tokens, log)
 	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
 	catalogSvc := catalog.NewService(pool)
+	// Tests have one database, so browsing reads from the same pool. They also
+	// share one Redis while each has its own database, so each gets its own
+	// corner of the cache.
+	cacheNamespace := "test-" + uuid.NewString() + ":"
+	storefrontSvc := storefront.NewService(pool, catalogSvc, redis.NewCache(rdb, cacheNamespace, log), log)
 
-	return &app{t: t, pool: pool, inbox: inbox, logs: logs, h: newRouter(routerDeps{
-		log:       log,
-		webOrigin: testOrigin,
-		tokens:    tokens,
-		auth:      auth.NewHandler(authSvc, log, true, 0),
-		vendors:   vendors.NewHandler(vendors.NewService(pool), documents, log),
-		catalog:   catalog.NewHandler(catalogSvc, log),
-		inventory: inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
-		admin:     admin.NewHandler(pool, documents, log),
-	})}
+	a := &app{t: t, pool: pool, rdb: rdb, cacheNamespace: cacheNamespace, inbox: inbox, logs: logs, now: time.Now()}
+	a.h = newRouter(routerDeps{
+		log:          log,
+		webOrigin:    testOrigin,
+		tokens:       tokens,
+		auth:         auth.NewHandler(authSvc, log, true, 0),
+		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
+		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
+		catalog:      catalog.NewHandler(catalogSvc, log),
+		catalogAdmin: catalog.NewHandler(catalogSvc, log),
+		storefront:   storefront.NewHandler(storefrontSvc, log, func() time.Time { return a.now }),
+		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
+	})
+	return a
 }
 
 type result struct {
@@ -425,8 +444,6 @@ func TestRegisterValidation(t *testing.T) {
 		{"missing coordinates", func(d map[string]any) { delete(d, "lat") }, "lat"},
 		{"radius too small", func(d map[string]any) { d["delivery_radius_m"] = 100 }, "delivery_radius_m"},
 		{"radius too large", func(d map[string]any) { d["delivery_radius_m"] = 20000 }, "delivery_radius_m"},
-		{"store in Delhi", func(d map[string]any) { d["lat"], d["lng"] = 28.6139, 77.2090 }, "location"},
-		{"lat and lng swapped", func(d map[string]any) { d["lat"], d["lng"] = 88.3653, 22.5177 }, "location"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -435,6 +452,23 @@ func TestRegisterValidation(t *testing.T) {
 			res := a.call(http.MethodPost, "/v1/vendor/register", token, details)
 			if res.status != http.StatusUnprocessableEntity || res.errorBody(t).Fields[tt.field] == "" {
 				t.Fatalf("got %d %s, want 422 with a message for %s", res.status, res.raw, tt.field)
+			}
+		})
+	}
+
+	// A well-formed location that we do not serve is its own error, not a
+	// validation failure.
+	elsewhere := map[string][2]float64{
+		"store in Delhi":      {28.6139, 77.2090},
+		"lat and lng swapped": {88.3653, 22.5177},
+	}
+	for name, at := range elsewhere {
+		t.Run(name, func(t *testing.T) {
+			details := storeDetails("Valid Name")
+			details["lat"], details["lng"] = at[0], at[1]
+			res := a.call(http.MethodPost, "/v1/vendor/register", token, details)
+			if res.status != http.StatusUnprocessableEntity || res.errorBody(t).Code != "outside_service_area" {
+				t.Fatalf("got %d %s, want 422 outside_service_area", res.status, res.raw)
 			}
 		})
 	}

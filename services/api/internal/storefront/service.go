@@ -1,0 +1,395 @@
+package storefront
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
+
+	"maach/services/api/internal/catalog"
+	"maach/services/api/internal/dbgen"
+	"maach/services/api/internal/geo"
+	"maach/services/api/internal/i18n"
+	"maach/services/api/internal/platform/redis"
+)
+
+const (
+	// cacheTTL is how stale a storefront answer may be (handoff section 6: the
+	// nearby list is cached for 30 seconds). A price or stock change, a store
+	// closing early or being suspended all show up within this long. Nothing
+	// here is trusted when an order is placed; that reads the database.
+	cacheTTL = 30 * time.Second
+
+	// keyPrefix versions every cache key. Bump it when the shape of a cached
+	// document changes, so that during a rolling deploy the old and the new
+	// code do not read each other's entries.
+	keyPrefix = "sf1:"
+
+	// searchFishLimit is how many catalogue matches a search follows up on.
+	// "chingri" matches half a dozen prawns; nothing sensible matches more.
+	searchFishLimit = 10
+
+	// maxSlugLength is a little over the longest slug a store name can make.
+	maxSlugLength = 100
+)
+
+// ErrShopNotFound means no approved store has the given slug.
+var ErrShopNotFound = errors.New("storefront: store not found")
+
+var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// Service answers the storefront's questions.
+type Service struct {
+	queries *dbgen.Queries
+	catalog *catalog.Service
+	cache   *redis.Cache
+	log     *zap.Logger
+}
+
+// NewService returns the storefront service. browse is the read-only pool, and
+// cat must be a catalogue service on that same pool.
+func NewService(browse *pgxpool.Pool, cat *catalog.Service, cache *redis.Cache, log *zap.Logger) *Service {
+	return &Service{queries: dbgen.New(browse), catalog: cat, cache: cache, log: log}
+}
+
+// NearbyShop is a store that delivers to the point asked about.
+type NearbyShop struct {
+	Shop
+	DistanceM float64
+	Open      bool
+}
+
+// Nearby returns the stores whose delivery circle covers at: the ones open at
+// now first, and nearest first within that.
+func (s *Service) Nearby(ctx context.Context, at geo.Point, now time.Time) ([]NearbyShop, error) {
+	candidates, err := s.shopsNearCell(ctx, geo.CellAt(at))
+	if err != nil {
+		return nil, err
+	}
+	shops := covering(candidates, at, now)
+	slices.SortFunc(shops, func(a, b NearbyShop) int { return a.key().compare(b.key()) })
+	return shops, nil
+}
+
+// covering keeps the stores that deliver to at, with their distance from it.
+func covering(candidates []Shop, at geo.Point, now time.Time) []NearbyShop {
+	shops := make([]NearbyShop, 0, len(candidates))
+	for _, shop := range candidates {
+		if distance := shop.DistanceTo(at); distance <= float64(shop.DeliveryRadiusM) {
+			shops = append(shops, NearbyShop{Shop: shop, DistanceM: distance, Open: shop.OpenAt(now)})
+		}
+	}
+	return shops
+}
+
+// shopsNearCell returns every store that delivers to at least part of the
+// cell. It is a superset of the stores delivering to any one point in it:
+// callers still have to check the exact point, with covering.
+//
+// Caching the superset per cell, rather than the exact answer per point, is
+// what makes the cache both shareable and correct. An exact answer is only
+// right for one point; this is right for the whole cell.
+func (s *Service) shopsNearCell(ctx context.Context, cell geo.Cell) ([]Shop, error) {
+	return redis.Fetch(ctx, s.cache, keyPrefix+"cell:"+cell.Hash, cacheTTL, func(ctx context.Context) ([]Shop, error) {
+		rows, err := s.queries.ListShopsNearCell(ctx, dbgen.ListShopsNearCellParams{
+			Centre: cell.Centre(),
+			ReachM: cell.ReachMeters(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("storefront: list stores near cell %s: %w", cell.Hash, err)
+		}
+		ids := make([]uuid.UUID, len(rows))
+		for i, v := range rows {
+			ids[i] = v.ID
+		}
+		hours, err := s.hoursByVendor(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		shops := make([]Shop, len(rows))
+		for i, v := range rows {
+			shops[i] = newShop(v, hours[v.ID])
+		}
+		return shops, nil
+	})
+}
+
+func (s *Service) hoursByVendor(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]dbgen.VendorHour, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.queries.ListHoursForVendors(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("storefront: list hours: %w", err)
+	}
+	byVendor := make(map[uuid.UUID][]dbgen.VendorHour, len(ids))
+	for _, h := range rows {
+		byVendor[h.VendorID] = append(byVendor[h.VendorID], h)
+	}
+	return byVendor, nil
+}
+
+// shopPage is the cached form of a store's page. A slug that names no store is
+// cached too, with Found false, so that asking for it again costs nothing.
+type shopPage struct {
+	Found bool   `json:"found"`
+	Shop  Shop   `json:"shop"`
+	Items []Item `json:"items"`
+}
+
+// Shop returns an approved store and what it lists, items on sale first and
+// alphabetical within that.
+func (s *Service) Shop(ctx context.Context, slug string) (Shop, []Item, error) {
+	// A string that cannot be a slug cannot name a store; do not spend a cache
+	// entry or a query on it.
+	if len(slug) > maxSlugLength || !slugPattern.MatchString(slug) {
+		return Shop{}, nil, ErrShopNotFound
+	}
+
+	page, err := redis.Fetch(ctx, s.cache, shopKey(slug), cacheTTL, func(ctx context.Context) (shopPage, error) {
+		vendor, err := s.queries.GetApprovedShopBySlug(ctx, slug)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return shopPage{}, nil
+		}
+		if err != nil {
+			return shopPage{}, fmt.Errorf("storefront: get store %s: %w", slug, err)
+		}
+		hours, err := s.hoursByVendor(ctx, []uuid.UUID{vendor.ID})
+		if err != nil {
+			return shopPage{}, err
+		}
+		rows, err := s.queries.ListShopItems(ctx, vendor.ID)
+		if err != nil {
+			return shopPage{}, fmt.Errorf("storefront: list items of %s: %w", slug, err)
+		}
+		listed := make([]listedItem, len(rows))
+		for i, row := range rows {
+			listed[i] = listedItem{item: row.VendorItem, fish: row.Fish}
+		}
+		items, err := s.withCuts(ctx, listed)
+		if err != nil {
+			return shopPage{}, err
+		}
+		slices.SortFunc(items, func(a, b Item) int { return a.key().compare(b.key()) })
+		return shopPage{Found: true, Shop: newShop(vendor, hours[vendor.ID]), Items: items}, nil
+	})
+	if err != nil {
+		return Shop{}, nil, err
+	}
+	if !page.Found {
+		return Shop{}, nil, ErrShopNotFound
+	}
+	return page.Shop, page.Items, nil
+}
+
+func shopKey(slug string) string { return keyPrefix + "shop:" + slug }
+
+// Forget drops a store's cached page, so that a change its owner or an admin
+// just made is visible on the next request instead of in half a minute. The
+// nearby list and search are keyed by place, not by store, and catch up when
+// their entries expire.
+//
+// A failure is logged and otherwise ignored: the entry expires by itself.
+func (s *Service) Forget(ctx context.Context, slug string) {
+	if err := s.cache.Delete(ctx, shopKey(slug)); err != nil {
+		s.log.Warn("could not drop a store's cached page", zap.String("slug", slug), zap.Error(err))
+	}
+}
+
+type listedItem struct {
+	item dbgen.VendorItem
+	fish dbgen.Fish
+}
+
+// withCuts turns listings into public items, fetching all their cuts at once.
+func (s *Service) withCuts(ctx context.Context, listed []listedItem) ([]Item, error) {
+	if len(listed) == 0 {
+		return []Item{}, nil
+	}
+	ids := make([]uuid.UUID, len(listed))
+	for i, l := range listed {
+		ids[i] = l.item.ID
+	}
+	rows, err := s.queries.ListCutsWithNames(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("storefront: list cuts: %w", err)
+	}
+	cuts := make(map[uuid.UUID][]Cut, len(listed))
+	for _, c := range rows {
+		cuts[c.VendorItemID] = append(cuts[c.VendorItemID], Cut{
+			Code: c.CutCode, Names: c.Names, SurchargePerKgPaise: c.SurchargePerKgPaise,
+		})
+	}
+	items := make([]Item, len(listed))
+	for i, l := range listed {
+		items[i] = newItem(l.item, l.fish, cuts[l.item.ID])
+	}
+	return items, nil
+}
+
+// Offer is one search result: an item on sale, and the store selling it.
+type Offer struct {
+	Item Item
+	Shop NearbyShop
+	// Rank is how well the item's fish matched the query; 0 is the best match.
+	Rank int
+}
+
+// match is the cached form of a search result, before it is known which
+// stores deliver to the exact point.
+type match struct {
+	VendorID uuid.UUID `json:"vendor_id"`
+	Rank     int       `json:"rank"`
+	Item     Item      `json:"item"`
+}
+
+// Search finds fish matching query on sale at stores that deliver to at. The
+// best-matching fish come first; for the same fish, open stores come before
+// closed ones and nearer before farther.
+//
+// It returns catalog.ErrQueryTooShort for a query under two characters.
+func (s *Service) Search(ctx context.Context, query string, at geo.Point, now time.Time) ([]Offer, error) {
+	query, err := catalog.NormaliseQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	cell := geo.CellAt(at)
+	candidates, err := s.shopsNearCell(ctx, cell)
+	if err != nil {
+		return nil, err
+	}
+	shops := covering(candidates, at, now)
+	if len(shops) == 0 {
+		return []Offer{}, nil
+	}
+
+	// Like the store list, matches are cached for the whole cell and narrowed
+	// to the point afterwards.
+	matches, err := redis.Fetch(ctx, s.cache, keyPrefix+"search:"+cell.Hash+":"+query, cacheTTL, func(ctx context.Context) ([]match, error) {
+		return s.matchesNearCell(ctx, query, candidates)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	delivering := make(map[uuid.UUID]NearbyShop, len(shops))
+	for _, shop := range shops {
+		delivering[shop.ID] = shop
+	}
+	offers := make([]Offer, 0, len(matches))
+	for _, m := range matches {
+		if shop, ok := delivering[m.VendorID]; ok {
+			offers = append(offers, Offer{Item: m.Item, Shop: shop, Rank: m.Rank})
+		}
+	}
+	slices.SortFunc(offers, func(a, b Offer) int { return a.key().compare(b.key()) })
+	return offers, nil
+}
+
+func (s *Service) matchesNearCell(ctx context.Context, query string, shops []Shop) ([]match, error) {
+	fish, err := s.catalog.Fish(ctx, catalog.FishFilter{Query: query, Limit: searchFishLimit})
+	if err != nil {
+		return nil, err
+	}
+	if len(fish) == 0 || len(shops) == 0 {
+		return []match{}, nil
+	}
+	rank := make(map[uuid.UUID]int, len(fish))
+	fishIDs := make([]uuid.UUID, len(fish))
+	for i, f := range fish {
+		rank[f.ID], fishIDs[i] = i, f.ID
+	}
+	vendorIDs := make([]uuid.UUID, len(shops))
+	for i, shop := range shops {
+		vendorIDs[i] = shop.ID
+	}
+
+	rows, err := s.queries.ListItemsOnSale(ctx, dbgen.ListItemsOnSaleParams{FishIds: fishIDs, VendorIds: vendorIDs})
+	if err != nil {
+		return nil, fmt.Errorf("storefront: list items on sale: %w", err)
+	}
+	listed := make([]listedItem, len(rows))
+	for i, row := range rows {
+		listed[i] = listedItem{item: row.VendorItem, fish: row.Fish}
+	}
+	items, err := s.withCuts(ctx, listed)
+	if err != nil {
+		return nil, err
+	}
+	matches := make([]match, len(items))
+	for i, item := range items {
+		matches[i] = match{VendorID: rows[i].VendorItem.VendorID, Rank: rank[rows[i].Fish.ID], Item: item}
+	}
+	return matches, nil
+}
+
+// The three lists this package returns are each sorted by a key, and paged by
+// the same key: the cursor a client sends back is the key of the last row it
+// was given.
+
+// shopPosition orders the nearby list: open stores, then by distance.
+type shopPosition struct {
+	Closed    bool      `json:"c"`
+	DistanceM float64   `json:"d"`
+	ID        uuid.UUID `json:"i"`
+}
+
+func (s NearbyShop) key() shopPosition {
+	return shopPosition{Closed: !s.Open, DistanceM: s.DistanceM, ID: s.ID}
+}
+
+func (a shopPosition) compare(b shopPosition) int {
+	return cmp.Or(compareBool(a.Closed, b.Closed), cmp.Compare(a.DistanceM, b.DistanceM), compareID(a.ID, b.ID))
+}
+
+// itemPosition orders a store's page: what can be bought first, then by name.
+type itemPosition struct {
+	Unavailable bool      `json:"u"`
+	Name        string    `json:"n"`
+	ID          uuid.UUID `json:"i"`
+}
+
+func (i Item) key() itemPosition {
+	return itemPosition{Unavailable: !i.Available, Name: strings.ToLower(i.Names[i18n.English]), ID: i.ID}
+}
+
+func (a itemPosition) compare(b itemPosition) int {
+	return cmp.Or(compareBool(a.Unavailable, b.Unavailable), cmp.Compare(a.Name, b.Name), compareID(a.ID, b.ID))
+}
+
+// offerPosition orders search results: best match, then as the nearby list.
+type offerPosition struct {
+	Rank   int          `json:"r"`
+	Shop   shopPosition `json:"s"`
+	ItemID uuid.UUID    `json:"i"`
+}
+
+func (o Offer) key() offerPosition {
+	return offerPosition{Rank: o.Rank, Shop: o.Shop.key(), ItemID: o.Item.ID}
+}
+
+func (a offerPosition) compare(b offerPosition) int {
+	return cmp.Or(cmp.Compare(a.Rank, b.Rank), a.Shop.compare(b.Shop), compareID(a.ItemID, b.ItemID))
+}
+
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1 // false sorts first
+	default:
+		return 1
+	}
+}
+
+func compareID(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) }

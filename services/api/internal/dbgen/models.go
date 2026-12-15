@@ -100,7 +100,7 @@ type Vendor struct {
 	DeliveryFeePaise       int32
 	FreeDeliveryAbovePaise *int32
 	CommissionBps          int32
-	RatingAvg              pgtype.Numeric
+	RatingAvg              *float64
 	RatingCount            int32
 	LogoKey                *string
 	ApprovedAt             *time.Time

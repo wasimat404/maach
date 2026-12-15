@@ -1,5 +1,7 @@
 // Package geo holds the geographic primitives shared by addresses, vendors and
-// orders: a point type that round-trips through PostGIS, and the launch area.
+// orders: a point type that round-trips through PostGIS, distance measured the
+// way PostGIS measures it, the grid that nearby-store results are cached on,
+// and the launch area.
 package geo
 
 import (
@@ -96,6 +98,9 @@ func (p *Point) Scan(src any) error {
 // neighbouring localities. That is deliberate for now: the box only needs to
 // keep out addresses that are plainly in another city.
 var LaunchArea = Bounds{MinLat: 22.40, MaxLat: 22.70, MinLng: 88.20, MaxLng: 88.55}
+
+// LaunchAreaName says where LaunchArea is, for messages shown to people.
+const LaunchAreaName = "Kolkata, Howrah, Salt Lake and New Town"
 
 // Bounds is a latitude/longitude bounding box.
 type Bounds struct {
