@@ -961,12 +961,12 @@ UPDATE orders
    SET status         = $1,
        payment_status = $2,
        decline_reason = coalesce($3, decline_reason),
-       accepted_at    = CASE WHEN $1::text = 'accepted'         THEN now() ELSE accepted_at END,
-       ready_at       = CASE WHEN $1::text = 'ready_for_pickup' THEN now() ELSE ready_at END,
-       picked_up_at   = CASE WHEN $1::text = 'out_for_delivery' THEN now() ELSE picked_up_at END,
-       delivered_at   = CASE WHEN $1::text = 'delivered'        THEN now() ELSE delivered_at END,
-       cancelled_at   = CASE WHEN $1::text = 'cancelled'        THEN now() ELSE cancelled_at END
- WHERE id = $4
+       accepted_at    = CASE WHEN $1::text = 'accepted'         THEN $4::timestamptz ELSE accepted_at END,
+       ready_at       = CASE WHEN $1::text = 'ready_for_pickup' THEN $4::timestamptz ELSE ready_at END,
+       picked_up_at   = CASE WHEN $1::text = 'out_for_delivery' THEN $4::timestamptz ELSE picked_up_at END,
+       delivered_at   = CASE WHEN $1::text = 'delivered'        THEN $4::timestamptz ELSE delivered_at END,
+       cancelled_at   = CASE WHEN $1::text = 'cancelled'        THEN $4::timestamptz ELSE cancelled_at END
+ WHERE id = $5
 RETURNING id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
 `
 
@@ -974,16 +974,20 @@ type SetOrderStatusParams struct {
 	Status        string
 	PaymentStatus string
 	DeclineReason *string
+	At            time.Time
 	ID            uuid.UUID
 }
 
-// Only orders.Transition calls this. Each timestamp is stamped the first time
-// its status is reached.
+// Only orders.Transition calls this. Each timestamp is stamped when its status
+// is reached, with the moment the service gives: the same clock that stamped
+// placed_at and that the ten-minute timeout is measured by, not the
+// database's, so that an order's times all come from one place.
 func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) (Order, error) {
 	row := q.db.QueryRow(ctx, setOrderStatus,
 		arg.Status,
 		arg.PaymentStatus,
 		arg.DeclineReason,
+		arg.At,
 		arg.ID,
 	)
 	var i Order

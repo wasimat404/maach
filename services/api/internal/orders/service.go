@@ -336,7 +336,7 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 			return ErrInvalidTransition
 		}
 
-		params := dbgen.SetOrderStatusParams{ID: orderID, Status: to, PaymentStatus: paymentAfter(current, to)}
+		params := dbgen.SetOrderStatusParams{ID: orderID, Status: to, PaymentStatus: paymentAfter(current, to), At: s.now()}
 		if to == StatusDeclined {
 			params.DeclineReason = note
 		}

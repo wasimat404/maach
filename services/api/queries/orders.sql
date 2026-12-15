@@ -96,17 +96,19 @@ SELECT * FROM orders WHERE id = @id;
 SELECT * FROM orders WHERE id = @id FOR UPDATE;
 
 -- name: SetOrderStatus :one
--- Only orders.Transition calls this. Each timestamp is stamped the first time
--- its status is reached.
+-- Only orders.Transition calls this. Each timestamp is stamped when its status
+-- is reached, with the moment the service gives: the same clock that stamped
+-- placed_at and that the ten-minute timeout is measured by, not the
+-- database's, so that an order's times all come from one place.
 UPDATE orders
    SET status         = @status,
        payment_status = @payment_status,
        decline_reason = coalesce(sqlc.narg('decline_reason'), decline_reason),
-       accepted_at    = CASE WHEN @status::text = 'accepted'         THEN now() ELSE accepted_at END,
-       ready_at       = CASE WHEN @status::text = 'ready_for_pickup' THEN now() ELSE ready_at END,
-       picked_up_at   = CASE WHEN @status::text = 'out_for_delivery' THEN now() ELSE picked_up_at END,
-       delivered_at   = CASE WHEN @status::text = 'delivered'        THEN now() ELSE delivered_at END,
-       cancelled_at   = CASE WHEN @status::text = 'cancelled'        THEN now() ELSE cancelled_at END
+       accepted_at    = CASE WHEN @status::text = 'accepted'         THEN @at::timestamptz ELSE accepted_at END,
+       ready_at       = CASE WHEN @status::text = 'ready_for_pickup' THEN @at::timestamptz ELSE ready_at END,
+       picked_up_at   = CASE WHEN @status::text = 'out_for_delivery' THEN @at::timestamptz ELSE picked_up_at END,
+       delivered_at   = CASE WHEN @status::text = 'delivered'        THEN @at::timestamptz ELSE delivered_at END,
+       cancelled_at   = CASE WHEN @status::text = 'cancelled'        THEN @at::timestamptz ELSE cancelled_at END
  WHERE id = @id
 RETURNING *;
 
