@@ -9,6 +9,8 @@ import (
 
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
+	"maach/services/api/internal/catalog"
+	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/vendors"
 )
@@ -21,6 +23,8 @@ type routerDeps struct {
 	tokens    *auth.Tokens
 	auth      *auth.Handler
 	vendors   *vendors.Handler
+	catalog   *catalog.Handler
+	inventory *inventory.Handler
 	admin     *admin.Handler
 }
 
@@ -50,6 +54,11 @@ func newRouter(d routerDeps) http.Handler {
 		}))
 		r.Mount("/auth", d.auth.Routes())
 
+		// The catalogue is public: customers browse it signed out, and the
+		// responses are cacheable by the CDN.
+		r.Get("/fish", d.catalog.ListFish)
+		r.Get("/cut-types", d.catalog.ListCutTypes)
+
 		r.Route("/vendor", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleVendor))
 			r.Post("/register", d.vendors.Register)
@@ -59,11 +68,19 @@ func newRouter(d routerDeps) http.Handler {
 				r.Get("/profile", d.vendors.Profile)
 				r.Post("/documents/presign", d.vendors.PresignDocument)
 				r.Post("/documents", d.vendors.AttachDocument)
+
+				// Running a store, as opposed to registering one, needs approval.
+				r.Group(func(r chi.Router) {
+					r.Use(vendors.RequireApproved)
+					r.Patch("/profile", d.vendors.UpdateProfile)
+					r.Mount("/items", d.inventory.Routes())
+				})
 			})
 		})
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens), auth.RequireRole(auth.RoleAdmin))
+			r.Mount("/fish", d.catalog.AdminRoutes())
 			r.Mount("/", d.admin.Routes())
 		})
 	})

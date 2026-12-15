@@ -14,6 +14,8 @@ import (
 
 	"maach/services/api/internal/admin"
 	"maach/services/api/internal/auth"
+	"maach/services/api/internal/catalog"
+	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/dbtest"
@@ -47,6 +49,8 @@ func probeRouter(checks map[string]httpx.Check) http.Handler {
 		tokens:    tokens,
 		auth:      auth.NewHandler(nil, zap.NewNop(), false, 0),
 		vendors:   vendors.NewHandler(nil, nil, zap.NewNop()),
+		catalog:   catalog.NewHandler(nil, zap.NewNop()),
+		inventory: inventory.NewHandler(nil, zap.NewNop()),
 		admin:     admin.NewHandler(nil, nil, zap.NewNop()),
 	})
 }
