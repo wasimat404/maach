@@ -51,5 +51,24 @@ export default function () {
     });
   }
 
+  // The storefront needs no seed data to answer: with no stores it says so.
+  const nearby = http.get(`${BASE_URL}/v1/vendors?lat=22.5177&lng=88.3653`);
+  check(nearby, {
+    "nearby responds 200": (r) => r.status === 200,
+    "nearby returns a list": (r) => Array.isArray(r.json("items")),
+  });
+  const offers = http.get(`${BASE_URL}/v1/search?q=ilish&lat=22.5177&lng=88.3653`);
+  check(offers, {
+    "storefront search responds 200": (r) => r.status === 200,
+    "storefront search returns a list": (r) => Array.isArray(r.json("items")),
+  });
+  // Delhi is a refusal, and must not be counted as a failed request.
+  const elsewhere = http.get(`${BASE_URL}/v1/vendors?lat=28.6139&lng=77.2090`, {
+    responseCallback: http.expectedStatuses(422),
+  });
+  check(elsewhere, {
+    "outside the service area is refused": (r) => r.status === 422 && r.json("error.code") === "outside_service_area",
+  });
+
   sleep(0.1);
 }

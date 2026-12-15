@@ -133,3 +133,7 @@ tokens: ## Regenerate packages/design-tokens/theme.css from tokens.json
 .PHONY: smoke
 smoke: ## k6 smoke test against a running API
 	$(K6) run load/smoke.js
+
+.PHONY: load-nearby
+load-nearby: ## k6: GET /v1/vendors at 500 rps, p95 under 150 ms (API must run with TRUSTED_PROXY_HOPS=1)
+	$(K6) run load/nearby.js
