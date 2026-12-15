@@ -11,7 +11,7 @@ func clearEnv(t *testing.T) {
 	for _, key := range []string{
 		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "DATABASE_READ_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
-		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT",
+		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT",
 	} {
 		t.Setenv(key, "")
 	}
@@ -154,4 +154,54 @@ func TestValidateWorker(t *testing.T) {
 	if err := (Config{}).ValidateWorker(); err == nil || !strings.Contains(err.Error(), "REDIS_URL") {
 		t.Errorf("a worker without Redis: %v, want an error naming REDIS_URL", err)
 	}
+}
+
+func TestWebPushSettings(t *testing.T) {
+	worker := func(key, subject string) error {
+		return Config{RedisURL: "redis://localhost:6379/0", VAPIDPrivateKey: key, VAPIDSubject: subject}.ValidateWorker()
+	}
+	if cfg := (Config{}); cfg.PushEnabled() {
+		t.Error("push is on with no key")
+	}
+	if cfg := (Config{VAPIDPrivateKey: "k"}); !cfg.PushEnabled() {
+		t.Error("push is off with a key")
+	}
+
+	for _, subject := range []string{"mailto:ops@maach.example", "https://maach.example/contact"} {
+		if err := worker("k", subject); err != nil {
+			t.Errorf("subject %q rejected: %v", subject, err)
+		}
+	}
+	for name, subject := range map[string]string{
+		"missing":             "",
+		"a bare address":      "ops@maach.example",
+		"mailto with no host": "mailto:ops",
+		"plain http":          "http://maach.example",
+		"https with no host":  "https://",
+	} {
+		if err := worker("k", subject); err == nil || !strings.Contains(err.Error(), "VAPID_SUBJECT") {
+			t.Errorf("a key with a subject that is %s: %v, want an error naming VAPID_SUBJECT", name, err)
+		}
+	}
+	// A subject alone is a half-finished setup, most likely a lost secret.
+	if err := worker("", "mailto:ops@maach.example"); err == nil || !strings.Contains(err.Error(), "VAPID_PRIVATE_KEY") {
+		t.Errorf("a subject without a key: %v, want an error naming VAPID_PRIVATE_KEY", err)
+	}
+
+	t.Run("the server checks them too, and reads them from the environment", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("DATABASE_URL", "postgres://x")
+		t.Setenv("VAPID_PRIVATE_KEY", "k")
+		t.Setenv("VAPID_SUBJECT", "ops@maach.example")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.VAPIDPrivateKey != "k" || cfg.VAPIDSubject != "ops@maach.example" {
+			t.Errorf("loaded %+v", cfg)
+		}
+		if err := cfg.ValidateServe(); err == nil || !strings.Contains(err.Error(), "VAPID_SUBJECT") {
+			t.Errorf("the server accepted a bad subject: %v", err)
+		}
+	})
 }

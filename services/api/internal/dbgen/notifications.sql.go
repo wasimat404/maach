@@ -23,6 +23,38 @@ func (q *Queries) CountUnreadNotifications(ctx context.Context, userID uuid.UUID
 	return column_1, err
 }
 
+const getNotificationWithAge = `-- name: GetNotificationWithAge :one
+SELECT n.id, n.user_id, n.kind, n.title, n.body, n.data, n.read_at, n.created_at, n.updated_at, EXTRACT(EPOCH FROM now() - n.created_at)::float8 AS age_seconds
+  FROM notifications n
+ WHERE n.id = $1
+`
+
+type GetNotificationWithAgeRow struct {
+	Notification Notification
+	AgeSeconds   float64
+}
+
+// For the push worker, which drops what is too old to be worth sending. The
+// age is measured by the database's clock, the one that stamped created_at,
+// so the answer does not depend on how a worker's own clock is set.
+func (q *Queries) GetNotificationWithAge(ctx context.Context, id uuid.UUID) (GetNotificationWithAgeRow, error) {
+	row := q.db.QueryRow(ctx, getNotificationWithAge, id)
+	var i GetNotificationWithAgeRow
+	err := row.Scan(
+		&i.Notification.ID,
+		&i.Notification.UserID,
+		&i.Notification.Kind,
+		&i.Notification.Title,
+		&i.Notification.Body,
+		&i.Notification.Data,
+		&i.Notification.ReadAt,
+		&i.Notification.CreatedAt,
+		&i.Notification.UpdatedAt,
+		&i.AgeSeconds,
+	)
+	return i, err
+}
+
 const listNotifications = `-- name: ListNotifications :many
 SELECT id, user_id, kind, title, body, data, read_at, created_at, updated_at
   FROM notifications

@@ -647,6 +647,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/push/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The key a browser subscribes to notifications with
+         * @description Public. A browser passes `public_key` to `PushManager.subscribe` as
+         *     `applicationServerKey`, then sends the subscription it gets to
+         *     `POST /v1/me/push-subscriptions`. An installation that has no Web Push
+         *     keys answers 404, and a client should then not offer notifications.
+         */
+        get: operations["getPushKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/push-subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Be notified on this browser
+         * @description Records a browser's push subscription for the caller. From then on
+         *     every notification written to their inbox is also sent to that browser,
+         *     for up to an hour after it was written.
+         *
+         *     Send it again whenever the app starts: it is how a browser says it is
+         *     still there. Sending a subscription that another account registered
+         *     moves it to the caller, which is what signing in on a shared browser
+         *     should do. A person is notified on their ten most recently confirmed
+         *     browsers.
+         *
+         *     The endpoint must belong to a push service this API knows: Google's,
+         *     Mozilla's, Microsoft's or Apple's.
+         *
+         *     What the browser's service worker receives, once decrypted, is the
+         *     notification as `GET /v1/me/notifications` serves it, without
+         *     `read_at`: `id`, `kind`, `title`, `body`, `data` and `created_at`.
+         */
+        post: operations["subscribeToPush"];
+        /**
+         * Stop being notified on a browser
+         * @description Forgets one of the caller's subscriptions. A subscription that is not
+         *     there, or is someone else's, is left alone and the answer is the same.
+         */
+        delete: operations["unsubscribeFromPush"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cart/price": {
         parameters: {
             query?: never;
@@ -1579,6 +1642,17 @@ export interface components {
                 min_order_grams: number;
             }[];
         };
+        /** @description What a browser's `PushSubscription.toJSON()` holds, without `expirationTime`. */
+        PushSubscription: {
+            /** Format: uri */
+            endpoint: string;
+            keys: {
+                /** @description The browser's P-256 public key, base64url. */
+                p256dh: string;
+                /** @description The browser's 16-byte authentication secret, base64url. */
+                auth: string;
+            };
+        };
         Notification: {
             /** Format: uuid */
             id: string;
@@ -1595,6 +1669,13 @@ export interface components {
             body: string;
             /** @description For order notifications, the order it is about. */
             data: {
+                /**
+                 * @description Which side of the order this notice was written for. Someone
+                 *     who owns a store and also buys has both kinds in one inbox; a
+                 *     client uses this to open the order on the right screen.
+                 * @enum {string}
+                 */
+                audience?: "customer" | "store";
                 /** Format: uuid */
                 order_id?: string;
                 order_number?: string;
@@ -3054,6 +3135,94 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getPushKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The installation's VAPID public key. */
+            200: {
+                headers: {
+                    /** @description The key may be kept for an hour. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description A P-256 point, uncompressed, in unpadded base64url. */
+                        public_key: string;
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    subscribeToPush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscription"];
+            };
+        };
+        responses: {
+            /** @description Subscribed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description `validation_failed` for a missing field, `push_endpoint_not_allowed`
+             *     for an endpoint that is not at a known push service, or
+             *     `push_keys_invalid` for keys a browser would not produce.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    unsubscribeFromPush: {
+        parameters: {
+            query: {
+                /** @description The subscription's endpoint URL. */
+                endpoint: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller is no longer notified there. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
         };
     };

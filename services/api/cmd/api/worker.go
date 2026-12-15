@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,13 +16,17 @@ import (
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/push"
 	"maach/services/api/internal/storefront"
 )
 
 // newOrders builds the order service. When an order puts an item on or off
 // sale, or a review moves a store's rating, the store's cached public page is
 // dropped so customers see it at once.
-func newOrders(pool *pgxpool.Pool, feed orders.Announcer, shops *storefront.Service, log *zap.Logger, now func() time.Time) *orders.Service {
+func newOrders(
+	pool *pgxpool.Pool, feed orders.Announcer, shops *storefront.Service,
+	notified func(context.Context, []uuid.UUID), log *zap.Logger, now func() time.Time,
+) *orders.Service {
 	queries := dbgen.New(pool)
 	pageChanged := func(ctx context.Context, vendorID uuid.UUID) {
 		// The order is committed; refreshing the page must not depend on the
@@ -34,7 +40,37 @@ func newOrders(pool *pgxpool.Pool, feed orders.Announcer, shops *storefront.Serv
 		}
 		shops.Forget(ctx, store.Slug)
 	}
-	return orders.NewService(pool, feed, pageChanged, log, now)
+	return orders.NewService(pool, feed, pageChanged, notified, log, now)
+}
+
+// noPush is what order steps call with their notifications when Web Push is
+// not set up. The notifications are in the inbox all the same.
+func noPush(context.Context, []uuid.UUID) {}
+
+// vapidKeys reads the installation's Web Push keys. It returns nil, and says
+// so in the log, when none are configured.
+func vapidKeys(cfg config.Config, log *zap.Logger) (*push.Keys, error) {
+	if !cfg.PushEnabled() {
+		log.Warn("web push is off: VAPID_PRIVATE_KEY is not set (see `api vapid-keys`)")
+		return nil, nil
+	}
+	keys, err := push.ParseKeys(cfg.VAPIDPrivateKey)
+	if err != nil {
+		return nil, fmt.Errorf("config: VAPID_PRIVATE_KEY: %w", err)
+	}
+	return &keys, nil
+}
+
+// printVAPIDKeys writes a new Web Push identity in the form the environment
+// takes it. An installation does this once: browsers subscribe against the
+// key, so replacing it silently ends every subscription there is.
+func printVAPIDKeys(w io.Writer) error {
+	keys, err := push.NewKeys()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "VAPID_PRIVATE_KEY=%s\n", keys.Private)
+	return err
 }
 
 const (
@@ -47,12 +83,14 @@ const (
 	sweepBatch = 100
 )
 
-// work runs the platform's background duties until ctx is done. There is one
-// so far: declining orders that a store has left unanswered for ten minutes,
-// which gives the fish back to the store's stock and tells the customer.
+// work runs the platform's background duties until ctx is done. There are
+// two. It declines orders that a store has left unanswered for ten minutes,
+// which gives the fish back to the store's stock and tells the customer. And
+// it sends notifications on to the browsers people have switched them on in.
 //
 // Any number of workers may run at once. Each order is decided under its own
-// row lock, so two workers that pick up the same order decline it once.
+// row lock, so two workers that pick up the same order decline it once, and
+// each push job is taken from the queue by one worker.
 func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err := cfg.ValidateWorker(); err != nil {
 		return err
@@ -72,7 +110,24 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	// streams and no storefront, so the hub is not run and the storefront gets
 	// the one pool there is.
 	shops := storefront.NewService(pool, catalog.NewService(pool), redis.NewCache(rdb, "", log), log)
-	svc := newOrders(pool, orders.NewHub(rdb, "", log), shops, log, time.Now)
+	pushKeys, err := vapidKeys(cfg, log)
+	if err != nil {
+		return err
+	}
+	notified := noPush
+	if pushKeys != nil {
+		queue := push.NewQueue(rdb, push.QueueName, log)
+		// The worker's own steps, the timeouts, produce notifications too.
+		notified = queue.Notified
+		sender := push.NewWorker(pool, rdb, push.WorkerOptions{
+			Keys: *pushKeys, Subject: cfg.VAPIDSubject, Queue: queue,
+		}, log)
+		if err := sender.Start(); err != nil {
+			return err
+		}
+		defer sender.Shutdown()
+	}
+	svc := newOrders(pool, orders.NewHub(rdb, "", log), shops, notified, log, time.Now)
 
 	log.Info("worker started", zap.Duration("sweep_every", sweepEvery))
 	tick := time.NewTicker(sweepEvery)

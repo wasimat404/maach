@@ -59,6 +59,7 @@ func TestOrderStepsFillTheInboxes(t *testing.T) {
 	}
 	first := store.Items[0]
 	var data struct {
+		Audience    string    `json:"audience"`
 		OrderID     uuid.UUID `json:"order_id"`
 		OrderNumber string    `json:"order_number"`
 		Status      string    `json:"status"`
@@ -67,7 +68,7 @@ func TestOrderStepsFillTheInboxes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if first.Kind != orders.NoticePlaced || first.Title != "New order "+o.Number || first.ReadAt != nil ||
-		data.OrderID != o.ID || data.OrderNumber != o.Number || data.Status != "placed" {
+		data.Audience != orders.AudienceStore || data.OrderID != o.ID || data.OrderNumber != o.Number || data.Status != "placed" {
 		t.Fatalf("the new-order notice: %+v %+v", first, data)
 	}
 

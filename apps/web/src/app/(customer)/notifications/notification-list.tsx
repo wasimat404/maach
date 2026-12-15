@@ -98,6 +98,10 @@ function NotificationList() {
             <ul className="mt-6 grid gap-card-gap">
               {listing.items.map((item) => {
                 const unread = item.read_at === null;
+                // A store owner's inbox also holds notices about orders placed
+                // with the store. Those are not theirs as a customer, and the
+                // order page here would not find them.
+                const orderId = item.data.audience === "customer" ? item.data.order_id : undefined;
                 const body = (
                   <Card className={cn(unread && "border-primary bg-primary-soft")}>
                     <div className="flex items-start justify-between gap-3">
@@ -112,9 +116,9 @@ function NotificationList() {
                 );
                 return (
                   <li key={item.id}>
-                    {item.data.order_id ? (
+                    {orderId ? (
                       <Link
-                        href={`/orders/${item.data.order_id}`}
+                        href={`/orders/${orderId}`}
                         className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {body}

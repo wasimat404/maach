@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { signOut } from "@/lib/api";
+import { signOut } from "@/lib/sign-out";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
 

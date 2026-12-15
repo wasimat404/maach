@@ -22,8 +22,18 @@ const (
 	NoticeCancelled      = "order_cancelled"
 )
 
+// Which side of an order a notice was written for.
+const (
+	AudienceCustomer = "customer"
+	AudienceStore    = "store"
+)
+
 // noticeData is what a client needs to open the order a notice is about.
 type noticeData struct {
+	// Audience says which of the client's screens shows this order: the
+	// customer's order page or the store's. One person can be both, a store
+	// owner who also buys, and their inbox holds both kinds.
+	Audience    string    `json:"audience"`
 	OrderID     uuid.UUID `json:"order_id"`
 	OrderNumber string    `json:"order_number"`
 	Status      string    `json:"status"`
@@ -40,10 +50,13 @@ type noticeData struct {
 // notification is a record of what someone was told, so it does not change if
 // the wording does later.
 func notices(order dbgen.Order, store dbgen.Vendor, to string, actor Actor, note *string) []dbgen.CreateNotificationsParams {
-	data, err := json.Marshal(noticeData{OrderID: order.ID, OrderNumber: order.Number, Status: to})
-	if err != nil {
-		// Unreachable: the struct holds an id and two strings.
-		panic(fmt.Sprintf("orders: notice data: %v", err))
+	data := func(audience string) []byte {
+		raw, err := json.Marshal(noticeData{Audience: audience, OrderID: order.ID, OrderNumber: order.Number, Status: to})
+		if err != nil {
+			// Unreachable: the struct holds an id and three strings.
+			panic(fmt.Sprintf("orders: notice data: %v", err))
+		}
+		return raw
 	}
 	reason := ""
 	if note != nil {
@@ -94,10 +107,10 @@ func notices(order dbgen.Order, store dbgen.Vendor, to string, actor Actor, note
 
 	var out []dbgen.CreateNotificationsParams
 	if forCustomer != nil {
-		out = append(out, forCustomer.to(order.CustomerID, data))
+		out = append(out, forCustomer.to(order.CustomerID, data(AudienceCustomer)))
 	}
 	if forStore != nil {
-		out = append(out, forStore.to(store.OwnerUserID, data))
+		out = append(out, forStore.to(store.OwnerUserID, data(AudienceStore)))
 	}
 	return out
 }
@@ -110,16 +123,23 @@ func (n notice) to(userID uuid.UUID, data []byte) dbgen.CreateNotificationsParam
 	return dbgen.CreateNotificationsParams{UserID: userID, Kind: n.kind, Title: n.title, Body: n.body, Data: data}
 }
 
-// notify writes the notices for a step inside the transaction that takes it.
-func notify(ctx context.Context, q *dbgen.Queries, rows []dbgen.CreateNotificationsParams) error {
+// notify writes the notices for a step inside the transaction that takes it,
+// and returns their ids for the caller to hand to Service.notified once that
+// transaction has committed.
+func notify(ctx context.Context, q *dbgen.Queries, rows []dbgen.CreateNotificationsParams) ([]uuid.UUID, error) {
 	if len(rows) == 0 {
-		return nil
+		return nil, nil
 	}
 	var err error
-	q.CreateNotifications(ctx, rows).Exec(func(_ int, rowErr error) {
-		if err == nil && rowErr != nil {
-			err = fmt.Errorf("orders: write notification: %w", rowErr)
+	ids := make([]uuid.UUID, 0, len(rows))
+	q.CreateNotifications(ctx, rows).QueryRow(func(_ int, id uuid.UUID, rowErr error) {
+		if rowErr != nil {
+			if err == nil {
+				err = fmt.Errorf("orders: write notification: %w", rowErr)
+			}
+			return
 		}
+		ids = append(ids, id)
 	})
-	return err
+	return ids, err
 }

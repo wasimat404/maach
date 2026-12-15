@@ -66,6 +66,13 @@ func TestWhoIsToldAboutEachStep(t *testing.T) {
 			if err := json.Unmarshal(n.Data, &data); err != nil || data.OrderID != order.ID || data.OrderNumber != order.Number || data.Status != s.to {
 				t.Errorf("%s by %s: data = %s (%v)", s.to, s.role, n.Data, err)
 			}
+			audience := AudienceCustomer
+			if n.UserID == store.OwnerUserID {
+				audience = AudienceStore
+			}
+			if data.Audience != audience {
+				t.Errorf("%s by %s: a notice for the %s is marked for the %s", s.to, s.role, audience, data.Audience)
+			}
 		}
 	}
 }

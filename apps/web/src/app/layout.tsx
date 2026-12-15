@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Bengali } from "next/font/google";
 
+import { PushKeeper } from "@/components/push-keeper";
+
 import "./globals.css";
 
 const inter = Inter({
@@ -33,7 +35,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${inter.variable} ${bengali.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <PushKeeper />
+      </body>
     </html>
   );
 }

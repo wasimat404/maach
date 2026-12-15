@@ -83,8 +83,11 @@ export function refreshSession(): Promise<void> {
   return refreshing;
 }
 
-/** Ends the session on the server and in this tab. */
-export async function signOut(): Promise<void> {
+/**
+ * Ends the session on the server and in this tab. Screens call signOut in
+ * lib/sign-out, which first does what needs the session to still be alive.
+ */
+export async function endSession(): Promise<void> {
   try {
     await api.POST("/v1/auth/logout");
   } finally {

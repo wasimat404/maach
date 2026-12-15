@@ -121,6 +121,17 @@ type OrderItem struct {
 	UpdatedAt              time.Time
 }
 
+type PushSubscription struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Endpoint  string
+	P256dh    string
+	Auth      string
+	UserAgent *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type Review struct {
 	ID         uuid.UUID
 	OrderID    uuid.UUID

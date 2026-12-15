@@ -53,14 +53,22 @@ type Service struct {
 	// its public page has changed: an order put an item on or off sale, or a
 	// review moved its rating.
 	pageChanged func(ctx context.Context, vendorID uuid.UUID)
-	log         *zap.Logger
-	now         func() time.Time
+	// notified is called with the ids of the notifications a step wrote, after
+	// the step has committed, so that they can be sent on to people's devices.
+	// The inbox already has them; this is only the nudge.
+	notified func(ctx context.Context, notificationIDs []uuid.UUID)
+	log      *zap.Logger
+	now      func() time.Time
 }
 
 // NewService returns a Service. now is the clock that decides whether a store
 // is open; tests set it.
-func NewService(pool *pgxpool.Pool, feed Announcer, pageChanged func(context.Context, uuid.UUID), log *zap.Logger, now func() time.Time) *Service {
-	return &Service{pool: pool, q: dbgen.New(pool), feed: feed, pageChanged: pageChanged, log: log, now: now}
+func NewService(
+	pool *pgxpool.Pool, feed Announcer,
+	pageChanged func(context.Context, uuid.UUID), notified func(context.Context, []uuid.UUID),
+	log *zap.Logger, now func() time.Time,
+) *Service {
+	return &Service{pool: pool, q: dbgen.New(pool), feed: feed, pageChanged: pageChanged, notified: notified, log: log, now: now}
 }
 
 // Quote prices a cart without ordering anything.
@@ -119,6 +127,7 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 	var (
 		order   dbgen.Order
 		soldOut bool
+		told    []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -172,7 +181,8 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 		}); err != nil {
 			return err
 		}
-		return notify(ctx, q, notices(order, quoted.Store, StatusPlaced, AsCustomer(customerID), nil))
+		told, err = notify(ctx, q, notices(order, quoted.Store, StatusPlaced, AsCustomer(customerID), nil))
+		return err
 	})
 
 	var pgErr *pgconn.PgError
@@ -193,6 +203,7 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 	}
 
 	s.feed.Announce(ctx, order.ID)
+	s.notified(ctx, told)
 	if soldOut {
 		s.pageChanged(ctx, order.VendorID)
 	}
@@ -317,6 +328,7 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 	var (
 		order    dbgen.Order
 		returned bool
+		told     []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -372,7 +384,8 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 		if err != nil {
 			return fmt.Errorf("load store for notices: %w", err)
 		}
-		return notify(ctx, q, notices(order, store, to, actor, note))
+		told, err = notify(ctx, q, notices(order, store, to, actor, note))
+		return err
 	})
 	if err != nil {
 		if isOurs(err) {
@@ -382,6 +395,7 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 	}
 
 	s.feed.Announce(ctx, orderID)
+	s.notified(ctx, told)
 	if returned {
 		s.pageChanged(ctx, order.VendorID)
 	}
