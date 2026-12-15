@@ -6,9 +6,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, Bell, ChevronRight, MapPin, Receipt, type LucideIcon } from "lucide-react";
 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
+import { PushSetting } from "@/components/push-setting";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { signOut } from "@/lib/api";
+import { signOut } from "@/lib/sign-out";
 import { useSession } from "@/lib/use-session";
 
 interface Row {
@@ -80,6 +81,7 @@ function AccountScreen() {
               </li>
             ))}
           </ul>
+          <PushSetting />
           <Button variant="secondary" fullWidth className="mt-6" onClick={leave}>
             Sign out
           </Button>
