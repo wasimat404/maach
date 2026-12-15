@@ -7,6 +7,7 @@ import { ArrowLeft, Check, Phone } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { InfoBanner } from "@/components/info-banner";
+import { OrderReview } from "@/components/order-review";
 import { statusLabel } from "@/components/order-status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -174,6 +175,7 @@ function OrderScreen({ id }: { id: string }) {
           order={page.order}
           error={error}
           onCancel={() => setConfirming(true)}
+          onReviewed={(order) => setPage({ status: "ready", order })}
         />
       ) : null}
 
@@ -195,7 +197,14 @@ function OrderScreen({ id }: { id: string }) {
   );
 }
 
-function Tracked({ order, error, onCancel }: { order: Order; error: string | null; onCancel: () => void }) {
+interface TrackedProps {
+  order: Order;
+  error: string | null;
+  onCancel: () => void;
+  onReviewed: (order: Order) => void;
+}
+
+function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
   const fellThrough = order.status === "declined" || order.status === "cancelled";
   const reached = STEPS.indexOf(order.status);
   // When each step was reached, from the order's history.
@@ -248,6 +257,8 @@ function Tracked({ order, error, onCancel }: { order: Order; error: string | nul
           ) : null}
         </Card>
       )}
+
+      {order.status === "delivered" ? <OrderReview order={order} onReviewed={onReviewed} /> : null}
 
       <Card className="mt-card-gap">
         <h2 className="font-heading text-text">What you ordered</h2>

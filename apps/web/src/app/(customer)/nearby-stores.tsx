@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Schemas } from "@maach/api-client";
 
-import { deliveryTerms, ShopStatus } from "@/components/shop-status";
+import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
@@ -120,8 +120,9 @@ function NearbyStores({ place }: { place: Place }) {
                   ) : null}
                 </div>
                 {shop.description ? <p className="mt-1 text-sm text-text-secondary">{shop.description}</p> : null}
-                <div className="mt-3">
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <ShopStatus shop={shop} />
+                  <ShopRating shop={shop} />
                 </div>
                 <p className="mt-2 text-sm text-text-secondary">{deliveryTerms(shop)}</p>
               </Card>
