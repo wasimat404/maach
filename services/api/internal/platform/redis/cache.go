@@ -16,15 +16,21 @@ import (
 // Cache stores JSON documents under string keys with an expiry. It is shared
 // by every API pod, so one pod's load of a popular key serves all of them.
 type Cache struct {
-	client *goredis.Client
-	log    *zap.Logger
+	client    *goredis.Client
+	namespace string
+	log       *zap.Logger
 	// loads collapses concurrent loads of one key within this pod into one.
 	loads singleflight.Group
 }
 
 // NewCache returns a cache using the given client.
-func NewCache(client *goredis.Client, log *zap.Logger) *Cache {
-	return &Cache{client: client, log: log}
+//
+// namespace is put in front of every key. Processes that share a Redis but not
+// a database must not read each other's entries, and a namespace each is how
+// they are kept apart: the test suite runs that way, one database per test.
+// A deployment with its own Redis passes the empty string.
+func NewCache(client *goredis.Client, namespace string, log *zap.Logger) *Cache {
+	return &Cache{client: client, namespace: namespace, log: log}
 }
 
 // loadTimeout bounds one load. It is the database statement timeout plus room
@@ -75,7 +81,7 @@ func Fetch[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, 
 // Get reads the document at key into dst. It reports false, with no error,
 // when the key is absent or has expired.
 func (c *Cache) Get(ctx context.Context, key string, dst any) (bool, error) {
-	raw, err := c.client.Get(ctx, key).Bytes()
+	raw, err := c.client.Get(ctx, c.namespace+key).Bytes()
 	if errors.Is(err, goredis.Nil) {
 		return false, nil
 	}
@@ -98,8 +104,8 @@ func (c *Cache) Set(ctx context.Context, key string, v any, ttl time.Duration) e
 	if err != nil {
 		return fmt.Errorf("cache: encode %s: %w", key, err)
 	}
-	ttl -= time.Duration(rand.Int64N(int64(ttl)/10 + 1))
-	if err := c.client.Set(ctx, key, raw, ttl).Err(); err != nil {
+	ttl -= time.Duration(rand.Int64N(int64(ttl)/10 + 1)) //nolint:gosec // spreading expiries, not keeping a secret
+	if err := c.client.Set(ctx, c.namespace+key, raw, ttl).Err(); err != nil {
 		return fmt.Errorf("cache: set %s: %w", key, err)
 	}
 	return nil
@@ -110,7 +116,11 @@ func (c *Cache) Delete(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	if err := c.client.Del(ctx, keys...).Err(); err != nil {
+	namespaced := make([]string, len(keys))
+	for i, key := range keys {
+		namespaced[i] = c.namespace + key
+	}
+	if err := c.client.Del(ctx, namespaced...).Err(); err != nil {
 		return fmt.Errorf("cache: delete: %w", err)
 	}
 	return nil

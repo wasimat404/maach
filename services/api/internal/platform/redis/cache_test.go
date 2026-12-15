@@ -24,7 +24,7 @@ type stall struct {
 func TestCacheGetSetDelete(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cache := redis.NewCache(dbtest.NewRedis(t), zap.NewNop())
+	cache := redis.NewCache(dbtest.NewRedis(t), "", zap.NewNop())
 	key := uniqueKey(t)
 
 	var got stall
@@ -53,7 +53,7 @@ func TestCacheExpiryIsJitteredButNeverLonger(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	client := dbtest.NewRedis(t)
-	cache := redis.NewCache(client, zap.NewNop())
+	cache := redis.NewCache(client, "", zap.NewNop())
 
 	const ttl = 30 * time.Second
 	seen := map[time.Duration]bool{}
@@ -80,7 +80,7 @@ func TestCacheExpiryIsJitteredButNeverLonger(t *testing.T) {
 func TestFetchLoadsOnceAndThenServesFromTheCache(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cache := redis.NewCache(dbtest.NewRedis(t), zap.NewNop())
+	cache := redis.NewCache(dbtest.NewRedis(t), "", zap.NewNop())
 	key := uniqueKey(t)
 
 	var loads atomic.Int32
@@ -114,7 +114,7 @@ func TestFetchLoadsOnceAndThenServesFromTheCache(t *testing.T) {
 func TestFetchCollapsesConcurrentMisses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cache := redis.NewCache(dbtest.NewRedis(t), zap.NewNop())
+	cache := redis.NewCache(dbtest.NewRedis(t), "", zap.NewNop())
 	key := uniqueKey(t)
 
 	const callers = 50
@@ -153,7 +153,7 @@ func TestFetchCollapsesConcurrentMisses(t *testing.T) {
 func TestFetchDoesNotCacheFailures(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cache := redis.NewCache(dbtest.NewRedis(t), zap.NewNop())
+	cache := redis.NewCache(dbtest.NewRedis(t), "", zap.NewNop())
 	key := uniqueKey(t)
 
 	boom := errors.New("database is away")
@@ -168,7 +168,7 @@ func TestFetchDoesNotCacheFailures(t *testing.T) {
 
 // One caller giving up must not fail the load for the others waiting on it.
 func TestFetchLoadOutlivesTheCallerThatStartedIt(t *testing.T) {
-	cache := redis.NewCache(dbtest.NewRedis(t), zap.NewNop())
+	cache := redis.NewCache(dbtest.NewRedis(t), "", zap.NewNop())
 	key := uniqueKey(t)
 
 	first, giveUp := context.WithCancel(context.Background())
@@ -206,7 +206,11 @@ func TestFetchLoadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	if err := <-secondDone; err != nil {
 		t.Fatalf("second caller: %v", err)
 	}
-	<-firstDone
+	// The caller that gave up still gets the value: the load it started
+	// finished, and nothing is gained by throwing the answer away.
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first caller: %v", err)
+	}
 }
 
 func TestFetchStillAnswersWhenRedisIsDown(t *testing.T) {
@@ -217,7 +221,7 @@ func TestFetchStillAnswersWhenRedisIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	core, logs := observer.New(zap.WarnLevel)
-	cache := redis.NewCache(client, zap.New(core))
+	cache := redis.NewCache(client, "", zap.New(core))
 	_ = client.Close() // every command now fails
 
 	got, err := redis.Fetch(ctx, cache, uniqueKey(t), time.Minute, func(context.Context) (int, error) { return 5, nil })
@@ -226,5 +230,32 @@ func TestFetchStillAnswersWhenRedisIsDown(t *testing.T) {
 	}
 	if logs.FilterMessage("cache read failed, loading instead").Len() != 1 || logs.FilterMessage("cache write failed").Len() != 1 {
 		t.Fatalf("expected one read warning and one write warning, got %v", logs.All())
+	}
+}
+
+func TestCacheNamespacesDoNotSeeEachOther(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client := dbtest.NewRedis(t)
+	key := uniqueKey(t)
+	one := redis.NewCache(client, "one:", zap.NewNop())
+	two := redis.NewCache(client, "two:", zap.NewNop())
+
+	if err := one.Set(ctx, key, "from one", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if found, err := two.Get(ctx, key, &got); found || err != nil {
+		t.Fatalf("namespace two read namespace one's entry: found=%v err=%v", found, err)
+	}
+	if err := two.Delete(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := one.Get(ctx, key, &got); !found || err != nil || got != "from one" {
+		t.Fatalf("namespace two deleted namespace one's entry: found=%v err=%v", found, err)
+	}
+	// The key really is stored under the namespace.
+	if n, err := client.Exists(ctx, "one:"+key).Result(); err != nil || n != 1 {
+		t.Fatalf("expected the entry at %q: exists=%d err=%v", "one:"+key, n, err)
 	}
 }
