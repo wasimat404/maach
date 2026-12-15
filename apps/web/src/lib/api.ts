@@ -113,6 +113,20 @@ api.use({
   },
 });
 
+/**
+ * Opens a long-lived GET that the typed client cannot model (the live order
+ * stream), with the same access token the client would send.
+ */
+export async function openStream(path: string, signal: AbortSignal): Promise<Response> {
+  if (access && Date.now() > access.expiresAt - REFRESH_MARGIN_MS) {
+    await refreshSession();
+  }
+  return fetch(apiUrl() + path, {
+    signal,
+    headers: { Accept: "text/event-stream", ...(access ? { Authorization: `Bearer ${access.token}` } : {}) },
+  });
+}
+
 export function subscribeToSession(listener: () => void): () => void {
   listeners.add(listener);
   // The first component to care about the session restores it from the cookie.
@@ -158,11 +172,29 @@ export function describeError(error: ApiError | undefined, response: Response | 
       return first ? `${first[0].replaceAll("_", " ")} ${first[1]}.` : "Some details are not valid.";
     }
     case "invalid_transition":
-      return "This store has changed since the list was loaded. Reload and try again.";
+      return "This has changed since the page was loaded. Reload and try again.";
     case "outside_service_area":
       return "MAACH does not deliver there yet. We serve Kolkata, Howrah, Salt Lake and New Town.";
     case "address_limit_reached":
       return "You have saved the most addresses an account can hold. Remove one to add another.";
+    case "store_closed":
+      return "This shop is not taking orders right now.";
+    case "below_minimum_order":
+      return "Your cart is below this shop's minimum order.";
+    case "outside_delivery_area":
+      return "This shop does not deliver to that address.";
+    case "address_not_found":
+      return "That address is no longer in your address book. Choose another.";
+    case "payment_method_unavailable":
+      return "This shop cannot take that kind of payment for this order.";
+    case "order_too_large":
+      return "An order can be worth at most ₹1,00,000. Remove something and try again.";
+    case "store_not_found":
+      return "This shop is no longer on MAACH.";
+    case "cart_invalid":
+      return "Some of the fish in your cart cannot be ordered as it is. See below.";
+    case "too_many_streams":
+      return "You are following several orders already. Close another tab to follow this one live.";
     case "slug_taken":
       return "Another fish already uses that link name. Choose a different one.";
     case "forbidden":
