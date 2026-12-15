@@ -159,6 +159,10 @@ export function describeError(error: ApiError | undefined, response: Response | 
     }
     case "invalid_transition":
       return "This store has changed since the list was loaded. Reload and try again.";
+    case "outside_service_area":
+      return "MAACH does not deliver there yet. We serve Kolkata, Howrah, Salt Lake and New Town.";
+    case "address_limit_reached":
+      return "You have saved the most addresses an account can hold. Remove one to add another.";
     case "slug_taken":
       return "Another fish already uses that link name. Choose a different one.";
     case "forbidden":
