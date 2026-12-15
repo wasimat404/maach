@@ -155,3 +155,63 @@ func TestAddLogFieldAppearsInAccessLog(t *testing.T) {
 	httpx.AddLogField(httptest.NewRequest(http.MethodGet, "/", nil).Context(), "user_id", "x")
 	_ = zap.NewNop()
 }
+
+type patchTarget struct {
+	Grade httpx.Nullable[string] `json:"grade" validate:"omitempty,max=5"`
+	Fee   httpx.Nullable[int32]  `json:"fee" validate:"omitempty,min=0"`
+	Cuts  []struct {
+		Code string `json:"code" validate:"required,oneof=whole fillet"`
+	} `json:"cuts" validate:"omitempty,dive"`
+}
+
+func bindPatch(t *testing.T, body string) (*httptest.ResponseRecorder, patchTarget, bool) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	var dst patchTarget
+	ok := httpx.Bind(rec, req, &dst)
+	return rec, dst, ok
+}
+
+func TestNullableTellsAbsentFromNull(t *testing.T) {
+	_, dst, ok := bindPatch(t, `{}`)
+	if !ok || dst.Grade.Set || dst.Fee.Set {
+		t.Fatalf("absent fields: ok=%v %+v", ok, dst)
+	}
+
+	_, dst, ok = bindPatch(t, `{"grade":null,"fee":null}`)
+	if !ok || !dst.Grade.Set || dst.Grade.Value != nil || !dst.Fee.Set || dst.Fee.Value != nil {
+		t.Fatalf("null fields: ok=%v %+v", ok, dst)
+	}
+
+	_, dst, ok = bindPatch(t, `{"grade":"A","fee":0}`)
+	if !ok || dst.Grade.Value == nil || *dst.Grade.Value != "A" || dst.Fee.Value == nil || *dst.Fee.Value != 0 {
+		t.Fatalf("given fields: ok=%v %+v", ok, dst)
+	}
+}
+
+func TestNullableValuesAreValidated(t *testing.T) {
+	rec, _, ok := bindPatch(t, `{"grade":"premium","fee":-1}`)
+	if ok {
+		t.Fatal("Bind accepted values that break the field rules")
+	}
+	fields := decode[httpx.ErrorBody](t, rec).Error.Fields
+	if !strings.Contains(fields["grade"], "maximum 5") || !strings.Contains(fields["fee"], "minimum 0") {
+		t.Fatalf("fields = %v", fields)
+	}
+
+	if rec, _, ok := bindPatch(t, `{"fee":"ten"}`); ok || rec.Code != http.StatusBadRequest {
+		t.Fatalf("a string for a number: ok=%v status=%d", ok, rec.Code)
+	}
+}
+
+func TestValidationErrorsNameNestedFieldsByPath(t *testing.T) {
+	rec, _, ok := bindPatch(t, `{"cuts":[{"code":"whole"},{"code":"minced"}]}`)
+	if ok {
+		t.Fatal("Bind accepted an unknown cut")
+	}
+	fields := decode[httpx.ErrorBody](t, rec).Error.Fields
+	if len(fields) != 1 || !strings.Contains(fields["cuts[1].code"], "whole, fillet") {
+		t.Fatalf("fields = %v", fields)
+	}
+}
