@@ -369,7 +369,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - The review form sits on the order page once the order is delivered and is replaced by the review once sent.
 - A shop shows its rating as a star, the average to one decimal place and the number of reviews, and shows nothing until it has a review.
 
-## M5, part two: Web Push (2026-12-15)
+## M5, part two: Web Push (merged 2026-12-15, PR #7)
 
 **What is sent**
 
@@ -410,3 +410,12 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - The switch is on the account page and is a button, shown only where it can work: not when the API sends no push, and with an explanation instead when the browser has no Web Push or the person has blocked notifications.
 - Nothing asks for permission until the person presses "Turn on". A prompt on page load is refused more often than not, and a refusal is permanent until the person digs into browser settings.
 - There is no web app manifest, so on an iPhone, where Safari allows push only to a site added to the Home Screen, alerts are unavailable. That comes with making the app installable.
+
+## M5, part three: Order history filters (2026-12-15)
+
+- "Order history with filters" is read as: any of the three order lists (the customer's, the store's, the admin's) can be narrowed to some statuses and to a range of days. History is then `status=delivered,declined,cancelled`; a store's active orders are the four statuses between accepted and delivered. No separate history endpoint: it would be the same list with a fixed filter.
+- `status` takes several statuses, separated by commas or as a repeated parameter. The contract declares the comma form; the generated TypeScript client writes arrays the repeated way, so the server reads both.
+- `from` and `to` are calendar days, both included, in Indian time like everything else a store or customer sees. They bound when the order was made (`created_at`), which is what the lists are sorted and paged by, so a filtered list pages the same way an unfiltered one does.
+- `to` earlier than `from`, a date that is not a date, or a status that is not one, is a 400 rather than an empty list: an empty history that is really a typing mistake would mislead.
+- The customer's list used to validate `status` and then ignore it. It honours it now.
+- No screen uses the day range yet. The store's history screen is one of the Figma exports that have not arrived, and the customer's order list is short enough not to need it.
