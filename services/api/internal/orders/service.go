@@ -49,17 +49,18 @@ type Service struct {
 	pool *pgxpool.Pool
 	q    *dbgen.Queries
 	feed Announcer
-	// stockChanged is called with a store's id after an order put one of its
-	// items on or off sale, so the store's public page can be refreshed.
-	stockChanged func(ctx context.Context, vendorID uuid.UUID)
-	log          *zap.Logger
-	now          func() time.Time
+	// pageChanged is called with a store's id after something customers see on
+	// its public page has changed: an order put an item on or off sale, or a
+	// review moved its rating.
+	pageChanged func(ctx context.Context, vendorID uuid.UUID)
+	log         *zap.Logger
+	now         func() time.Time
 }
 
 // NewService returns a Service. now is the clock that decides whether a store
 // is open; tests set it.
-func NewService(pool *pgxpool.Pool, feed Announcer, stockChanged func(context.Context, uuid.UUID), log *zap.Logger, now func() time.Time) *Service {
-	return &Service{pool: pool, q: dbgen.New(pool), feed: feed, stockChanged: stockChanged, log: log, now: now}
+func NewService(pool *pgxpool.Pool, feed Announcer, pageChanged func(context.Context, uuid.UUID), log *zap.Logger, now func() time.Time) *Service {
+	return &Service{pool: pool, q: dbgen.New(pool), feed: feed, pageChanged: pageChanged, log: log, now: now}
 }
 
 // Quote prices a cart without ordering anything.
@@ -191,7 +192,7 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 
 	s.feed.Announce(ctx, order.ID)
 	if soldOut {
-		s.stockChanged(ctx, order.VendorID)
+		s.pageChanged(ctx, order.VendorID)
 	}
 	detail, err := s.Get(ctx, order.ID)
 	return detail, true, err
@@ -225,7 +226,7 @@ func isOurs(err error) bool {
 	for _, known := range []error{
 		ErrStoreNotFound, ErrAddressNotFound, ErrOutsideDeliveryArea, ErrOrderTooLarge,
 		ErrStoreClosed, ErrBelowMinimum, ErrPaymentMethodUnavailable, ErrKeyReused,
-		ErrNotFound, ErrInvalidTransition,
+		ErrNotFound, ErrInvalidTransition, ErrNotDelivered, ErrAlreadyReviewed,
 	} {
 		if errors.Is(err, known) {
 			return true
@@ -374,7 +375,7 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 
 	s.feed.Announce(ctx, orderID)
 	if returned {
-		s.stockChanged(ctx, order.VendorID)
+		s.pageChanged(ctx, order.VendorID)
 	}
 	return s.Get(ctx, orderID)
 }
@@ -487,6 +488,13 @@ func (s *Service) summarise(ctx context.Context, orders []dbgen.Order) ([]Summar
 	}
 	for _, p := range parties {
 		out[position[p.OrderID]].Parties = p
+	}
+	reviews, err := s.q.ListReviewsForOrders(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("orders: list reviews: %w", err)
+	}
+	for i := range reviews {
+		out[position[reviews[i].OrderID]].Review = &reviews[i]
 	}
 	return out, nil
 }

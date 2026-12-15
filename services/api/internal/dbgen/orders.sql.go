@@ -137,6 +137,42 @@ func (q *Queries) CreateOrderEvent(ctx context.Context, arg CreateOrderEventPara
 	return i, err
 }
 
+const createReview = `-- name: CreateReview :one
+INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at
+`
+
+type CreateReviewParams struct {
+	OrderID    uuid.UUID
+	CustomerID uuid.UUID
+	VendorID   uuid.UUID
+	Rating     int16
+	Text       *string
+}
+
+func (q *Queries) CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error) {
+	row := q.db.QueryRow(ctx, createReview,
+		arg.OrderID,
+		arg.CustomerID,
+		arg.VendorID,
+		arg.Rating,
+		arg.Text,
+	)
+	var i Review
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Rating,
+		&i.Text,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getOrder = `-- name: GetOrder :one
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at FROM orders WHERE id = $1
 `
@@ -729,6 +765,39 @@ func (q *Queries) ListPartiesForOrders(ctx context.Context, orderIds []uuid.UUID
 	return items, nil
 }
 
+const listReviewsForOrders = `-- name: ListReviewsForOrders :many
+SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at FROM reviews WHERE order_id = ANY ($1::uuid[])
+`
+
+func (q *Queries) ListReviewsForOrders(ctx context.Context, orderIds []uuid.UUID) ([]Review, error) {
+	rows, err := q.db.Query(ctx, listReviewsForOrders, orderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Review{}
+	for rows.Next() {
+		var i Review
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.CustomerID,
+			&i.VendorID,
+			&i.Rating,
+			&i.Text,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockItemsForOrder = `-- name: LockItemsForOrder :many
 SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.names AS fish_names
   FROM vendor_items i
@@ -834,6 +903,34 @@ func (q *Queries) LockOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockVendorForRating = `-- name: LockVendorForRating :exec
+SELECT 1 FROM vendors WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Reviews of one store are written one at a time, so that each recomputes the
+// store's rating from every review before it. NO KEY UPDATE is the lock an
+// ordinary UPDATE of the row takes; unlike FOR UPDATE it does not hold up
+// orders being placed at the store, which only need the row to keep existing.
+func (q *Queries) LockVendorForRating(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockVendorForRating, id)
+	return err
+}
+
+const refreshVendorRating = `-- name: RefreshVendorRating :exec
+UPDATE vendors v
+   SET rating_avg = r.average, rating_count = r.reviews
+  FROM (SELECT round(avg(rating), 2) AS average, count(*)::integer AS reviews
+          FROM reviews WHERE vendor_id = $1) r
+ WHERE v.id = $1
+`
+
+// The store's rating is the mean of its reviews, to two places as the column
+// holds it. Recomputed from the reviews themselves, so it cannot drift.
+func (q *Queries) RefreshVendorRating(ctx context.Context, vendorID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, refreshVendorRating, vendorID)
+	return err
 }
 
 const returnStock = `-- name: ReturnStock :exec

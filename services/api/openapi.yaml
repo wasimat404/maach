@@ -1127,6 +1127,42 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
 
+  /v1/orders/{id}/review:
+    post:
+      tags: [orders]
+      operationId: reviewMyOrder
+      summary: Review a delivered order
+      description: |
+        One review per order, by the customer who placed it, once it has been
+        delivered. The store's `rating_avg` and `rating_count` take it into
+        account at once on its page; lists of stores may show the old figures
+        for up to half a minute.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewReview" }
+      responses:
+        "201":
+          description: The order, now carrying its review.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            The order cannot be reviewed: it has not been delivered
+            (`order_not_delivered`) or it has a review already
+            (`already_reviewed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /v1/orders/{id}/events:
     get:
       tags: [orders]
@@ -2394,6 +2430,28 @@ components:
         pincode: { type: string }
         location: { $ref: "#/components/schemas/Point" }
 
+    NewReview:
+      type: object
+      required: [rating]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Stars, one to five.
+        text:
+          type: string
+          maxLength: 1000
+          description: Optional words. Leading and trailing spaces are dropped.
+
+    Review:
+      type: object
+      required: [rating, text, created_at]
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        text: { type: [string, "null"], maxLength: 1000 }
+        created_at: { type: string, format: date-time }
+
     Order:
       type: object
       description: |
@@ -2404,7 +2462,7 @@ components:
         [id, number, store, customer_phone, status, payment_method, payment_status, subtotal_paise,
          cutting_paise, delivery_fee_paise, discount_paise, total_paise, address, customer_note,
          decline_reason, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at,
-         created_at, items]
+         created_at, items, review]
       properties:
         id: { type: string, format: uuid }
         number:
@@ -2444,6 +2502,11 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/OrderItem" }
+        review:
+          oneOf:
+            - $ref: "#/components/schemas/Review"
+            - type: "null"
+          description: What the customer thought of it, once they have said.
         events:
           type: array
           description: Oldest first. Present on a single order, absent in lists.

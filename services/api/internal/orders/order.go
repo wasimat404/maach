@@ -46,6 +46,8 @@ type Summary struct {
 	dbgen.Order
 	Items   []dbgen.ListOrderItemsRow
 	Parties dbgen.ListPartiesForOrdersRow
+	// Review is nil until the customer has reviewed the order.
+	Review *dbgen.Review
 }
 
 // Detail is a Summary with the order's history.
@@ -122,6 +124,7 @@ type Response struct {
 	CancelledAt      *time.Time      `json:"cancelled_at"`
 	CreatedAt        time.Time       `json:"created_at"`
 	Items            []ItemResponse  `json:"items"`
+	Review           *ReviewResponse `json:"review"`
 	Events           []EventResponse `json:"events,omitempty"`
 }
 
@@ -149,6 +152,9 @@ func NewResponse(s Summary) Response {
 			QuantityGrams: it.QuantityGrams, PricePerKgPaise: it.PricePerKgPaise,
 			CutSurchargePerKgPaise: it.CutSurchargePerKgPaise, LineTotalPaise: int64(it.LineTotalPaise),
 		}
+	}
+	if s.Review != nil {
+		res.Review = &ReviewResponse{Rating: s.Review.Rating, Text: s.Review.Text, CreatedAt: s.Review.CreatedAt}
 	}
 	return res
 }

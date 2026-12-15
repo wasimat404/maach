@@ -109,6 +109,17 @@ type OrderItem struct {
 	UpdatedAt              time.Time
 }
 
+type Review struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	CustomerID uuid.UUID
+	VendorID   uuid.UUID
+	Rating     int16
+	Text       *string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type Session struct {
 	ID               uuid.UUID
 	UserID           uuid.UUID

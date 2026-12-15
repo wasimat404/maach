@@ -167,3 +167,27 @@ SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone A
   JOIN vendors v ON v.id = o.vendor_id
   JOIN users u ON u.id = o.customer_id
  WHERE o.id = ANY (@order_ids::uuid[]);
+
+-- name: LockVendorForRating :exec
+-- Reviews of one store are written one at a time, so that each recomputes the
+-- store's rating from every review before it. NO KEY UPDATE is the lock an
+-- ordinary UPDATE of the row takes; unlike FOR UPDATE it does not hold up
+-- orders being placed at the store, which only need the row to keep existing.
+SELECT 1 FROM vendors WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: CreateReview :one
+INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
+VALUES (@order_id, @customer_id, @vendor_id, @rating, @text)
+RETURNING *;
+
+-- name: RefreshVendorRating :exec
+-- The store's rating is the mean of its reviews, to two places as the column
+-- holds it. Recomputed from the reviews themselves, so it cannot drift.
+UPDATE vendors v
+   SET rating_avg = r.average, rating_count = r.reviews
+  FROM (SELECT round(avg(rating), 2) AS average, count(*)::integer AS reviews
+          FROM reviews WHERE vendor_id = @vendor_id) r
+ WHERE v.id = @vendor_id;
+
+-- name: ListReviewsForOrders :many
+SELECT * FROM reviews WHERE order_id = ANY (@order_ids::uuid[]);

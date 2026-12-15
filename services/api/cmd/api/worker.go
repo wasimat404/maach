@@ -18,22 +18,23 @@ import (
 )
 
 // newOrders builds the order service. When an order puts an item on or off
-// sale, the store's cached public page is dropped so customers see it at once.
+// sale, or a review moves a store's rating, the store's cached public page is
+// dropped so customers see it at once.
 func newOrders(pool *pgxpool.Pool, feed orders.Announcer, shops *storefront.Service, log *zap.Logger, now func() time.Time) *orders.Service {
 	queries := dbgen.New(pool)
-	stockChanged := func(ctx context.Context, vendorID uuid.UUID) {
+	pageChanged := func(ctx context.Context, vendorID uuid.UUID) {
 		// The order is committed; refreshing the page must not depend on the
 		// request that made it still being alive.
 		ctx = context.WithoutCancel(ctx)
 		store, err := queries.GetVendorByID(ctx, vendorID)
 		if err != nil {
-			log.Warn("could not refresh a store's page after an order; it will expire by itself",
+			log.Warn("could not refresh a store's page; it will expire by itself",
 				zap.String("vendor_id", vendorID.String()), zap.Error(err))
 			return
 		}
 		shops.Forget(ctx, store.Slug)
 	}
-	return orders.NewService(pool, feed, stockChanged, log, now)
+	return orders.NewService(pool, feed, pageChanged, log, now)
 }
 
 const (
