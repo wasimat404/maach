@@ -1,0 +1,59 @@
+# Local development dependencies. `make dev` brings these up, migrates and runs the API.
+#
+# The two *_IMAGE variables exist because postgis/postgis:16-3.4 and mailhog/mailhog publish
+# amd64 images only. On a Linux arm64 host without emulation the Makefile swaps in multi-arch
+# equivalents (see docs/DECISIONS.md). Docker Desktop on Apple Silicon emulates amd64 and can
+# use the defaults.
+name: maach
+
+services:
+  postgres:
+    image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4}
+    environment:
+      POSTGRES_USER: maach
+      POSTGRES_PASSWORD: maach
+      POSTGRES_DB: maach
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U maach -d maach"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  localstack:
+    image: localstack/localstack:3.8
+    environment:
+      SERVICES: s3
+    ports:
+      - "127.0.0.1:${LOCALSTACK_PORT:-4566}:4566"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4566/_localstack/health >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  mailhog:
+    image: ${MAIL_IMAGE:-mailhog/mailhog:v1.0.1}
+    ports:
+      - "127.0.0.1:${SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAIL_UI_PORT:-8025}:8025"
+
+volumes:
+  pgdata:
+  redisdata:

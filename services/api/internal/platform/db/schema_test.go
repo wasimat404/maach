@@ -1,0 +1,313 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	checkViolation  = "23514"
+	uniqueViolation = "23505"
+	fkViolation     = "23503"
+)
+
+func wantPgError(t *testing.T, err error, code, what string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		t.Fatalf("%s: got err %v, want Postgres error %s", what, err, code)
+	}
+	if pgErr.Code != code {
+		t.Fatalf("%s: got Postgres error %s (%s), want %s", what, pgErr.Code, pgErr.Message, code)
+	}
+}
+
+func insertUser(ctx context.Context, t *testing.T, pool *pgxpool.Pool, phone, role string) string {
+	t.Helper()
+	var id string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO users (phone, role) VALUES ($1, $2) RETURNING id`, phone, role).Scan(&id); err != nil {
+		t.Fatalf("insert user %s: %v", phone, err)
+	}
+	return id
+}
+
+func TestUsersConstraints(t *testing.T) {
+	ctx := testContext(t)
+	pool := openMigrated(t)
+
+	id := insertUser(ctx, t, pool, "+919830012345", "customer")
+
+	t.Run("defaults", func(t *testing.T) {
+		var role, status, locale string
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO users (phone) VALUES ('+919830099999') RETURNING role, status, locale`).
+			Scan(&role, &status, &locale); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+		if role != "customer" || status != "active" || locale != "en" {
+			t.Fatalf("defaults = (%s, %s, %s), want (customer, active, en)", role, status, locale)
+		}
+	})
+
+	t.Run("phone must be an Indian E.164 mobile", func(t *testing.T) {
+		for _, phone := range []string{"9830012345", "+9198300123", "+915830012345", "+14155550100", "+91 9830012345"} {
+			_, err := pool.Exec(ctx, `INSERT INTO users (phone) VALUES ($1)`, phone)
+			wantPgError(t, err, checkViolation, "phone "+phone)
+		}
+	})
+
+	t.Run("phone, email and google_sub are unique", func(t *testing.T) {
+		_, err := pool.Exec(ctx, `INSERT INTO users (phone) VALUES ('+919830012345')`)
+		wantPgError(t, err, uniqueViolation, "duplicate phone")
+
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO users (google_sub, email) VALUES ('sub-1', 'a@example.com')`); err != nil {
+			t.Fatalf("insert google user: %v", err)
+		}
+		_, err = pool.Exec(ctx, `INSERT INTO users (google_sub, email) VALUES ('sub-1', 'b@example.com')`)
+		wantPgError(t, err, uniqueViolation, "duplicate google_sub")
+		_, err = pool.Exec(ctx, `INSERT INTO users (google_sub, email) VALUES ('sub-2', 'a@example.com')`)
+		wantPgError(t, err, uniqueViolation, "duplicate email")
+	})
+
+	t.Run("email is stored lowercase", func(t *testing.T) {
+		_, err := pool.Exec(ctx, `INSERT INTO users (google_sub, email) VALUES ('sub-3', 'Mixed@Example.com')`)
+		wantPgError(t, err, checkViolation, "mixed-case email")
+	})
+
+	t.Run("a user needs a phone or a google identity", func(t *testing.T) {
+		_, err := pool.Exec(ctx, `INSERT INTO users (name) VALUES ('nobody')`)
+		wantPgError(t, err, checkViolation, "no identity")
+	})
+
+	t.Run("role and status are closed sets", func(t *testing.T) {
+		_, err := pool.Exec(ctx, `INSERT INTO users (phone, role) VALUES ('+919830011111', 'superuser')`)
+		wantPgError(t, err, checkViolation, "bad role")
+		_, err = pool.Exec(ctx, `INSERT INTO users (phone, status) VALUES ('+919830011112', 'banned')`)
+		wantPgError(t, err, checkViolation, "bad status")
+	})
+
+	t.Run("updated_at advances on update and created_at does not", func(t *testing.T) {
+		var created1, updated1, created2, updated2 time.Time
+		if err := pool.QueryRow(ctx, `SELECT created_at, updated_at FROM users WHERE id = $1`, id).
+			Scan(&created1, &updated1); err != nil {
+			t.Fatalf("select: %v", err)
+		}
+		if err := pool.QueryRow(ctx,
+			`UPDATE users SET name = 'Anita' WHERE id = $1 RETURNING created_at, updated_at`, id).
+			Scan(&created2, &updated2); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		if !created2.Equal(created1) {
+			t.Errorf("created_at changed: %v -> %v", created1, created2)
+		}
+		if !updated2.After(updated1) {
+			t.Errorf("updated_at did not advance: %v -> %v", updated1, updated2)
+		}
+	})
+}
+
+func TestSessionsConstraints(t *testing.T) {
+	ctx := testContext(t)
+	pool := openMigrated(t)
+	userID := insertUser(ctx, t, pool, "+919830012345", "customer")
+
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sessions (user_id, refresh_token_hash, ip, expires_at)
+		 VALUES ($1, 'hash-1', '203.0.113.9', now() + interval '30 days')`, userID); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+
+	_, err := pool.Exec(ctx,
+		`INSERT INTO sessions (user_id, refresh_token_hash, expires_at)
+		 VALUES ($1, 'hash-1', now() + interval '30 days')`, userID)
+	wantPgError(t, err, uniqueViolation, "duplicate refresh token hash")
+
+	_, err = pool.Exec(ctx,
+		`INSERT INTO sessions (user_id, refresh_token_hash, expires_at)
+		 VALUES (gen_random_uuid(), 'hash-2', now() + interval '30 days')`)
+	wantPgError(t, err, fkViolation, "session for unknown user")
+
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sessions`).Scan(&remaining); err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("sessions left after deleting the user: %d", remaining)
+	}
+}
+
+const insertAddress = `
+INSERT INTO addresses (user_id, label, line1, city, pincode, location, is_default)
+VALUES ($1, 'Home', '12 Lake Road', 'Kolkata', $2, ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography, $5)
+RETURNING id`
+
+func TestAddressesConstraints(t *testing.T) {
+	ctx := testContext(t)
+	pool := openMigrated(t)
+	userID := insertUser(ctx, t, pool, "+919830012345", "customer")
+
+	var firstDefault string
+	if err := pool.QueryRow(ctx, insertAddress, userID, "700029", 88.3639, 22.5126, true).Scan(&firstDefault); err != nil {
+		t.Fatalf("insert default address: %v", err)
+	}
+
+	t.Run("pincode is six digits and does not start with zero", func(t *testing.T) {
+		for _, pin := range []string{"70002", "7000291", "070002", "70002A"} {
+			_, err := pool.Exec(ctx, insertAddress, userID, pin, 88.36, 22.51, false)
+			wantPgError(t, err, checkViolation, "pincode "+pin)
+		}
+	})
+
+	t.Run("location is required", func(t *testing.T) {
+		_, err := pool.Exec(ctx,
+			`INSERT INTO addresses (user_id, label, line1, city, pincode) VALUES ($1, 'Work', 'x', 'Kolkata', '700001')`, userID)
+		wantPgError(t, err, "23502", "null location")
+	})
+
+	t.Run("one live default per user", func(t *testing.T) {
+		_, err := pool.Exec(ctx, insertAddress, userID, "700019", 88.3653, 22.5354, true)
+		wantPgError(t, err, uniqueViolation, "second default")
+
+		if _, err := pool.Exec(ctx, insertAddress, userID, "700019", 88.3653, 22.5354, false); err != nil {
+			t.Fatalf("non-default address should be allowed: %v", err)
+		}
+
+		// Soft-deleting the default frees the slot.
+		if _, err := pool.Exec(ctx, `UPDATE addresses SET deleted_at = now() WHERE id = $1`, firstDefault); err != nil {
+			t.Fatalf("soft delete: %v", err)
+		}
+		if _, err := pool.Exec(ctx, insertAddress, userID, "700019", 88.3653, 22.5354, true); err != nil {
+			t.Fatalf("new default after soft delete should be allowed: %v", err)
+		}
+	})
+}
+
+const insertVendor = `
+INSERT INTO vendors (owner_user_id, name, slug, phone, line1, city, pincode, location, delivery_radius_m)
+VALUES ($1, 'Gariahat Fish Stall', $2, '+919830055555', 'Gariahat Market', 'Kolkata', '700019',
+        ST_SetSRID(ST_MakePoint(88.3653, 22.5177), 4326)::geography, $3)
+RETURNING id`
+
+func TestVendorsConstraints(t *testing.T) {
+	ctx := testContext(t)
+	pool := openMigrated(t)
+	ownerID := insertUser(ctx, t, pool, "+919830012345", "vendor")
+
+	var vendorID string
+	if err := pool.QueryRow(ctx, insertVendor, ownerID, "gariahat-fish-stall", 5000).Scan(&vendorID); err != nil {
+		t.Fatalf("insert vendor: %v", err)
+	}
+
+	t.Run("defaults match the handoff", func(t *testing.T) {
+		var (
+			status                              string
+			accepting, vacation, cod            bool
+			radius, minOrder, fee, bps, ratings int
+			freeAbove                           *int
+			ratingAvg                           *float64
+		)
+		if err := pool.QueryRow(ctx, `
+			SELECT status, accepting_orders, vacation_mode, cod_enabled, delivery_radius_m,
+			       min_order_paise, delivery_fee_paise, commission_bps, rating_count,
+			       free_delivery_above_paise, rating_avg::float8
+			  FROM vendors WHERE id = $1`, vendorID).
+			Scan(&status, &accepting, &vacation, &cod, &radius, &minOrder, &fee, &bps, &ratings, &freeAbove, &ratingAvg); err != nil {
+			t.Fatalf("select: %v", err)
+		}
+		if status != "draft" || accepting || vacation || !cod {
+			t.Errorf("status/flags = (%s, accepting=%v, vacation=%v, cod=%v), want (draft, false, false, true)", status, accepting, vacation, cod)
+		}
+		if radius != 5000 || minOrder != 0 || fee != 0 || bps != 1000 || ratings != 0 {
+			t.Errorf("numbers = (radius=%d, min=%d, fee=%d, bps=%d, ratings=%d), want (5000, 0, 0, 1000, 0)", radius, minOrder, fee, bps, ratings)
+		}
+		if freeAbove != nil || ratingAvg != nil {
+			t.Errorf("free_delivery_above_paise and rating_avg should start NULL")
+		}
+	})
+
+	t.Run("one store per owner", func(t *testing.T) {
+		_, err := pool.Exec(ctx, insertVendor, ownerID, "second-stall", 5000)
+		wantPgError(t, err, uniqueViolation, "second vendor for the same owner")
+	})
+
+	other := insertUser(ctx, t, pool, "+919830012346", "vendor")
+
+	t.Run("slug is unique and url-safe", func(t *testing.T) {
+		_, err := pool.Exec(ctx, insertVendor, other, "gariahat-fish-stall", 5000)
+		wantPgError(t, err, uniqueViolation, "duplicate slug")
+		for _, slug := range []string{"Gariahat", "has space", "trailing-", "-leading", "double--dash", ""} {
+			_, err := pool.Exec(ctx, insertVendor, other, slug, 5000)
+			wantPgError(t, err, checkViolation, "slug "+slug)
+		}
+	})
+
+	t.Run("delivery radius is bounded", func(t *testing.T) {
+		for _, radius := range []int{0, -1, 50001} {
+			_, err := pool.Exec(ctx, insertVendor, other, "bounded-radius", radius)
+			wantPgError(t, err, checkViolation, "radius")
+		}
+	})
+
+	t.Run("status, money and commission are constrained", func(t *testing.T) {
+		for _, set := range []string{
+			`status = 'live'`,
+			`min_order_paise = -1`,
+			`delivery_fee_paise = -1`,
+			`free_delivery_above_paise = -1`,
+			`commission_bps = 10001`,
+			`commission_bps = -1`,
+			`rating_avg = 5.5`,
+			`rating_count = -1`,
+		} {
+			_, err := pool.Exec(ctx, `UPDATE vendors SET `+set+` WHERE id = $1`, vendorID)
+			wantPgError(t, err, checkViolation, set)
+		}
+	})
+
+	t.Run("an owner with a store cannot be deleted", func(t *testing.T) {
+		_, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, ownerID)
+		wantPgError(t, err, fkViolation, "delete owner")
+	})
+
+	// The core eligibility rule from handoff section 1, exercised on the real
+	// schema: an address is covered when it lies within the vendor's own radius.
+	t.Run("delivery circle covers near addresses only", func(t *testing.T) {
+		customer := insertUser(ctx, t, pool, "+919830012347", "customer")
+		var near, far string
+		// Ballygunge Phari, about 1.4 km from the stall.
+		if err := pool.QueryRow(ctx, insertAddress, customer, "700019", 88.3653, 22.5300, false).Scan(&near); err != nil {
+			t.Fatalf("insert near address: %v", err)
+		}
+		// Salt Lake Sector V, about 9 km away.
+		if err := pool.QueryRow(ctx, insertAddress, customer, "700091", 88.4337, 22.5760, false).Scan(&far); err != nil {
+			t.Fatalf("insert far address: %v", err)
+		}
+
+		covered := func(addressID string) bool {
+			var ok bool
+			if err := pool.QueryRow(ctx, `
+				SELECT ST_DWithin(v.location, a.location, v.delivery_radius_m)
+				  FROM vendors v, addresses a
+				 WHERE v.id = $1 AND a.id = $2`, vendorID, addressID).Scan(&ok); err != nil {
+				t.Fatalf("coverage query: %v", err)
+			}
+			return ok
+		}
+		if !covered(near) {
+			t.Error("address 1.4 km away should be inside a 5 km delivery circle")
+		}
+		if covered(far) {
+			t.Error("address 9 km away should be outside a 5 km delivery circle")
+		}
+	})
+}

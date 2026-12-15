@@ -1,0 +1,97 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+# Container runtime: docker if present, otherwise podman (needs a compose provider).
+COMPOSE ?= $(shell if command -v docker >/dev/null 2>&1; then echo "docker compose"; else echo "podman compose"; fi)
+
+# postgis/postgis:16-3.4 and mailhog/mailhog are amd64-only. On Linux arm64 there is
+# no emulation layer, so use multi-arch equivalents (see docs/DECISIONS.md).
+ifeq ($(shell uname -sm),Linux aarch64)
+export POSTGIS_IMAGE ?= imresamu/postgis:16-3.4
+export MAIL_IMAGE ?= axllent/mailpit:v1.35
+endif
+
+# Local development defaults. These match docker-compose.yml and are not secrets.
+export MAACH_ENV ?= development
+export HTTP_ADDR ?= :8080
+export DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
+export REDIS_URL ?= redis://localhost:6379/0
+# Integration tests create and drop their own databases on this server and use a
+# separate Redis database index.
+export TEST_DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
+export TEST_REDIS_URL ?= redis://localhost:6379/15
+
+API_DIR := services/api
+K6 ?= k6
+
+.PHONY: help
+help: ## List targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
+
+# --- local stack -------------------------------------------------------------
+
+.PHONY: up
+up: ## Start Postgres, Redis, LocalStack and the mail catcher, then migrate
+	$(COMPOSE) up -d
+	COMPOSE="$(COMPOSE)" ./scripts/wait-for-stack.sh
+	$(MAKE) migrate
+
+.PHONY: down
+down: ## Stop the local stack (data volumes are kept)
+	$(COMPOSE) down
+
+.PHONY: dev
+dev: up ## Start the local stack, migrate, and run the API on :8080
+	cd $(API_DIR) && go run ./cmd/api
+
+.PHONY: web
+web: ## Run the Next.js app on :3000
+	pnpm --filter @maach/web dev
+
+# --- database ----------------------------------------------------------------
+
+.PHONY: migrate
+migrate: ## Apply pending migrations
+	cd $(API_DIR) && go run ./cmd/api migrate up
+
+.PHONY: migrate-down
+migrate-down: ## Roll back the most recent migration
+	cd $(API_DIR) && go run ./cmd/api migrate down
+
+.PHONY: migrate-status
+migrate-status: ## Show applied and pending migrations
+	cd $(API_DIR) && go run ./cmd/api migrate status
+
+# --- checks ------------------------------------------------------------------
+
+.PHONY: test
+test: test-api ## Run every test suite
+
+.PHONY: test-api
+test-api: ## Go tests against the real Postgres and Redis (run `make up` first)
+	cd $(API_DIR) && go test -race -count=1 ./...
+
+.PHONY: test-api-short
+test-api-short: ## Go unit tests only, no services needed
+	cd $(API_DIR) && go test -race -count=1 -short ./...
+
+.PHONY: lint
+lint: lint-api lint-web ## Lint everything
+
+.PHONY: lint-api
+lint-api: ## go vet + golangci-lint
+	cd $(API_DIR) && go vet ./... && golangci-lint run
+
+.PHONY: lint-web
+lint-web: ## Token drift check, ESLint and TypeScript
+	pnpm --filter @maach/design-tokens check
+	pnpm --filter @maach/web lint
+	pnpm --filter @maach/web typecheck
+
+.PHONY: tokens
+tokens: ## Regenerate packages/design-tokens/theme.css from tokens.json
+	pnpm --filter @maach/design-tokens build
+
+.PHONY: smoke
+smoke: ## k6 smoke test against a running API
+	$(K6) run load/smoke.js

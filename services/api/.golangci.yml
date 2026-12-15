@@ -1,0 +1,34 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - noctx
+    - sqlclosecheck
+    - unconvert
+    - unparam
+  exclusions:
+    rules:
+      # Tests build SQL from fixed fragments, connect to throwaway databases and
+      # drive handlers with httptest requests that need no caller context.
+      - path: _test\.go
+        linters:
+          - gosec
+          - noctx
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - maach/services/api

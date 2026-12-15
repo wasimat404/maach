@@ -1,0 +1,114 @@
+package httpx
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"regexp"
+	"runtime/debug"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"go.uber.org/zap"
+)
+
+// RequestIDHeader is read from the incoming request and always set on the response.
+const RequestIDHeader = "X-Request-Id"
+
+type requestIDKey struct{}
+
+// inboundRequestID accepts ids minted by our own edge (load balancer, web app).
+// Anything else is replaced so that a caller cannot inject arbitrary text into logs.
+var inboundRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{8,64}$`)
+
+// RequestID attaches a request id to the context and the response.
+func RequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get(RequestIDHeader)
+		if !inboundRequestID.MatchString(id) {
+			id = newRequestID()
+		}
+		w.Header().Set(RequestIDHeader, id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+	})
+}
+
+// RequestIDFrom returns the request id stored by RequestID, or "" outside a request.
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
+func newRequestID() string {
+	var b [16]byte
+	// crypto/rand.Read does not fail on supported platforms (it aborts the process instead).
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// AccessLog writes one structured line per request. It logs the matched route
+// pattern rather than the raw URL so that path and query values (phone numbers,
+// coordinates) never reach the logs.
+func AccessLog(log *zap.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+
+			next.ServeHTTP(ww, r)
+
+			status := ww.Status()
+			if status == 0 {
+				status = http.StatusOK
+			}
+			route := chi.RouteContext(r.Context()).RoutePattern()
+			if route == "" {
+				route = "unmatched"
+			}
+			fields := []zap.Field{
+				zap.String("request_id", RequestIDFrom(r.Context())),
+				zap.String("method", r.Method),
+				zap.String("route", route),
+				zap.Int("status", status),
+				zap.Int("bytes", ww.BytesWritten()),
+				zap.Duration("duration", time.Since(start)),
+			}
+			switch {
+			case status >= 500:
+				log.Error("http request", fields...)
+			case route == "/healthz" || route == "/readyz":
+				log.Debug("http request", fields...)
+			default:
+				log.Info("http request", fields...)
+			}
+		})
+	}
+}
+
+// Recover turns a handler panic into a logged 500 with the standard envelope.
+func Recover(log *zap.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				rec := recover()
+				if rec == nil {
+					return
+				}
+				// net/http's own sentinel for "abort this response quietly"; pass it through.
+				if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(rec)
+				}
+				log.Error("handler panic",
+					zap.String("request_id", RequestIDFrom(r.Context())),
+					zap.Any("panic", rec),
+					zap.ByteString("stack", debug.Stack()),
+				)
+				WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
