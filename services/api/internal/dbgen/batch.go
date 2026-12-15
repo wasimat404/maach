@@ -18,9 +18,10 @@ var (
 	ErrBatchAlreadyClosed = errors.New("batch already closed")
 )
 
-const createNotifications = `-- name: CreateNotifications :batchexec
+const createNotifications = `-- name: CreateNotifications :batchone
 INSERT INTO notifications (user_id, kind, title, body, data)
 VALUES ($1, $2, $3, $4, $5)
+RETURNING id
 `
 
 type CreateNotificationsBatchResults struct {
@@ -37,7 +38,8 @@ type CreateNotificationsParams struct {
 	Data   []byte
 }
 
-// One statement per recipient, sent together.
+// One statement per recipient, sent together. The ids go to the push queue
+// once the transaction has committed.
 func (q *Queries) CreateNotifications(ctx context.Context, arg []CreateNotificationsParams) *CreateNotificationsBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
@@ -54,18 +56,20 @@ func (q *Queries) CreateNotifications(ctx context.Context, arg []CreateNotificat
 	return &CreateNotificationsBatchResults{br, len(arg), false}
 }
 
-func (b *CreateNotificationsBatchResults) Exec(f func(int, error)) {
+func (b *CreateNotificationsBatchResults) QueryRow(f func(int, uuid.UUID, error)) {
 	defer b.br.Close()
 	for t := 0; t < b.tot; t++ {
+		var id uuid.UUID
 		if b.closed {
 			if f != nil {
-				f(t, ErrBatchAlreadyClosed)
+				f(t, id, ErrBatchAlreadyClosed)
 			}
 			continue
 		}
-		_, err := b.br.Exec()
+		row := b.br.QueryRow()
+		err := row.Scan(&id)
 		if f != nil {
-			f(t, err)
+			f(t, id, err)
 		}
 	}
 }

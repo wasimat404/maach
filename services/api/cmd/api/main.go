@@ -32,6 +32,7 @@ import (
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
 	"maach/services/api/internal/platform/storage"
+	"maach/services/api/internal/push"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -46,6 +47,10 @@ func main() {
 }
 
 func run(args []string) error {
+	// Making keys needs no configuration; it is how part of it comes to exist.
+	if len(args) == 1 && args[0] == "vapid-keys" {
+		return printVAPIDKeys(os.Stdout)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -71,7 +76,7 @@ func run(args []string) error {
 	case args[0] == "worker":
 		return work(ctx, cfg, log)
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | vapid-keys])", args[0])
 	}
 }
 
@@ -130,7 +135,16 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	// the server shut down without waiting on them.
 	hub := orders.NewHub(rdb, "", log)
 	go hub.Run(ctx)
-	ordersSvc := newOrders(pool, hub, storefrontSvc, log, time.Now)
+	pushKeys, err := vapidKeys(cfg, log)
+	if err != nil {
+		return err
+	}
+	notified, pushHandler := noPush, (*push.Handler)(nil)
+	if pushKeys != nil {
+		notified = push.NewQueue(rdb, push.QueueName, log).Notified
+		pushHandler = push.NewHandler(push.NewSubscriptions(pool, *pushKeys, nil), log)
+	}
+	ordersSvc := newOrders(pool, hub, storefrontSvc, notified, log, time.Now)
 
 	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
@@ -154,6 +168,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
 		inbox:        notifications.NewHandler(notifications.NewService(pool, time.Now), log),
+		push:         pushHandler,
 		catalog:      catalog.NewHandler(browseCatalog, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, time.Now),

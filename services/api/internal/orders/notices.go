@@ -123,16 +123,23 @@ func (n notice) to(userID uuid.UUID, data []byte) dbgen.CreateNotificationsParam
 	return dbgen.CreateNotificationsParams{UserID: userID, Kind: n.kind, Title: n.title, Body: n.body, Data: data}
 }
 
-// notify writes the notices for a step inside the transaction that takes it.
-func notify(ctx context.Context, q *dbgen.Queries, rows []dbgen.CreateNotificationsParams) error {
+// notify writes the notices for a step inside the transaction that takes it,
+// and returns their ids for the caller to hand to Service.notified once that
+// transaction has committed.
+func notify(ctx context.Context, q *dbgen.Queries, rows []dbgen.CreateNotificationsParams) ([]uuid.UUID, error) {
 	if len(rows) == 0 {
-		return nil
+		return nil, nil
 	}
 	var err error
-	q.CreateNotifications(ctx, rows).Exec(func(_ int, rowErr error) {
-		if err == nil && rowErr != nil {
-			err = fmt.Errorf("orders: write notification: %w", rowErr)
+	ids := make([]uuid.UUID, 0, len(rows))
+	q.CreateNotifications(ctx, rows).QueryRow(func(_ int, id uuid.UUID, rowErr error) {
+		if rowErr != nil {
+			if err == nil {
+				err = fmt.Errorf("orders: write notification: %w", rowErr)
+			}
+			return
 		}
+		ids = append(ids, id)
 	})
-	return err
+	return ids, err
 }

@@ -63,6 +63,35 @@ type Config struct {
 	KYCBucket string
 	// S3Endpoint overrides the S3 endpoint for LocalStack; empty means AWS.
 	S3Endpoint string
+
+	// VAPIDPrivateKey is this installation's Web Push identity; `api vapid-keys`
+	// makes one. Without it the API offers no push and the worker sends none.
+	VAPIDPrivateKey string
+	// VAPIDSubject is whom a push service may contact about what we send: a
+	// mailto: address or an https URL. Required with the key.
+	VAPIDSubject string
+}
+
+// PushEnabled reports whether Web Push is set up.
+func (c Config) PushEnabled() bool { return c.VAPIDPrivateKey != "" }
+
+// pushProblems checks the two Web Push settings against each other. The key
+// itself is parsed where it is used.
+func (c Config) pushProblems() []string {
+	switch {
+	case c.VAPIDPrivateKey == "" && c.VAPIDSubject == "":
+		return nil
+	case c.VAPIDPrivateKey == "":
+		return []string{"VAPID_SUBJECT is set but VAPID_PRIVATE_KEY is not"}
+	}
+	if u, err := url.Parse(c.VAPIDSubject); err == nil {
+		address := u.Scheme == "mailto" && strings.Contains(u.Opaque, "@")
+		site := u.Scheme == "https" && u.Host != ""
+		if address || site {
+			return nil
+		}
+	}
+	return []string{"VAPID_SUBJECT must be a mailto: address or an https URL when VAPID_PRIVATE_KEY is set"}
 }
 
 // Load reads configuration from environment variables and checks what every
@@ -90,6 +119,9 @@ func Load() (Config, error) {
 		AWSRegion:  getenv("AWS_REGION", "ap-south-1"),
 		KYCBucket:  os.Getenv("S3_KYC_BUCKET"),
 		S3Endpoint: strings.TrimRight(os.Getenv("S3_ENDPOINT"), "/"),
+
+		VAPIDPrivateKey: os.Getenv("VAPID_PRIVATE_KEY"),
+		VAPIDSubject:    os.Getenv("VAPID_SUBJECT"),
 	}
 
 	var problems []string
@@ -148,6 +180,7 @@ func (c Config) ValidateServe() error {
 	default:
 		problems = append(problems, fmt.Sprintf("SMS_PROVIDER must be %q or %q, got %q", SMSProviderMSG91, SMSProviderSMTP, c.SMSProvider))
 	}
+	problems = append(problems, c.pushProblems()...)
 	if len(problems) > 0 {
 		return errors.New("config: " + strings.Join(problems, "; "))
 	}
@@ -157,8 +190,13 @@ func (c Config) ValidateServe() error {
 // ValidateWorker checks the settings the background worker needs. It serves no
 // HTTP and signs nobody in, so it needs far less than the server does.
 func (c Config) ValidateWorker() error {
+	var problems []string
 	if c.RedisURL == "" {
-		return errors.New("config: REDIS_URL is required")
+		problems = append(problems, "REDIS_URL is required")
+	}
+	problems = append(problems, c.pushProblems()...)
+	if len(problems) > 0 {
+		return errors.New("config: " + strings.Join(problems, "; "))
 	}
 	return nil
 }

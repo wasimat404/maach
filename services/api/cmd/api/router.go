@@ -15,6 +15,7 @@ import (
 	"maach/services/api/internal/notifications"
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/httpx"
+	"maach/services/api/internal/push"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -29,6 +30,8 @@ type routerDeps struct {
 	vendors   *vendors.Handler
 	addresses *addresses.Handler
 	inbox     *notifications.Handler
+	// push is nil when Web Push is not set up; its routes are then absent.
+	push *push.Handler
 	// catalog serves the public catalogue from the browse pool; catalogAdmin
 	// edits it through the main one.
 	catalog      *catalog.Handler
@@ -79,6 +82,9 @@ func newRouter(d routerDeps) http.Handler {
 			r.Get("/vendors", d.storefront.Nearby)
 			r.Get("/vendors/{slug}", d.storefront.Shop)
 			r.Get("/search", d.storefront.Search)
+			if d.push != nil {
+				r.Get("/push/key", d.push.Key)
+			}
 		})
 
 		// What a signed-in person keeps for themselves, whatever their role.
@@ -86,6 +92,10 @@ func newRouter(d routerDeps) http.Handler {
 			r.Use(auth.Authenticate(d.tokens))
 			r.Mount("/addresses", d.addresses.Routes())
 			r.Mount("/notifications", d.inbox.Routes())
+			if d.push != nil {
+				r.Post("/push-subscriptions", d.push.Subscribe)
+				r.Delete("/push-subscriptions", d.push.Unsubscribe)
+			}
 		})
 
 		// Buying. Any signed-in account may: a store owner eats fish too.

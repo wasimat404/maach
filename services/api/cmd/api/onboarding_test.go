@@ -63,9 +63,12 @@ type app struct {
 	now    time.Time
 	hub    *orders.Hub
 	orders *orders.Service
+	push   *pushRig
 }
 
-func newApp(t *testing.T) *app {
+// newApp builds the API as the server does, against this test's own database.
+// change, if given, alters what the router is built from.
+func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 	t.Helper()
 	pool := dbtest.NewMigratedPool(t)
 	rdb := dbtest.NewRedis(t)
@@ -109,8 +112,9 @@ func newApp(t *testing.T) *app {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the order hub did not subscribe")
 	}
-	a.orders = newOrders(pool, a.hub, storefrontSvc, log, clock)
-	a.h = newRouter(routerDeps{
+	a.push = newPushRig(t, pool, rdb, log)
+	a.orders = newOrders(pool, a.hub, storefrontSvc, a.push.notified, log, clock)
+	deps := routerDeps{
 		log:          log,
 		webOrigin:    testOrigin,
 		tokens:       tokens,
@@ -118,13 +122,18 @@ func newApp(t *testing.T) *app {
 		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
 		inbox:        notifications.NewHandler(notifications.NewService(pool, clock), log),
+		push:         a.push.handler,
 		catalog:      catalog.NewHandler(catalogSvc, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, clock),
 		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
 		orders:       orders.NewHandler(a.orders, a.hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
-	})
+	}
+	for _, alter := range change {
+		alter(&deps)
+	}
+	a.h = newRouter(deps)
 	return a
 }
 
