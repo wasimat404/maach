@@ -20,7 +20,7 @@ and `make sqlc`.
 pnpm install
 make dev        # Postgres + Redis + LocalStack + mail catcher, migrations, API on :8080
 curl localhost:8080/healthz
-make worker     # in another terminal: the background worker (order timeouts)
+make worker     # in another terminal: the background worker (order timeouts, push notifications)
 pnpm dev        # web on :3000, e.g. http://localhost:3000/vendor/login
 ```
 
@@ -119,6 +119,8 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 | `S3_KYC_BUCKET` | to serve | | Private bucket for vendor KYC documents |
 | `AWS_REGION` | no | `ap-south-1` | Region of the bucket |
 | `S3_ENDPOINT` | no | | S3 endpoint override for LocalStack (`http://localhost:4566`); unset means AWS |
+| `VAPID_PRIVATE_KEY` | no | | This installation's Web Push key, from `api vapid-keys`. Without it there is no push. The API and the worker need the same one |
+| `VAPID_SUBJECT` | with the key | | Whom a push service may contact about what is sent: a `mailto:` address or an `https` URL |
 | `TRUSTED_PROXY_HOPS` | no | `0` | Reverse proxies in front of the API (1 behind an AWS load balancer) |
 | `HTTP_ADDR` | no | `:8080` | Listen address |
 | `MAACH_ENV` | no | `development` | `development` or `production` (JSON logs, Secure cookies) |
@@ -159,6 +161,20 @@ API:
 curl -H "Authorization: Bearer $TOKEN" localhost:8080/v1/me/notifications
 curl -H "Authorization: Bearer $TOKEN" localhost:8080/v1/vendor/stats
 ```
+
+### Push notifications
+
+A customer can switch on "Order alerts on this device" under Account. Each
+notice is then also sent to that browser, by the worker, through the browser
+maker's push service, and shows even when no MAACH tab is open. Browsers
+allow this on `localhost` and otherwise only over HTTPS; it has been checked
+in Chrome. Chrome has no push in an incognito window.
+
+`make dev` and `make worker` create this installation's key in `.env.push` the
+first time they run. The file is not in git. In production, run
+`api vapid-keys` once and keep its output with the other secrets: browsers
+subscribe against that key, so replacing it ends every subscription and each
+person has to switch alerts on again.
 
 ## API
 

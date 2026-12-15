@@ -329,7 +329,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - The admin's order history names who acted by their part in the order (customer, vendor, admin, system), which is all the API tells it.
 
 
-## M5, part one: Reviews, the inbox and the store's day (2026-12-15)
+## M5, part one: Reviews, the inbox and the store's day (merged 2026-12-15, PR #6)
 
 **Scope**
 
@@ -368,3 +368,45 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - The home screen's header had grown to four links. It now has one, Account, carrying the unread count; `/account` leads to orders, notifications and addresses and signs out. This is the handoff's `/account` page.
 - The review form sits on the order page once the order is delivered and is replaced by the review once sent.
 - A shop shows its rating as a star, the average to one decimal place and the number of reviews, and shows nothing until it has a review.
+
+## M5, part two: Web Push (2026-12-15)
+
+**What is sent**
+
+- Every notification written to an inbox is also pushed, to each browser its owner has switched alerts on in. There is no second list of "things worth a push": if it is worth telling someone, it is worth telling them now.
+- The message is the notification as the inbox serves it. The service worker decides which screen it opens, from the same `data` the notifications screen uses.
+- A notice now carries `audience`, `customer` or `store`: which side of the order it was written for. A store owner who also buys has both kinds in one inbox, and the customer's order page cannot show an order placed with their store. The notifications screen linked those to a page that answered "not found"; it now links only the customer's.
+- A notice is pushed for an hour after it is written (`MessageTTL`). The push service is told to hold a message for an offline browser only for what is left of that hour, and the worker drops jobs for anything older. Late order news is noise, and the inbox still has it. Its age is measured by the database's clock, which stamped it.
+- Messages are sent with high urgency. A store has ten minutes to answer an order and the phone may be asleep.
+
+**Subscriptions**
+
+- Besides the handoff's `POST /me/push-subscriptions` there is `DELETE` on the same path, to switch a browser off, and a public `GET /push/key` for the key a browser subscribes with. The handoff's `push_subscriptions` table gains `updated_at`, which records when the browser was last heard from.
+- A subscription's endpoint is a URL the worker will post to, and it comes from a client. It must be `https` at one of the browser makers' push services (Google's two hosts, Mozilla's, Microsoft's, Apple's), or the request is refused. Otherwise anyone signed in could aim the worker at an address inside our network. The first run against a real Chrome showed the list was missing `jmt17.google.com`, which Chrome's pre-release channels use; a browser whose service is not listed cannot switch alerts on, so the list needs keeping up.
+- The browser's keys are checked when it subscribes: a point on P-256 and a 16-byte secret. A bad key is refused once, at the door, rather than failing every send.
+- An endpoint belongs to one account. When someone else signs in on the same browser and it subscribes again, the subscription moves to them. A send job that was already waiting for the first person is dropped when it finds the browser has changed hands.
+- A person is notified on their ten most recently confirmed browsers. The app confirms its subscription each time a signed-in session starts.
+- Signing out unsubscribes the browser, in the browser first and at the API if it can be reached. Unsubscribing in the browser is what counts: the push service then answers "gone" and the worker forgets the subscription.
+
+**Keys**
+
+- Only the private VAPID key is configured; the public half is derived from it, so the two cannot disagree. `api vapid-keys` makes one. The key is the installation's identity to every push service: changing it orphans every subscription.
+- Push is optional. Without a key the API has no push routes (they answer 404 and the web app then offers no alerts), order steps queue nothing, and the worker sends nothing. A subject without a key, or a key without a subject, stops the process at startup.
+- Locally the Makefile creates a key in `.env.push`, outside git, on the first `make dev` or `make worker`. A development key in the repository would be shared by every clone.
+
+**The queue**
+
+- This is the first job that needs a queue, so asynq arrives here, as the handoff's stack names it, at v0.25.1: the last release that builds with Go 1.23.
+- An order step queues its notifications after its transaction commits. If Redis cannot take them the step still succeeds and the failure is logged: the inbox is the record and a push is a nudge on top. The handoff has stores poll their order list every ten seconds for the same reason.
+- Two kinds of job. One per notification finds the person's browsers and queues one send job per browser. Sending is a job per browser so that one push service being slow is retried alone, without sending to the person's other browsers again.
+- What a push service answers decides what happens. 2xx: done. 404 or 410: the browser is gone and its subscription is deleted. 429, 5xx or no answer: tried again after 10 s, 30 s, 2 min, 5 min and 15 min, which ends inside the hour. Anything else (400, 401, 403, 413) is a fault in what we sent or in our keys: logged as an error, not retried, and the subscription is kept, because a misconfigured key must not be able to delete everyone's subscriptions.
+- Notifications carry their id as the browser notification's `tag`, so a message delivered twice shows once.
+- An endpoint is a secret between a browser and us: whoever holds it can try to send to that browser. It is never logged, including inside the errors `net/http` builds around a failed request.
+- The worker looks for new jobs every 250 ms. Jobs live in the queue `push`.
+
+**Web (M5, part two)**
+
+- The service worker (`/sw.js`) only shows notifications and opens the screen a tapped one is about. It caches nothing and intercepts no requests; offline support is a separate decision.
+- The switch is on the account page and is a button, shown only where it can work: not when the API sends no push, and with an explanation instead when the browser has no Web Push or the person has blocked notifications.
+- Nothing asks for permission until the person presses "Turn on". A prompt on page load is refused more often than not, and a refusal is permanent until the person digs into browser settings.
+- There is no web app manifest, so on an iPhone, where Safari allows push only to a site added to the Home Screen, alerts are unavailable. That comes with making the app installable.
