@@ -86,12 +86,6 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Profile handles GET /v1/vendor/profile. It runs behind RequireStore.
-func (h *Handler) Profile(w http.ResponseWriter, r *http.Request) {
-	vendor, _ := StoreFrom(r.Context())
-	httpx.WriteJSON(w, http.StatusOK, NewResponse(vendor))
-}
-
 type storeKey struct{}
 
 // StoreFrom returns the caller's store loaded by RequireStore.
