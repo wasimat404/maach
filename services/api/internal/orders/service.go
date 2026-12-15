@@ -166,11 +166,13 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 		if err := writeLines(ctx, q, order.ID, quoted.Lines); err != nil {
 			return err
 		}
-		_, err = q.CreateOrderEvent(ctx, dbgen.CreateOrderEventParams{
+		if _, err := q.CreateOrderEvent(ctx, dbgen.CreateOrderEventParams{
 			OrderID: order.ID, ToStatus: StatusPlaced,
 			ActorUserID: uuid.NullUUID{UUID: customerID, Valid: true}, ActorRole: RoleCustomer,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		return notify(ctx, q, notices(order, quoted.Store, StatusPlaced, AsCustomer(customerID), nil))
 	})
 
 	var pgErr *pgconn.PgError
@@ -359,12 +361,18 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 			returned = true
 		}
 
-		_, err = q.CreateOrderEvent(ctx, dbgen.CreateOrderEventParams{
+		if _, err := q.CreateOrderEvent(ctx, dbgen.CreateOrderEventParams{
 			OrderID: orderID, FromStatus: &current.Status, ToStatus: to,
 			ActorUserID: uuid.NullUUID{UUID: actor.UserID, Valid: actor.Role != RoleSystem},
 			ActorRole:   actor.Role, Note: note,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		store, err := q.GetVendorByID(ctx, order.VendorID)
+		if err != nil {
+			return fmt.Errorf("load store for notices: %w", err)
+		}
+		return notify(ctx, q, notices(order, store, to, actor, note))
 	})
 	if err != nil {
 		if isOurs(err) {

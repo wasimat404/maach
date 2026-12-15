@@ -24,6 +24,7 @@ import (
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/inventory"
+	"maach/services/api/internal/notifications"
 	"maach/services/api/internal/notify"
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/config"
@@ -152,6 +153,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		auth:         auth.NewHandler(authSvc, log, cfg.Env == config.EnvProduction, cfg.TrustedProxyHops),
 		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
+		inbox:        notifications.NewHandler(notifications.NewService(pool, time.Now), log),
 		catalog:      catalog.NewHandler(browseCatalog, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, time.Now),

@@ -996,6 +996,74 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/me/notifications:
+    get:
+      tags: [account]
+      operationId: listMyNotifications
+      summary: What the caller has been told, newest first
+      description: |
+        Every step of an order tells whoever did not take it: the store hears
+        of a new order and of a customer's cancellation, the customer hears of
+        everything the store does, and both hear of a timeout or an admin's
+        cancellation. `data` names the order.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of notifications and how many are unread in all.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor, unread_count]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notification" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+                  unread_count: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me/notifications/read:
+    post:
+      tags: [account]
+      operationId: markMyNotificationsRead
+      summary: Mark notifications read
+      description: |
+        Send either `ids`, to mark those, or `up_to`, to mark everything sent
+        up to that moment. A client that shows the list passes the
+        `created_at` of the newest notification it holds, so that one which
+        arrives while the person is looking stays unread. Ids that are not the
+        caller's, or are read already, change nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string, format: uuid }
+                up_to: { type: string, format: date-time }
+      responses:
+        "200":
+          description: How many notifications are still unread.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread_count]
+                properties:
+                  unread_count: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
   /v1/cart/price:
     post:
       tags: [orders]
@@ -2429,6 +2497,32 @@ components:
         city: { type: string }
         pincode: { type: string }
         location: { $ref: "#/components/schemas/Point" }
+
+    Notification:
+      type: object
+      required: [id, kind, title, body, data, read_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          description: |
+            What happened, for a client that wants its own icon or wording:
+            `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
+            `order_out_for_delivery`, `order_delivered`, `order_declined` or
+            `order_cancelled`. More kinds will be added; treat an unknown one
+            as a plain message.
+          example: order_accepted
+        title: { type: string, maxLength: 100 }
+        body: { type: string, maxLength: 400 }
+        data:
+          type: object
+          description: For order notifications, the order it is about.
+          properties:
+            order_id: { type: string, format: uuid }
+            order_number: { type: string }
+            status: { $ref: "#/components/schemas/OrderStatus" }
+        read_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
 
     NewReview:
       type: object

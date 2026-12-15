@@ -12,6 +12,7 @@ import (
 	"maach/services/api/internal/auth"
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/inventory"
+	"maach/services/api/internal/notifications"
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/storefront"
@@ -27,6 +28,7 @@ type routerDeps struct {
 	auth      *auth.Handler
 	vendors   *vendors.Handler
 	addresses *addresses.Handler
+	inbox     *notifications.Handler
 	// catalog serves the public catalogue from the browse pool; catalogAdmin
 	// edits it through the main one.
 	catalog      *catalog.Handler
@@ -83,6 +85,7 @@ func newRouter(d routerDeps) http.Handler {
 		r.Route("/me", func(r chi.Router) {
 			r.Use(auth.Authenticate(d.tokens))
 			r.Mount("/addresses", d.addresses.Routes())
+			r.Mount("/notifications", d.inbox.Routes())
 		})
 
 		// Buying. Any signed-in account may: a store owner eats fish too.

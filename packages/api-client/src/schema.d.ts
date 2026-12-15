@@ -600,6 +600,53 @@ export interface paths {
         patch: operations["updateAddress"];
         trace?: never;
     };
+    "/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the caller has been told, newest first
+         * @description Every step of an order tells whoever did not take it: the store hears
+         *     of a new order and of a customer's cancellation, the customer hears of
+         *     everything the store does, and both hear of a timeout or an admin's
+         *     cancellation. `data` names the order.
+         */
+        get: operations["listMyNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read
+         * @description Send either `ids`, to mark those, or `up_to`, to mark everything sent
+         *     up to that moment. A client that shows the list passes the
+         *     `created_at` of the newest notification it holds, so that one which
+         *     arrives while the person is looking stays unread. Ids that are not the
+         *     caller's, or are read already, change nothing.
+         */
+        post: operations["markMyNotificationsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cart/price": {
         parameters: {
             query?: never;
@@ -1480,6 +1527,32 @@ export interface components {
             city: string;
             pincode: string;
             location: components["schemas"]["Point"];
+        };
+        Notification: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description What happened, for a client that wants its own icon or wording:
+             *     `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
+             *     `order_out_for_delivery`, `order_delivered`, `order_declined` or
+             *     `order_cancelled`. More kinds will be added; treat an unknown one
+             *     as a plain message.
+             * @example order_accepted
+             */
+            kind: string;
+            title: string;
+            body: string;
+            /** @description For order notifications, the order it is about. */
+            data: {
+                /** Format: uuid */
+                order_id?: string;
+                order_number?: string;
+                status?: components["schemas"]["OrderStatus"];
+            };
+            /** Format: date-time */
+            read_at: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         NewReview: {
             /** @description Stars, one to five. */
@@ -2868,6 +2941,69 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["InvalidOrOutsideServiceArea"];
+        };
+    };
+    listMyNotifications: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of notifications and how many are unread in all. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Notification"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                        unread_count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    markMyNotificationsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids?: string[];
+                    /** Format: date-time */
+                    up_to?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description How many notifications are still unread. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        unread_count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationFailed"];
         };
     };
     priceCart: {
