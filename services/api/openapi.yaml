@@ -16,8 +16,12 @@ servers:
 tags:
   - name: health
   - name: auth
+  - name: catalogue
+    description: The fish catalogue and the list of cuts. Public and cacheable.
   - name: vendor
     description: The signed-in vendor's own store. Requires role `vendor`.
+  - name: inventory
+    description: The store's listings. Requires role `vendor` and an approved store.
   - name: admin
     description: Requires role `admin`.
 
@@ -205,16 +209,40 @@ paths:
     get:
       tags: [vendor]
       operationId: getStoreProfile
-      summary: The caller's own store
+      summary: The caller's own store, with its opening hours
       responses:
-        "200":
-          description: The store.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Vendor" }
+        "200": { $ref: "#/components/responses/StoreProfile" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/StoreNotRegistered" }
+    patch:
+      tags: [vendor]
+      operationId: updateStoreProfile
+      summary: Change opening hours, delivery radius, fees and the order switches
+      description: |
+        Only the fields sent are changed. `hours` replaces the weekdays it
+        lists and leaves the others alone. The store must be approved.
+
+        A store cannot accept orders with no open day: turning
+        `accepting_orders` on without hours, or closing the last open day while
+        it is on, is refused with `no_open_day` and nothing is saved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StoreSettings" }
+      responses:
+        "200": { $ref: "#/components/responses/StoreProfile" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "409":
+          description: The change would leave the store accepting orders with no open day (`no_open_day`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/vendor/documents/presign:
     post:
@@ -435,6 +463,306 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/fish:
+    get:
+      tags: [catalogue]
+      operationId: listFish
+      summary: Browse or search the fish catalogue
+      description: |
+        Without `q`, the active catalogue in alphabetical order by slug, paged
+        with `cursor`.
+
+        With `q`, the best matches for what the user typed, best first, capped
+        at `limit` and not paged (`next_cursor` is always null). Matching
+        covers English and Bengali names and known aliases, and tolerates
+        misspellings: `ilsh`, `hilsha` and `ইলিশ` all find Ilish.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Search text, at least 2 characters.
+          schema: { type: string, minLength: 2 }
+        - name: category
+          in: query
+          schema: { $ref: "#/components/schemas/FishCategory" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of fish, or the ranked matches. Cacheable for 60 seconds.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=60" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Fish" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/cut-types:
+    get:
+      tags: [catalogue]
+      operationId: listCutTypes
+      summary: The ways a fish can be prepared, in display order
+      security: []
+      responses:
+        "200":
+          description: Every cut. Cacheable for 5 minutes.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/CutType" }
+
+  /v1/vendor/items:
+    get:
+      tags: [inventory]
+      operationId: listItems
+      summary: The store's listings, newest first
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ItemStatus" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of listings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Item" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+    post:
+      tags: [inventory]
+      operationId: createItem
+      summary: List a catalogue fish in the store
+      description: |
+        The listing goes on sale at once if `stock_grams` covers one minimum
+        order, unless `status` says otherwise. A store lists each fish once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewItem" }
+      responses:
+        "201": { $ref: "#/components/responses/Item" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "409":
+          description: The store already lists this fish (`already_listed`) or uses this SKU (`sku_taken`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/vendor/items/bulk-status:
+    post:
+      tags: [inventory]
+      operationId: bulkItemStatus
+      summary: Mark every listing in stock, or every listing out of stock
+      description: |
+        `out_of_stock` takes everything off sale, sold-out listings included,
+        so that nothing comes back until the vendor says so.
+
+        `in_stock` puts back on sale every listing that was switched off or
+        sold out and has stock for one minimum order; the rest are counted in
+        `skipped`. Hidden listings are never touched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [in_stock, out_of_stock] }
+      responses:
+        "200":
+          description: What changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, skipped]
+                properties:
+                  updated: { type: integer, description: Listings whose status changed. }
+                  skipped: { type: integer, description: Listings left off sale because they lack stock. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/vendor/items/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ItemId"
+    get:
+      tags: [inventory]
+      operationId: getItem
+      summary: One listing
+      responses:
+        "200": { $ref: "#/components/responses/Item" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [inventory]
+      operationId: updateItem
+      summary: Change price, stock, status, cuts or details
+      description: |
+        Only the fields sent are changed; `sku`, `grade` and `names_override`
+        are cleared by sending null. `cuts`, when sent, becomes the complete set.
+
+        Status follows stock unless `status` is sent in the same request: an
+        item on sale whose stock falls below one minimum order becomes
+        `sold_out`, and restocking a `sold_out` item puts it back on sale.
+        `out_of_stock` and `hidden` only change when the vendor changes them.
+        Asking for `in_stock` without the stock to cover one minimum order is
+        a 422 on `status`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ItemPatch" }
+      responses:
+        "200": { $ref: "#/components/responses/Item" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Another of the store's listings uses this SKU (`sku_taken`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [inventory]
+      operationId: removeItem
+      summary: Take a listing out of the store
+      description: The fish can be listed again later. Past orders keep their record of the listing.
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/StoreNotApproved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/admin/fish:
+    get:
+      tags: [admin]
+      operationId: adminListFish
+      summary: Browse or search the catalogue, retired fish included
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, minLength: 2 }
+        - name: category
+          in: query
+          schema: { $ref: "#/components/schemas/FishCategory" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of fish, or the ranked matches for `q`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminFish" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admin]
+      operationId: adminCreateFish
+      summary: Add a fish to the catalogue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [names, category]
+              properties:
+                slug:
+                  type: string
+                  pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+                  maxLength: 60
+                  description: Derived from the English name when omitted. It cannot be changed later.
+                names: { $ref: "#/components/schemas/Names" }
+                aliases: { $ref: "#/components/schemas/Aliases" }
+                category: { $ref: "#/components/schemas/FishCategory" }
+      responses:
+        "201": { $ref: "#/components/responses/AdminFish" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/SlugTaken" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/admin/fish/{id}:
+    patch:
+      tags: [admin]
+      operationId: adminUpdateFish
+      summary: Rename, re-alias, recategorise or retire a fish
+      description: |
+        Only the fields sent are changed. Retiring a fish (`is_active: false`)
+        removes it from the public catalogue and stops stores listing it; it is
+        never deleted, because existing listings and orders refer to it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                names: { $ref: "#/components/schemas/Names" }
+                aliases: { $ref: "#/components/schemas/Aliases" }
+                category: { $ref: "#/components/schemas/FishCategory" }
+                is_active: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/AdminFish" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
 security:
   - bearerAuth: []
 
@@ -451,6 +779,11 @@ components:
 
   parameters:
     VendorId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ItemId:
       name: id
       in: path
       required: true
@@ -476,6 +809,33 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Vendor" }
+    StoreProfile:
+      description: The store, its week of opening hours and whether it is open now.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/StoreProfile" }
+    Item:
+      description: The listing.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Item" }
+    AdminFish:
+      description: The catalogue entry.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/AdminFish" }
+    SlugTaken:
+      description: Another fish already uses this slug (`slug_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    StoreNotApproved:
+      description: |
+        The caller is not a vendor (`forbidden`), or their store is not
+        approved yet, was rejected or is suspended (`store_not_approved`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: The body is not valid JSON, has unknown fields, or a query parameter is invalid.
       content:
@@ -721,3 +1081,262 @@ components:
         rejected_reason: { type: [string, "null"] }
         approved_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
+
+    NextCursor:
+      type: [string, "null"]
+      description: Pass as `cursor` to get the next page; null on the last page.
+
+    Names:
+      type: object
+      description: A display name per locale. English is always present.
+      required: [en]
+      properties:
+        en: { type: string, maxLength: 60 }
+        bn: { type: string, maxLength: 60 }
+      additionalProperties: false
+      example: { en: Rohu, bn: রুই }
+
+    Aliases:
+      type: array
+      maxItems: 20
+      description: Other spellings and trade names that search should match. Stored lower-case.
+      items: { type: string, maxLength: 40 }
+      example: [hilsa, elish]
+
+    FishCategory:
+      type: string
+      enum: [freshwater, sea, prawn, crab, dried]
+
+    Fish:
+      type: object
+      required: [id, slug, names, category]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        names: { $ref: "#/components/schemas/Names" }
+        category: { $ref: "#/components/schemas/FishCategory" }
+
+    AdminFish:
+      allOf:
+        - $ref: "#/components/schemas/Fish"
+        - type: object
+          required: [aliases, is_active, created_at, updated_at]
+          properties:
+            aliases: { $ref: "#/components/schemas/Aliases" }
+            is_active: { type: boolean }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    CutCode:
+      type: string
+      enum: [whole, cleaned, bengali_cut, curry_cut, steaks, fillet]
+
+    CutType:
+      type: object
+      required: [code, names]
+      properties:
+        code: { $ref: "#/components/schemas/CutCode" }
+        names: { $ref: "#/components/schemas/Names" }
+
+    ItemStatus:
+      type: string
+      enum: [in_stock, out_of_stock, sold_out, hidden]
+      description: |
+        `in_stock`: on sale; it always has stock for at least one minimum order.
+        `out_of_stock`: switched off by the vendor.
+        `sold_out`: ran out of stock; restocking puts it back on sale.
+        `hidden`: not shown to customers.
+
+    ItemCut:
+      type: object
+      required: [code]
+      properties:
+        code: { $ref: "#/components/schemas/CutCode" }
+        surcharge_per_kg_paise:
+          type: integer
+          minimum: 0
+          maximum: 500000
+          default: 0
+          description: Cutting charge per kilogram, on top of the item's price.
+
+    Item:
+      type: object
+      required:
+        - id
+        - fish
+        - sku
+        - names_override
+        - price_per_kg_paise
+        - stock_grams
+        - status
+        - min_order_grams
+        - step_grams
+        - grade
+        - tags
+        - cuts
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        fish: { $ref: "#/components/schemas/Fish" }
+        sku: { type: [string, "null"] }
+        names_override:
+          oneOf:
+            - $ref: "#/components/schemas/Names"
+            - type: "null"
+          description: The store's own name for the fish, shown in place of the catalogue name.
+        price_per_kg_paise: { type: integer }
+        stock_grams: { type: integer }
+        status: { $ref: "#/components/schemas/ItemStatus" }
+        min_order_grams:
+          type: integer
+          description: The smallest quantity that can be ordered.
+        step_grams:
+          type: integer
+          description: Quantities are `min_order_grams` plus a whole number of steps.
+        grade: { type: [string, "null"] }
+        tags:
+          type: array
+          items: { type: string }
+        cuts:
+          type: array
+          description: In the catalogue's display order.
+          items:
+            type: object
+            required: [code, surcharge_per_kg_paise]
+            properties:
+              code: { $ref: "#/components/schemas/CutCode" }
+              surcharge_per_kg_paise: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    NewItem:
+      type: object
+      required: [fish_id, price_per_kg_paise, cuts]
+      properties:
+        fish_id: { type: string, format: uuid }
+        sku:
+          type: [string, "null"]
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"
+        names_override:
+          oneOf:
+            - $ref: "#/components/schemas/Names"
+            - type: "null"
+        price_per_kg_paise: { type: integer, minimum: 100, maximum: 5000000 }
+        stock_grams: { type: integer, minimum: 0, maximum: 2000000, default: 0 }
+        min_order_grams: { type: integer, minimum: 50, maximum: 20000, default: 500 }
+        step_grams: { type: integer, minimum: 50, maximum: 5000, default: 250 }
+        grade: { type: [string, "null"], maxLength: 30 }
+        tags:
+          type: array
+          maxItems: 8
+          items: { type: string, maxLength: 24 }
+        status:
+          type: string
+          enum: [in_stock, out_of_stock, hidden]
+        cuts:
+          type: array
+          minItems: 1
+          maxItems: 6
+          description: Each cut at most once.
+          items: { $ref: "#/components/schemas/ItemCut" }
+
+    ItemPatch:
+      type: object
+      properties:
+        sku:
+          type: [string, "null"]
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"
+        names_override:
+          oneOf:
+            - $ref: "#/components/schemas/Names"
+            - type: "null"
+        price_per_kg_paise: { type: integer, minimum: 100, maximum: 5000000 }
+        stock_grams: { type: integer, minimum: 0, maximum: 2000000 }
+        min_order_grams: { type: integer, minimum: 50, maximum: 20000 }
+        step_grams: { type: integer, minimum: 50, maximum: 5000 }
+        grade: { type: [string, "null"], maxLength: 30 }
+        tags:
+          type: array
+          maxItems: 8
+          items: { type: string, maxLength: 24 }
+        status:
+          type: string
+          enum: [in_stock, out_of_stock, hidden]
+        cuts:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items: { $ref: "#/components/schemas/ItemCut" }
+
+    StoreHours:
+      type: object
+      description: One weekday of opening hours, in India Standard Time.
+      required: [weekday, opens, closes, closed]
+      properties:
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: 0 is Sunday.
+        opens:
+          type: [string, "null"]
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          example: "06:00"
+        closes:
+          type: [string, "null"]
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          description: The store stops taking orders at this minute. Must be later than `opens`.
+          example: "13:00"
+        closed:
+          type: boolean
+          description: A closed day may keep its times, so reopening it restores them.
+
+    StoreHoursInput:
+      type: object
+      required: [weekday]
+      properties:
+        weekday: { type: integer, minimum: 0, maximum: 6 }
+        opens:
+          type: [string, "null"]
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        closes:
+          type: [string, "null"]
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        closed: { type: boolean, default: false }
+
+    StoreSettings:
+      type: object
+      properties:
+        delivery_radius_m: { type: integer, minimum: 500, maximum: 15000 }
+        accepting_orders: { type: boolean }
+        vacation_mode: { type: boolean }
+        cod_enabled: { type: boolean }
+        min_order_paise: { type: integer, minimum: 0, maximum: 1000000 }
+        delivery_fee_paise: { type: integer, minimum: 0, maximum: 50000 }
+        free_delivery_above_paise:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000000
+          description: Null means the delivery fee always applies; 0 means delivery is always free.
+        hours:
+          type: array
+          maxItems: 7
+          description: Each weekday at most once.
+          items: { $ref: "#/components/schemas/StoreHoursInput" }
+
+    StoreProfile:
+      allOf:
+        - $ref: "#/components/schemas/Vendor"
+        - type: object
+          required: [hours, open_now]
+          properties:
+            hours:
+              type: array
+              minItems: 7
+              maxItems: 7
+              description: The whole week, Sunday first. Days never set read as closed.
+              items: { $ref: "#/components/schemas/StoreHours" }
+            open_now:
+              type: boolean
+              description: Approved, accepting orders, not on holiday and inside today's hours.

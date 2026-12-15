@@ -148,14 +148,23 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's own store */
+        /** The caller's own store, with its opening hours */
         get: operations["getStoreProfile"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change opening hours, delivery radius, fees and the order switches
+         * @description Only the fields sent are changed. `hours` replaces the weekdays it
+         *     lists and leaves the others alone. The store must be approved.
+         *
+         *     A store cannot accept orders with no open day: turning
+         *     `accepting_orders` on without hours, or closing the last open day while
+         *     it is on, is refused with `no_open_day` and nothing is saved.
+         */
+        patch: operations["updateStoreProfile"];
         trace?: never;
     };
     "/v1/vendor/documents/presign": {
@@ -290,6 +299,171 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/fish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Browse or search the fish catalogue
+         * @description Without `q`, the active catalogue in alphabetical order by slug, paged
+         *     with `cursor`.
+         *
+         *     With `q`, the best matches for what the user typed, best first, capped
+         *     at `limit` and not paged (`next_cursor` is always null). Matching
+         *     covers English and Bengali names and known aliases, and tolerates
+         *     misspellings: `ilsh`, `hilsha` and `ইলিশ` all find Ilish.
+         */
+        get: operations["listFish"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cut-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The ways a fish can be prepared, in display order */
+        get: operations["listCutTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The store's listings, newest first */
+        get: operations["listItems"];
+        put?: never;
+        /**
+         * List a catalogue fish in the store
+         * @description The listing goes on sale at once if `stock_grams` covers one minimum
+         *     order, unless `status` says otherwise. A store lists each fish once.
+         */
+        post: operations["createItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/items/bulk-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark every listing in stock, or every listing out of stock
+         * @description `out_of_stock` takes everything off sale, sold-out listings included,
+         *     so that nothing comes back until the vendor says so.
+         *
+         *     `in_stock` puts back on sale every listing that was switched off or
+         *     sold out and has stock for one minimum order; the rest are counted in
+         *     `skipped`. Hidden listings are never touched.
+         */
+        post: operations["bulkItemStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/items/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ItemId"];
+            };
+            cookie?: never;
+        };
+        /** One listing */
+        get: operations["getItem"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a listing out of the store
+         * @description The fish can be listed again later. Past orders keep their record of the listing.
+         */
+        delete: operations["removeItem"];
+        options?: never;
+        head?: never;
+        /**
+         * Change price, stock, status, cuts or details
+         * @description Only the fields sent are changed; `sku`, `grade` and `names_override`
+         *     are cleared by sending null. `cuts`, when sent, becomes the complete set.
+         *
+         *     Status follows stock unless `status` is sent in the same request: an
+         *     item on sale whose stock falls below one minimum order becomes
+         *     `sold_out`, and restocking a `sold_out` item puts it back on sale.
+         *     `out_of_stock` and `hidden` only change when the vendor changes them.
+         *     Asking for `in_stock` without the stock to cover one minimum order is
+         *     a 422 on `status`.
+         */
+        patch: operations["updateItem"];
+        trace?: never;
+    };
+    "/v1/admin/fish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse or search the catalogue, retired fish included */
+        get: operations["adminListFish"];
+        put?: never;
+        /** Add a fish to the catalogue */
+        post: operations["adminCreateFish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/fish/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename, re-alias, recategorise or retire a fish
+         * @description Only the fields sent are changed. Retiring a fish (`is_active: false`)
+         *     removes it from the public catalogue and stops stores listing it; it is
+         *     never deleted, because existing listings and orders refer to it.
+         */
+        patch: operations["adminUpdateFish"];
         trace?: never;
     };
 }
@@ -431,6 +605,163 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /** @description Pass as `cursor` to get the next page; null on the last page. */
+        NextCursor: string | null;
+        /**
+         * @description A display name per locale. English is always present.
+         * @example {
+         *       "en": "Rohu",
+         *       "bn": "রুই"
+         *     }
+         */
+        Names: {
+            en: string;
+            bn?: string;
+        };
+        /**
+         * @description Other spellings and trade names that search should match. Stored lower-case.
+         * @example [
+         *       "hilsa",
+         *       "elish"
+         *     ]
+         */
+        Aliases: string[];
+        /** @enum {string} */
+        FishCategory: "freshwater" | "sea" | "prawn" | "crab" | "dried";
+        Fish: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            names: components["schemas"]["Names"];
+            category: components["schemas"]["FishCategory"];
+        };
+        AdminFish: components["schemas"]["Fish"] & {
+            aliases: components["schemas"]["Aliases"];
+            is_active: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        CutCode: "whole" | "cleaned" | "bengali_cut" | "curry_cut" | "steaks" | "fillet";
+        CutType: {
+            code: components["schemas"]["CutCode"];
+            names: components["schemas"]["Names"];
+        };
+        /**
+         * @description `in_stock`: on sale; it always has stock for at least one minimum order.
+         *     `out_of_stock`: switched off by the vendor.
+         *     `sold_out`: ran out of stock; restocking puts it back on sale.
+         *     `hidden`: not shown to customers.
+         * @enum {string}
+         */
+        ItemStatus: "in_stock" | "out_of_stock" | "sold_out" | "hidden";
+        ItemCut: {
+            code: components["schemas"]["CutCode"];
+            /**
+             * @description Cutting charge per kilogram, on top of the item's price.
+             * @default 0
+             */
+            surcharge_per_kg_paise: number;
+        };
+        Item: {
+            /** Format: uuid */
+            id: string;
+            fish: components["schemas"]["Fish"];
+            sku: string | null;
+            /** @description The store's own name for the fish, shown in place of the catalogue name. */
+            names_override: components["schemas"]["Names"] | null;
+            price_per_kg_paise: number;
+            stock_grams: number;
+            status: components["schemas"]["ItemStatus"];
+            /** @description The smallest quantity that can be ordered. */
+            min_order_grams: number;
+            /** @description Quantities are `min_order_grams` plus a whole number of steps. */
+            step_grams: number;
+            grade: string | null;
+            tags: string[];
+            /** @description In the catalogue's display order. */
+            cuts: {
+                code: components["schemas"]["CutCode"];
+                surcharge_per_kg_paise: number;
+            }[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        NewItem: {
+            /** Format: uuid */
+            fish_id: string;
+            sku?: string | null;
+            names_override?: components["schemas"]["Names"] | null;
+            price_per_kg_paise: number;
+            /** @default 0 */
+            stock_grams: number;
+            /** @default 500 */
+            min_order_grams: number;
+            /** @default 250 */
+            step_grams: number;
+            grade?: string | null;
+            tags?: string[];
+            /** @enum {string} */
+            status?: "in_stock" | "out_of_stock" | "hidden";
+            /** @description Each cut at most once. */
+            cuts: components["schemas"]["ItemCut"][];
+        };
+        ItemPatch: {
+            sku?: string | null;
+            names_override?: components["schemas"]["Names"] | null;
+            price_per_kg_paise?: number;
+            stock_grams?: number;
+            min_order_grams?: number;
+            step_grams?: number;
+            grade?: string | null;
+            tags?: string[];
+            /** @enum {string} */
+            status?: "in_stock" | "out_of_stock" | "hidden";
+            cuts?: components["schemas"]["ItemCut"][];
+        };
+        /** @description One weekday of opening hours, in India Standard Time. */
+        StoreHours: {
+            /** @description 0 is Sunday. */
+            weekday: number;
+            /** @example 06:00 */
+            opens: string | null;
+            /**
+             * @description The store stops taking orders at this minute. Must be later than `opens`.
+             * @example 13:00
+             */
+            closes: string | null;
+            /** @description A closed day may keep its times, so reopening it restores them. */
+            closed: boolean;
+        };
+        StoreHoursInput: {
+            weekday: number;
+            opens?: string | null;
+            closes?: string | null;
+            /** @default false */
+            closed: boolean;
+        };
+        StoreSettings: {
+            delivery_radius_m?: number;
+            accepting_orders?: boolean;
+            vacation_mode?: boolean;
+            cod_enabled?: boolean;
+            min_order_paise?: number;
+            delivery_fee_paise?: number;
+            /** @description Null means the delivery fee always applies; 0 means delivery is always free. */
+            free_delivery_above_paise?: number | null;
+            /** @description Each weekday at most once. */
+            hours?: components["schemas"]["StoreHoursInput"][];
+        };
+        StoreProfile: components["schemas"]["Vendor"] & {
+            /** @description The whole week, Sunday first. Days never set read as closed. */
+            hours: components["schemas"]["StoreHours"][];
+            /** @description Approved, accepting orders, not on holiday and inside today's hours. */
+            open_now: boolean;
+        };
     };
     responses: {
         /** @description Signed in. Also sets the `maach_refresh` cookie (httpOnly, SameSite=Strict, 30 days). */
@@ -449,6 +780,54 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Vendor"];
+            };
+        };
+        /** @description The store, its week of opening hours and whether it is open now. */
+        StoreProfile: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["StoreProfile"];
+            };
+        };
+        /** @description The listing. */
+        Item: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Item"];
+            };
+        };
+        /** @description The catalogue entry. */
+        AdminFish: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AdminFish"];
+            };
+        };
+        /** @description Another fish already uses this slug (`slug_taken`). */
+        SlugTaken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The caller is not a vendor (`forbidden`), or their store is not
+         *     approved yet, was rejected or is suspended (`store_not_approved`).
+         */
+        StoreNotApproved: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
             };
         };
         /** @description The body is not valid JSON, has unknown fields, or a query parameter is invalid. */
@@ -526,6 +905,7 @@ export interface components {
     };
     parameters: {
         VendorId: string;
+        ItemId: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. */
         Cursor: string;
@@ -761,18 +1141,40 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The store. */
-            200: {
+            200: components["responses"]["StoreProfile"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StoreNotRegistered"];
+        };
+    };
+    updateStoreProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreSettings"];
+            };
+        };
+        responses: {
+            200: components["responses"]["StoreProfile"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["StoreNotRegistered"];
+            /** @description The change would leave the store accepting orders with no open day (`no_open_day`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Vendor"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["StoreNotRegistered"];
+            422: components["responses"]["ValidationFailed"];
         };
     };
     presignDocumentUpload: {
@@ -997,6 +1399,319 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listFish: {
+        parameters: {
+            query?: {
+                /** @description Search text, at least 2 characters. */
+                q?: string;
+                category?: components["schemas"]["FishCategory"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of fish, or the ranked matches. Cacheable for 60 seconds. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Fish"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    listCutTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every cut. Cacheable for 5 minutes. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CutType"][];
+                    };
+                };
+            };
+        };
+    };
+    listItems: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ItemStatus"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of listings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Item"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["StoreNotRegistered"];
+        };
+    };
+    createItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewItem"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Item"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["StoreNotRegistered"];
+            /** @description The store already lists this fish (`already_listed`) or uses this SKU (`sku_taken`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    bulkItemStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "in_stock" | "out_of_stock";
+                };
+            };
+        };
+        responses: {
+            /** @description What changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Listings whose status changed. */
+                        updated: number;
+                        /** @description Listings left off sale because they lack stock. */
+                        skipped: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["StoreNotRegistered"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    getItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Item"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemPatch"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Item"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["StoreNotApproved"];
+            404: components["responses"]["NotFound"];
+            /** @description Another of the store's listings uses this SKU (`sku_taken`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    adminListFish: {
+        parameters: {
+            query?: {
+                q?: string;
+                category?: components["schemas"]["FishCategory"];
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of fish, or the ranked matches for `q`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AdminFish"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminCreateFish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Derived from the English name when omitted. It cannot be changed later. */
+                    slug?: string;
+                    names: components["schemas"]["Names"];
+                    aliases?: components["schemas"]["Aliases"];
+                    category: components["schemas"]["FishCategory"];
+                };
+            };
+        };
+        responses: {
+            201: components["responses"]["AdminFish"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["SlugTaken"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    adminUpdateFish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    names?: components["schemas"]["Names"];
+                    aliases?: components["schemas"]["Aliases"];
+                    category?: components["schemas"]["FishCategory"];
+                    is_active?: boolean;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminFish"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
         };
     };
 }
