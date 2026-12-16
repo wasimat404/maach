@@ -199,13 +199,16 @@ function FishCatalogue() {
           <TableBody>
             {fish.map((f) => (
               <TableRow key={f.id}>
-                <TableCell className="min-w-44">
-                  <p className="font-heading">{f.names.en}</p>
-                  {f.names.bn ? (
-                    <p lang="bn" className="text-text-secondary">
-                      {f.names.bn}
-                    </p>
-                  ) : null}
+                <TableCell>
+                  {/* On a block inside the cell: a table cell ignores min-width. */}
+                  <div className="min-w-44">
+                    <p className="font-heading">{f.names.en}</p>
+                    {f.names.bn ? (
+                      <p lang="bn" className="text-text-secondary">
+                        {f.names.bn}
+                      </p>
+                    ) : null}
+                  </div>
                 </TableCell>
                 <TableCell>{CATEGORY_LABEL[f.category]}</TableCell>
                 <TableCell className="max-w-72 text-text-secondary">

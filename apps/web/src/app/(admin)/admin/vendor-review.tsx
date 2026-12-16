@@ -186,9 +186,13 @@ function VendorReview() {
               return (
                 <React.Fragment key={vendor.id}>
                   <TableRow className={expanded ? "border-0" : undefined}>
-                    <TableCell className="min-w-48">
-                      <p className="font-heading">{vendor.name}</p>
-                      <p className="text-text-secondary">{vendor.slug}</p>
+                    <TableCell>
+                      {/* A table cell ignores min-width, so the floor that keeps a
+                          store's name on one line sits on a block inside it. */}
+                      <div className="min-w-48">
+                        <p className="font-heading">{vendor.name}</p>
+                        <p className="text-text-secondary">{vendor.slug}</p>
+                      </div>
                     </TableCell>
                     <TableCell>
                       <p>{vendor.phone}</p>
