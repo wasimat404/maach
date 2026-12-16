@@ -419,3 +419,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 - `to` earlier than `from`, a date that is not a date, or a status that is not one, is a 400 rather than an empty list: an empty history that is really a typing mistake would mislead.
 - The customer's list used to validate `status` and then ignore it. It honours it now.
 - No screen uses the day range yet. The store's history screen is one of the Figma exports that have not arrived, and the customer's order list is short enough not to need it.
+
+## Admin desk width (2026-12-16)
+
+- The admin desk is `max-w-7xl` (1280px), up from `max-w-6xl`. The store registrations table, with a registration's three actions and its details open, needs 1160px once a store's name is kept on one line; the old width left it 1062px. It fits at 1280px and wider, and scrolls sideways inside its card below that, as before.
