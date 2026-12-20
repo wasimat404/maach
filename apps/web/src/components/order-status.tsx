@@ -23,6 +23,11 @@ function statusLabel(status: Status): string {
   return STATUS[status].label;
 }
 
+/** The colour family a status is shown in, wherever it is shown. */
+function statusTone(status: Status): "success" | "warning" | "danger" | "neutral" {
+  return STATUS[status].tone;
+}
+
 // An order that can still change carries the live dot.
 function OrderStatusBadge({ status }: { status: Status }) {
   return (
@@ -32,4 +37,4 @@ function OrderStatusBadge({ status }: { status: Status }) {
   );
 }
 
-export { OrderStatusBadge, statusLabel };
+export { OrderStatusBadge, statusLabel, statusTone };

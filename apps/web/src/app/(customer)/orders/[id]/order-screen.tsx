@@ -8,7 +8,7 @@ import type { Schemas } from "@maach/api-client";
 import { InfoBanner } from "@/components/info-banner";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderReview } from "@/components/order-review";
-import { statusLabel } from "@/components/order-status";
+import { statusLabel, statusTone } from "@/components/order-status";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,6 +30,16 @@ type Page =
 
 // The road an order travels when nothing goes wrong.
 const STEPS: readonly Status[] = ["placed", "accepted", "preparing", "ready_for_pickup", "out_for_delivery", "delivered"];
+
+// The status hero takes the colour of the order's badge: amber while the shop
+// has not answered, green once it has, red when the order fell through. A
+// delivered order's badge is grey, being history; here it is the green tick.
+const HERO_TONE = {
+  success: "bg-success-soft text-success",
+  warning: "bg-warning-soft text-warning",
+  danger: "bg-danger-soft text-danger",
+  neutral: "bg-success-soft text-success",
+} as const;
 
 // The picture for each step, shown large above the timeline.
 const STEP_ICON: Partial<Record<Status, LucideIcon>> = {
@@ -234,7 +244,7 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
         <span
           className={cn(
             "relative flex size-20 items-center justify-center rounded-chip",
-            fellThrough ? "bg-danger-soft text-danger" : "bg-success-soft text-success",
+            HERO_TONE[statusTone(order.status)],
             moving && "pulse [--pulse-reach:1.45]",
           )}
         >
