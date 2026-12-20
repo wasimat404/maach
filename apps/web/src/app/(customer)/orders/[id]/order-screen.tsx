@@ -33,14 +33,14 @@ type Page =
 // The road an order travels when nothing goes wrong.
 const STEPS: readonly Status[] = ["placed", "accepted", "preparing", "ready_for_pickup", "out_for_delivery", "delivered"];
 
-// The status hero takes the colour of the order's badge: amber while the shop
-// has not answered, green once it has, red when the order fell through. A
-// delivered order's badge is grey, being history; here it is the green tick.
+// The status hero takes the colour of the order's chip (see STATUS in
+// components/order-status.tsx).
 const HERO_TONE = {
   success: "bg-success-soft text-success",
+  info: "bg-primary-soft text-primary",
   warning: "bg-warning-soft text-warning",
   danger: "bg-danger-soft text-danger",
-  neutral: "bg-success-soft text-success",
+  neutral: "bg-bg text-text-secondary",
 } as const;
 
 // The picture for each step, shown large above the timeline.
@@ -187,7 +187,7 @@ function OrderScreen({ id }: { id: string }) {
       <TopBar
         title={order ? `Order ${order.number}` : "Your order"}
         subtitle={order ? `From ${order.store.name}` : undefined}
-        back={{ href: "/orders", label: "Your orders" }}
+        back={{ href: "/orders", label: "My Orders" }}
       />
 
       <div className="px-gutter pt-5">

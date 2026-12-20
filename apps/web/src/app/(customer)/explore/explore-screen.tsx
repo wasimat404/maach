@@ -195,7 +195,7 @@ function Catalogue({ place }: { place: Place }) {
 
           {state.status === "ready" && state.offers.length > 0 ? (
             <>
-              <ul className="grid gap-3">
+              <ul className="grid grid-cols-1 gap-3">
                 {state.offers.map((offer, index) => (
                   <li key={offer.item.id} className="animate-rise" style={stagger(index)}>
                     <OfferRow offer={offer} />
