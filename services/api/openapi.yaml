@@ -1204,6 +1204,13 @@ paths:
       operationId: listMyOrders
       summary: The caller's orders, newest first
       parameters:
+        - name: q
+          in: query
+          description: |
+            Only orders whose number, or the name of a fish in them in English
+            or Bengali, contains this text, whatever the case. A leading `#` is
+            ignored. Longer than 60 characters is a 400 `invalid_query`.
+          schema: { type: string, maxLength: 60 }
         - $ref: "#/components/parameters/OrderStatusFilter"
         - $ref: "#/components/parameters/OrderMadeFrom"
         - $ref: "#/components/parameters/OrderMadeTo"
@@ -2542,11 +2549,16 @@ components:
       type: object
       description: One line, at the names and prices of the moment it was priced.
       required:
-        [vendor_item_id, names, cut_code, cut_names, quantity_grams, price_per_kg_paise, cut_surcharge_per_kg_paise,
-         line_total_paise]
+        [vendor_item_id, fish, names, cut_code, cut_names, quantity_grams, price_per_kg_paise,
+         cut_surcharge_per_kg_paise, line_total_paise]
       properties:
         vendor_item_id: { type: string, format: uuid }
-        names: { $ref: "#/components/schemas/Names" }
+        fish:
+          allOf: [{ $ref: "#/components/schemas/Fish" }]
+          description: Which fish the line is of, as the catalogue has it now; for its picture and kind.
+        names:
+          allOf: [{ $ref: "#/components/schemas/Names" }]
+          description: What the store called it when the line was priced.
         cut_code: { $ref: "#/components/schemas/CutCode" }
         cut_names:
           allOf: [{ $ref: "#/components/schemas/Names" }]

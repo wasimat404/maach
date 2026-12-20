@@ -1547,6 +1547,9 @@ export interface components {
         OrderItem: {
             /** Format: uuid */
             vendor_item_id: string;
+            /** @description Which fish the line is of, as the catalogue has it now; for its picture and kind. */
+            fish: components["schemas"]["Fish"];
+            /** @description What the store called it when the line was priced. */
             names: components["schemas"]["Names"];
             cut_code: components["schemas"]["CutCode"];
             /** @description What the cut is called, for showing the line. */
@@ -3290,6 +3293,12 @@ export interface operations {
     listMyOrders: {
         parameters: {
             query?: {
+                /**
+                 * @description Only orders whose number, or the name of a fish in them in English
+                 *     or Bengali, contains this text, whatever the case. A leading `#` is
+                 *     ignored. Longer than 60 characters is a 400 `invalid_query`.
+                 */
+                q?: string;
                 /**
                  * @description Only orders in one of these statuses, separated by commas:
                  *     `status=delivered,declined,cancelled` is an order history. Repeating
