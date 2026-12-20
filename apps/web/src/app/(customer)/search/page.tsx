@@ -1,9 +1,6 @@
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { SearchScreen } from "./search-screen";
-
-export const metadata: Metadata = { title: "Search" };
-
+// Search moved into Explore. Old links and bookmarks still land somewhere.
 export default function SearchPage() {
-  return <SearchScreen />;
+  redirect("/explore");
 }
