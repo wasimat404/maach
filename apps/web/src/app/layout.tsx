@@ -3,6 +3,8 @@ import { DM_Sans, Noto_Sans_Bengali } from "next/font/google";
 
 import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
+import { ThemeKeeper } from "@/components/theme-keeper";
+import { THEME_SCRIPT } from "@/lib/theme";
 
 import "./globals.css";
 
@@ -37,11 +39,16 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${dmSans.variable} ${bengali.variable}`}>
+    // The script below sets data-theme on <html> before React is on the page,
+    // which is exactly the difference React is told not to mind here.
+    <html lang="en" className={`${dmSans.variable} ${bengali.variable}`} suppressHydrationWarning>
       <body>
+        {/* First in the body, so the theme is chosen before anything is painted. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         {children}
         <PushKeeper />
         <PressFeedback />
+        <ThemeKeeper />
       </body>
     </html>
   );

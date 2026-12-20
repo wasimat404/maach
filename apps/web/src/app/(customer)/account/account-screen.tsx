@@ -7,6 +7,7 @@ import { Bell, ChevronRight, MapPin, ReceiptIndianRupee, type LucideIcon } from 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PushSetting } from "@/components/push-setting";
+import { ThemeSetting } from "@/components/theme-setting";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { CardLink } from "@/components/ui/card";
@@ -81,6 +82,7 @@ function AccountScreen() {
               ))}
             </ul>
             <PushSetting />
+            <ThemeSetting />
             <Button variant="secondary" fullWidth className="mt-6" onClick={leave}>
               Sign out
             </Button>
