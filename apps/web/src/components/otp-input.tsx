@@ -81,9 +81,12 @@ function OtpInput({ value, onChange, onComplete, disabled, invalid, ...aria }: O
           onKeyDown={(event) => handleKeyDown(index, event)}
           onFocus={(event) => event.target.select()}
           className={cn(
-            "h-14 w-full min-w-0 rounded-button border border-input bg-surface text-center text-xl font-heading text-text",
-            "focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20",
+            "tabular h-14 w-full min-w-0 rounded-button border border-input bg-surface text-center text-xl font-heading text-text",
+            "transition-[border-color,background-color,box-shadow] duration-200 ease-soft",
+            "focus-visible:border-primary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/15",
             "disabled:cursor-not-allowed disabled:opacity-60",
+            // A box that holds a digit is tinted, so the eye sees how far along the code is.
+            value[index] !== undefined && "border-primary/40 bg-primary-soft",
             invalid && "border-danger",
           )}
         />

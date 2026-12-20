@@ -19,7 +19,7 @@ interface ItemCardProps {
 /** One fish a store sells: its names, price per kilogram and the cuts on offer. */
 function ItemCard({ item, controls, footer }: ItemCardProps) {
   return (
-    <Card>
+    <Card elevation="raised">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="font-heading text-text">{item.names.en}</h3>
@@ -29,8 +29,8 @@ function ItemCard({ item, controls, footer }: ItemCardProps) {
             </p>
           ) : null}
         </div>
-        <p className="shrink-0 text-right">
-          <span className="font-heading text-text">{rupees(item.price_per_kg_paise)}</span>
+        <p className="tabular shrink-0 text-right">
+          <span className="text-xl font-heading text-text">{rupees(item.price_per_kg_paise)}</span>
           <span className="text-sm text-text-secondary"> /kg</span>
         </p>
       </div>

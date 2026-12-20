@@ -1,14 +1,16 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, Bell, ChevronRight, MapPin, Receipt, type LucideIcon } from "lucide-react";
+import { Bell, ChevronRight, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
+import { ListSkeleton } from "@/components/list-skeleton";
 import { PushSetting } from "@/components/push-setting";
+import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { CardLink } from "@/components/ui/card";
+import { stagger } from "@/lib/motion";
 import { signOut } from "@/lib/sign-out";
 import { useSession } from "@/lib/use-session";
 
@@ -20,7 +22,7 @@ interface Row {
 }
 
 const ROWS: readonly Row[] = [
-  { href: "/orders", icon: Receipt, title: "Orders", subtitle: "Track an order or look back at old ones" },
+  { href: "/orders", icon: ReceiptIndianRupee, title: "Orders", subtitle: "Track an order or look back at old ones" },
   { href: "/notifications", icon: Bell, title: "Notifications", subtitle: "News of your orders" },
   { href: "/account/addresses", icon: MapPin, title: "Addresses", subtitle: "Where your fish is delivered" },
 ];
@@ -47,25 +49,23 @@ function AccountScreen() {
   };
 
   return (
-    <main className="px-gutter pb-10 pt-6">
-      <Link href="/" className="inline-flex items-center gap-2 text-sm font-heading text-primary">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        All shops
-      </Link>
-      <h1 className="mt-6 text-2xl text-text">Your account</h1>
+    <main className="pb-10">
+      <TopBar
+        title="Your account"
+        subtitle={
+          session.status === "signed-in" ? `Signed in as ${session.user.phone ?? session.user.email}` : undefined
+        }
+        back={{ href: "/", label: "All shops" }}
+      />
 
-      {session.status === "signed-in" ? (
-        <>
-          <p className="mt-1 text-sm text-text-secondary">Signed in as {session.user.phone ?? session.user.email}</p>
-          <ul className="mt-6 grid gap-card-gap">
-            {ROWS.map((row) => (
-              <li key={row.href}>
-                <Link
-                  href={row.href}
-                  className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Card className="flex items-center gap-4 transition-colors hover:border-primary">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-chip bg-primary-soft text-primary">
+      <div className="px-gutter pt-5">
+        {session.status === "signed-in" ? (
+          <>
+            <ul className="grid gap-card-gap">
+              {ROWS.map((row, index) => (
+                <li key={row.href} className="animate-rise" style={stagger(index)}>
+                  <CardLink href={row.href} className="flex items-center gap-4">
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-chip bg-primary-soft text-primary">
                       <row.icon className="size-5" aria-hidden="true" />
                     </span>
                     <span className="min-w-0 flex-1">
@@ -76,21 +76,19 @@ function AccountScreen() {
                       <span className="block text-sm text-text-secondary">{row.subtitle}</span>
                     </span>
                     <ChevronRight className="size-5 shrink-0 text-text-muted" aria-hidden="true" />
-                  </Card>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <PushSetting />
-          <Button variant="secondary" fullWidth className="mt-6" onClick={leave}>
-            Sign out
-          </Button>
-        </>
-      ) : (
-        <p className="mt-6 text-sm text-text-secondary" aria-live="polite">
-          Loading…
-        </p>
-      )}
+                  </CardLink>
+                </li>
+              ))}
+            </ul>
+            <PushSetting />
+            <Button variant="secondary" fullWidth className="mt-6" onClick={leave}>
+              Sign out
+            </Button>
+          </>
+        ) : (
+          <ListSkeleton label="Loading…" />
+        )}
+      </div>
     </main>
   );
 }

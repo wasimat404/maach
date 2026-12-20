@@ -1,6 +1,7 @@
 import type { Schemas } from "@maach/api-client";
 
 import { Badge } from "@/components/ui/badge";
+import { isFinal } from "@/lib/order-stream";
 
 type Status = Schemas["OrderStatus"];
 
@@ -22,8 +23,13 @@ function statusLabel(status: Status): string {
   return STATUS[status].label;
 }
 
+// An order that can still change carries the live dot.
 function OrderStatusBadge({ status }: { status: Status }) {
-  return <Badge tone={STATUS[status].tone}>{STATUS[status].label}</Badge>;
+  return (
+    <Badge tone={STATUS[status].tone} live={!isFinal(status)}>
+      {STATUS[status].label}
+    </Badge>
+  );
 }
 
 export { OrderStatusBadge, statusLabel };

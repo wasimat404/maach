@@ -27,6 +27,16 @@ export function distance(metres: number): string {
   return `${(metres / 1000).toFixed(1)} km`;
 }
 
+/** "Gariahat Fish Centre" → "GF"; "Machhwala" → "M". Stands in for a shop's picture. */
+export function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => [...word][0]?.toUpperCase() ?? "")
+    .join("");
+}
+
 // Stores keep Indian time whatever the device is set to.
 const IST = "Asia/Kolkata";
 const CLOCK = new Intl.DateTimeFormat("en-IN", { timeZone: IST, hour: "numeric", minute: "2-digit", hour12: true });

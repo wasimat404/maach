@@ -1,10 +1,12 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { SignInForm } from "@/components/sign-in-form";
 import { Card } from "@/components/ui/card";
+import { Water } from "@/components/water";
 import { useSession } from "@/lib/use-session";
 
 /**
@@ -31,24 +33,33 @@ function LoginScreen() {
   }, [session.status, next, router]);
 
   return (
-    <main className="flex min-h-dvh flex-col px-gutter pb-8 pt-12">
-      <header>
-        <p className="text-sm font-heading text-primary">MAACH</p>
-        <h1 className="mt-2 text-2xl text-text">Sign in</h1>
-        <p className="mt-1 text-sm text-text-secondary">
-          Enter your mobile number and we will text you a 6-digit code.
-        </p>
-      </header>
-
-      <Card className="mt-6">
-        {session.status === "signed-out" ? (
-          <SignInForm role="customer" onSignedIn={() => router.replace(next)} />
-        ) : (
-          <p className="text-sm text-text-secondary" aria-live="polite">
-            {session.status === "loading" ? "Checking your session…" : "You are signed in. Taking you back…"}
+    <main className="min-h-dvh pb-8">
+      <Water className="rounded-b-sheet px-gutter pb-20 pt-5">
+        <Link
+          href="/"
+          className="inline-flex min-h-11 items-center rounded-button text-xl font-heading tracking-[0.18em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface"
+        >
+          MAACH
+        </Link>
+        <div className="animate-rise">
+          <h1 className="mt-10 text-2xl leading-tight">Sign in</h1>
+          <p className="mt-3 max-w-[32ch] text-sm text-surface/80">
+            Enter your mobile number and we will text you a 6-digit code.
           </p>
-        )}
-      </Card>
+        </div>
+      </Water>
+
+      <div className="relative -mt-10 px-gutter">
+        <Card className="animate-rise shadow-float">
+          {session.status === "signed-out" ? (
+            <SignInForm role="customer" onSignedIn={() => router.replace(next)} />
+          ) : (
+            <p className="text-sm text-text-secondary" aria-live="polite">
+              {session.status === "loading" ? "Checking your session…" : "You are signed in. Taking you back…"}
+            </p>
+          )}
+        </Card>
+      </div>
     </main>
   );
 }

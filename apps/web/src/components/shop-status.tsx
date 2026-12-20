@@ -10,7 +10,11 @@ type Shop = Schemas["Shop"];
 /** Open, or closed with whatever can be said about when it reopens. */
 function ShopStatus({ shop }: { shop: Pick<Shop, "open_now" | "next_open_at"> }) {
   if (shop.open_now) {
-    return <Badge tone="success">Open</Badge>;
+    return (
+      <Badge tone="success" live>
+        Open
+      </Badge>
+    );
   }
   return (
     <span className="flex flex-wrap items-center gap-2">
@@ -35,7 +39,7 @@ function ShopRating({ shop }: { shop: Pick<Shop, "rating_avg" | "rating_count"> 
   return (
     <span className="inline-flex items-center gap-1 text-sm text-text-secondary">
       <Star className="size-4 fill-current text-warning" aria-hidden="true" />
-      <span className="font-heading text-text">{shop.rating_avg.toFixed(1)}</span>
+      <span className="tabular font-heading text-text">{shop.rating_avg.toFixed(1)}</span>
       <span aria-hidden="true">({shop.rating_count})</span>
       <span className="sr-only">
         out of 5, from {reviews}

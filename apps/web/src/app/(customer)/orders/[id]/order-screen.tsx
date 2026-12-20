@@ -1,14 +1,15 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Phone } from "lucide-react";
+import { Bike, Check, ChefHat, Clock, Package, Phone, ThumbsUp, X, type LucideIcon } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { InfoBanner } from "@/components/info-banner";
+import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderReview } from "@/components/order-review";
 import { statusLabel } from "@/components/order-status";
+import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -29,6 +30,16 @@ type Page =
 
 // The road an order travels when nothing goes wrong.
 const STEPS: readonly Status[] = ["placed", "accepted", "preparing", "ready_for_pickup", "out_for_delivery", "delivered"];
+
+// The picture for each step, shown large above the timeline.
+const STEP_ICON: Partial<Record<Status, LucideIcon>> = {
+  placed: Clock,
+  accepted: ThumbsUp,
+  preparing: ChefHat,
+  ready_for_pickup: Package,
+  out_for_delivery: Bike,
+  delivered: Check,
+};
 
 const STEP_TEXT: Record<string, string> = {
   placed: "Order placed",
@@ -146,38 +157,39 @@ function OrderScreen({ id }: { id: string }) {
     }
   };
 
+  const order = page.status === "ready" ? page.order : null;
+
   return (
-    <main className="px-gutter pb-10 pt-6">
-      <Link href="/orders" className="inline-flex items-center gap-2 text-sm font-heading text-primary">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Your orders
-      </Link>
+    <main className="pb-10">
+      <TopBar
+        title={order ? `Order ${order.number}` : "Your order"}
+        subtitle={order ? `From ${order.store.name}` : undefined}
+        back={{ href: "/orders", label: "Your orders" }}
+      />
 
-      {!signedIn || page.status === "loading" ? (
-        <p className="mt-8 text-sm text-text-secondary" aria-live="polite">
-          Loading your order…
-        </p>
-      ) : null}
-      {signedIn && page.status === "missing" ? (
-        <Card className="mt-8">
-          <h1 className="text-xl text-text">We cannot find that order</h1>
-          <p className="mt-2 text-sm text-text-secondary">It may belong to a different account.</p>
-        </Card>
-      ) : null}
-      {signedIn && page.status === "failed" ? (
-        <p role="alert" className="mt-8 rounded-card bg-danger-soft p-4 text-sm text-danger">
-          {page.message}
-        </p>
-      ) : null}
+      <div className="px-gutter pt-5">
+        {!signedIn || page.status === "loading" ? <ListSkeleton label="Loading your order…" rows={2} /> : null}
+        {signedIn && page.status === "missing" ? (
+          <Card elevation="raised" className="animate-rise">
+            <h2 className="text-xl text-text">We cannot find that order</h2>
+            <p className="mt-2 text-sm text-text-secondary">It may belong to a different account.</p>
+          </Card>
+        ) : null}
+        {signedIn && page.status === "failed" ? (
+          <p role="alert" className="rounded-card bg-danger-soft p-4 text-sm text-danger">
+            {page.message}
+          </p>
+        ) : null}
 
-      {signedIn && page.status === "ready" ? (
-        <Tracked
-          order={page.order}
-          error={error}
-          onCancel={() => setConfirming(true)}
-          onReviewed={(order) => setPage({ status: "ready", order })}
-        />
-      ) : null}
+        {signedIn && order ? (
+          <Tracked
+            order={order}
+            error={error}
+            onCancel={() => setConfirming(true)}
+            onReviewed={(reviewed) => setPage({ status: "ready", order: reviewed })}
+          />
+        ) : null}
+      </div>
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
@@ -211,38 +223,64 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
   const reachedAt = new Map((order.events ?? []).map((e) => [e.to_status, e.created_at]));
   const mayCancel = order.status === "placed" || order.status === "accepted";
 
+  const Icon = fellThrough ? X : (STEP_ICON[order.status] ?? Clock);
+  const moving = !isFinal(order.status);
+
   return (
     <>
-      <header className="mt-6">
-        <p className="text-sm text-text-secondary">Order {order.number}</p>
-        <h1 className="mt-1 text-2xl text-text" aria-live="polite">
+      {/* The status hero of the component inventory: a large icon in a circle,
+          with rings going out from it for as long as the order can still move. */}
+      <div className="flex animate-rise flex-col items-center pb-2 pt-3 text-center">
+        <span
+          className={cn(
+            "relative flex size-20 items-center justify-center rounded-chip",
+            fellThrough ? "bg-danger-soft text-danger" : "bg-success-soft text-success",
+            moving && "pulse [--pulse-reach:1.45]",
+          )}
+        >
+          <Icon key={order.status} className="size-9 animate-pop" aria-hidden="true" />
+        </span>
+        <h2 className="mt-5 text-2xl text-text" aria-live="polite">
           {statusLabel(order.status)}
-        </h1>
-        <p className="mt-1 text-sm text-text-secondary">From {order.store.name}</p>
-      </header>
+        </h2>
+      </div>
 
       {fellThrough ? (
         <p role="status" className="mt-4 rounded-card bg-danger-soft p-4 text-sm text-danger">
           {endedBecause(order)}
         </p>
       ) : (
-        <Card className="mt-6">
+        <Card elevation="raised" className="mt-4">
           <ol>
             {STEPS.map((step, i) => {
               const done = i <= reached;
               const at = reachedAt.get(step);
               return (
-                <li key={step} className="flex gap-3 pb-4 last:pb-0" aria-current={i === reached ? "step" : undefined}>
+                <li
+                  key={step}
+                  className="relative flex gap-3 pb-5 last:pb-0"
+                  aria-current={i === reached ? "step" : undefined}
+                >
+                  {/* The line down to the next step, green once that step is reached too. */}
+                  {i < STEPS.length - 1 ? (
+                    <span
+                      className={cn(
+                        "absolute bottom-0 left-[11px] top-6 w-0.5 rounded-chip transition-colors duration-500",
+                        i < reached ? "bg-success" : "bg-border",
+                      )}
+                      aria-hidden="true"
+                    />
+                  ) : null}
                   <span
                     className={cn(
-                      "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-chip border",
+                      "relative flex size-6 shrink-0 items-center justify-center rounded-chip border transition-colors duration-500",
                       done ? "border-success bg-success text-surface" : "border-border bg-surface",
                     )}
                     aria-hidden="true"
                   >
-                    {done ? <Check className="size-3" /> : null}
+                    {done ? <Check className="size-3.5 animate-pop" /> : null}
                   </span>
-                  <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-sm">
+                  <span className="tabular flex min-w-0 flex-1 items-baseline justify-between gap-3 pt-0.5 text-sm">
                     <span className={done ? "font-heading text-text" : "text-text-muted"}>{STEP_TEXT[step]}</span>
                     {at ? <span className="shrink-0 text-text-secondary">{timeOfDay(at)}</span> : null}
                   </span>
@@ -260,9 +298,9 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
 
       {order.status === "delivered" ? <OrderReview order={order} onReviewed={onReviewed} /> : null}
 
-      <Card className="mt-card-gap">
-        <h2 className="font-heading text-text">What you ordered</h2>
-        <ul className="mt-3 grid gap-2 text-sm">
+      <Card elevation="raised" className="mt-card-gap">
+        <h3 className="font-heading text-text">What you ordered</h3>
+        <ul className="tabular mt-3 grid gap-2 text-sm">
           {order.items.map((item) => (
             <li key={`${item.vendor_item_id}:${item.cut_code}`} className="flex justify-between gap-3">
               <span className="text-text">
@@ -273,13 +311,13 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
             </li>
           ))}
         </ul>
-        <dl className="mt-3 grid grid-cols-[1fr_auto] gap-y-1 border-t border-border pt-3 text-sm">
+        <dl className="tabular mt-3 grid grid-cols-[1fr_auto] items-baseline gap-y-1 border-t border-border pt-3 text-sm">
           <dt className="text-text-secondary">Delivery</dt>
           <dd className="text-right text-text">
             {order.delivery_fee_paise === 0 ? "Free" : rupees(order.delivery_fee_paise)}
           </dd>
-          <dt className="font-heading text-text">Total</dt>
-          <dd className="text-right font-heading text-text">{rupees(order.total_paise)}</dd>
+          <dt className="text-base font-heading text-text">Total</dt>
+          <dd className="text-right text-xl font-heading text-text">{rupees(order.total_paise)}</dd>
         </dl>
         <p className="mt-3 text-sm text-text-secondary">
           {order.payment_status === "paid"
@@ -290,15 +328,18 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
         </p>
       </Card>
 
-      <Card className="mt-card-gap">
-        <h2 className="font-heading text-text">Delivering to</h2>
+      <Card elevation="raised" className="mt-card-gap">
+        <h3 className="font-heading text-text">Delivering to</h3>
         <p className="mt-2 text-sm text-text-secondary">
           {[order.address.label, order.address.line1, order.address.line2, order.address.city, order.address.pincode]
             .filter(Boolean)
             .join(", ")}
         </p>
         {order.customer_note ? <p className="mt-2 text-sm text-text-secondary">Your note: {order.customer_note}</p> : null}
-        <a href={`tel:${order.store.phone}`} className="mt-4 inline-flex items-center gap-2 text-sm font-heading text-primary">
+        <a
+          href={`tel:${order.store.phone}`}
+          className="mt-4 inline-flex items-center gap-2 rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           <Phone className="size-4" aria-hidden="true" />
           Call {order.store.name}
         </a>

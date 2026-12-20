@@ -70,7 +70,7 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
 
   const optionClass = (selected: boolean) =>
     cn(
-      "flex w-full items-start gap-3 rounded-button border px-4 py-3 text-left text-sm transition-colors",
+      "relative flex w-full items-start gap-3 rounded-button border px-4 py-3 text-left text-sm transition-[transform,background-color,border-color] duration-200 ease-soft active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       selected ? "border-primary bg-primary-soft" : "border-border bg-surface hover:bg-primary-soft",
     );
 
@@ -103,6 +103,7 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
                   type="button"
                   className={optionClass(current?.addressId === address.id)}
                   aria-pressed={current?.addressId === address.id}
+                  data-ripple=""
                   onClick={() => choose(placeFromAddress(address))}
                 >
                   <MapPin className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
@@ -131,12 +132,13 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
                 <button
                   type="button"
                   aria-pressed={selected}
+                  data-ripple=""
                   onClick={() => choose(area)}
                   className={cn(
-                    "h-10 rounded-chip border px-4 text-sm font-heading transition-colors",
+                    "relative h-10 rounded-chip border px-4 text-sm font-heading transition-[transform,background-color,border-color] duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     selected
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-surface text-text-secondary hover:bg-primary-soft",
+                      ? "border-primary bg-primary text-primary-foreground [--ripple:var(--color-surface)]"
+                      : "border-border bg-surface text-text hover:border-primary/40 hover:bg-primary-soft",
                   )}
                 >
                   {area.label}
