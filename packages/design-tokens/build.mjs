@@ -49,12 +49,27 @@ const sections = [
   ],
 ];
 
+// The dark theme is the same names with other values. Only what differs is
+// listed: a name left out (the white that sits on the brand blue, the radii,
+// the type) is the same in both. It is applied wherever an ancestor carries
+// data-theme="dark", which the web app sets on <html>.
+const dark = [
+  ...flatten(tokens.dark.color).map(([k, v]) => [`--color-${k}`, v]),
+  ...flatten(tokens.dark.shadow).map(([k, v]) => [`--shadow-${k}`, v]),
+];
+
 const css = [
   "/* Generated from tokens.json by build.mjs. Do not edit; run `pnpm tokens`. */",
   "@theme {",
   sections
     .map(([title, vars]) => [`  /* ${title} */`, ...vars.map(([name, value]) => `  ${name}: ${value};`)].join("\n"))
     .join("\n\n"),
+  "}",
+  "",
+  "/* Dark theme */",
+  '[data-theme="dark"] {',
+  ...dark.map(([name, value]) => `  ${name}: ${value};`),
+  "  color-scheme: dark;",
   "}",
   "",
 ].join("\n");
