@@ -463,7 +463,8 @@ The first pass of the customer screens was judged flat. This is what changed and
 
 - Every photograph in the app is CC0 (no copyright, free for commercial use), from the WordPress Photo Directory. `apps/web/src/photos/SOURCES.md` lists each file with the page it came from; a photograph is not committed without its row there.
 - No photograph shows a person who can be recognised. A free licence covers the photographer's rights, not the rights of someone pictured, and a face on a shop's front page reads as that person recommending it. Faces wait for pictures whose subjects have agreed in writing.
-- The catalogue has no pictures of its own yet. Until shops or the admin can upload them, a fish is shown beside one photograph of its kind (river fish, sea fish, prawn, crab, dried), small, as a marker. Only a species we hold a true photograph of (ilish, so far) is described as that fish to a screen reader. Showing one species' photograph large on another's card would mislead people who know their fish.
+- The catalogue has no pictures of its own yet. Until shops or the admin can upload them, a fish is shown with one photograph of its kind (river fish, sea fish, prawn, crab, dried). Only a species we hold a true photograph of (ilish, so far) is described as that fish to a screen reader.
+- From the approved Home and Explore layouts on, that photograph is large, because the design gives every fish a large one. A katla under a picture of another carp is wrong to anyone who knows their fish, so this is a gap to close before launch, with real photographs of each fish from the shops or the client, not a way to leave it.
 - Photographs are imported, not served from `public/`, so Next sizes them for each screen, serves a modern format and shows a blurred preview while they load.
 
 **Fish decoration**
@@ -491,3 +492,28 @@ The approved customer design opens on fish, not on shops: "Fresh picks" on the h
 - Browsing lists fish alphabetically by English name, and for the same fish open stores first and nearer first, as search does. So the same fish from two shops sit together and their prices can be compared.
 - A fish the catalogue has retired is not listed, even if a shop still has it in stock.
 - The multi-vendor model underneath is unchanged: an order still comes from one shop.
+
+## Home and Explore to the approved design (2026-12-21)
+
+The client's approved customer design arrived as a Figma file after the first customer screens were built. Home and Explore are rebuilt from its 2x exports (`01 / Home`, `02 / Explore fish`). The rest follow as their exports arrive.
+
+**Read off the frames**
+
+- The typeface is DM Sans, which settles the handoff's open item 2. Headings are set at 700; that weight is read from the exports by eye, since the file's text panel could not be opened, and is to be checked against it.
+- The design's sizes outside the handoff's 14/16/20/24 scale (10, 12 and 18) and its two larger radii (16 for a search field, 20 for a product card) are added to the tokens.
+- The four tabs are Home, Explore, Orders and Profile, as on every frame but one. The Home frame alone has a red "Maach" ribbon in place of Orders; what it opens is not shown anywhere, so it is left out until someone says.
+- The frames say "freshcatch" in the header and "Maach" in their copy. The app says "maach", per the handoff's open item 1, set in the design's lower case beside its fish mark.
+
+**Where the app differs from the frames, and why**
+
+- Every fish names the shop selling it. The design has no shops in it, but an order comes from one shop and the same fish costs differently at two.
+- A tile's price is for its starter pack: the fish's first cut at the smallest weight the shop sells, which is what the "+" adds. The price is worked out in the browser with the server's own rounding and is for display; the cart is priced by the server as before.
+- The categories are the catalogue's five (river fish, sea fish, prawns, crab, dry fish). The design's "Whole fish" and "Fillets" are cuts, not kinds of fish, and cannot be browsed by.
+- The rating beside a fish is the shop's, since reviews are of orders and shops. It is not shown until the shop has one.
+- "24 fresh choices" needs a total the paged API does not give, so the count is exact only once the last page is loaded and carries a "+" until then.
+- The Filter button is not there yet. Its sheet filters by price, rating and cut, none of which the API can do; it arrives with them rather than as a button that does nothing.
+- The shops near you are listed under the fish on Home, which the design leaves out, so that a shop can still be opened and browsed whole.
+- A tile leads to its shop's page. The design's product page comes with its own export.
+- The floating cart bar stays, above the tab bar: the design shows no way from Home to the cart.
+- Before a place is chosen, the earlier opening screen (blue header, three photographs, the place picker) remains; the design's home assumes a place.
+- `/search` now redirects to `/explore`, which does both.
