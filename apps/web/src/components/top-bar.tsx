@@ -2,6 +2,8 @@ import * as React from "react";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 
+import { FishMotif } from "@/components/art/fish-motif";
+
 interface TopBarProps {
   title: string;
   subtitle?: React.ReactNode;
@@ -31,7 +33,11 @@ function TopBar({ title, subtitle, back, action }: TopBarProps) {
         <h1 className="truncate text-base text-text">{title}</h1>
         {subtitle ? <p className="truncate text-sm text-text-secondary">{subtitle}</p> : null}
       </div>
-      {action ? <div className="shrink-0 pr-2">{action}</div> : null}
+      {action ? (
+        <div className="shrink-0 pr-2">{action}</div>
+      ) : (
+        <FishMotif className="mr-3 h-5 w-10 shrink-0 text-primary/20" />
+      )}
     </header>
   );
 }

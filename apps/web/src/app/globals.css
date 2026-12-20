@@ -180,7 +180,7 @@
 }
 
 /*
- * The water-drop press. `components/ripples.tsx` puts a `.ripple` layer inside
+ * The water-drop press. `components/press-feedback.tsx` puts a `.ripple` layer inside
  * the pressed element and one `i` per ring, centred on the finger and sized to
  * reach the furthest corner. The first ring is a soft disc with a brighter rim;
  * the second is the rim alone, a beat later, the way a drop leaves two rings.
@@ -317,6 +317,53 @@
   }
 }
 
+/* Three fish crossing the water, each at its own depth, size and pace. */
+.water-fish {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--color-surface) 26%, transparent);
+}
+
+.water-fish svg {
+  position: absolute;
+  left: 0;
+  top: 62%;
+  width: 3.25rem;
+  height: 1.625rem;
+  animation: swim 30s linear infinite;
+}
+
+.water-fish svg:nth-child(2) {
+  top: 80%;
+  width: 2.25rem;
+  height: 1.125rem;
+  animation-duration: 42s;
+  animation-delay: -17s;
+}
+
+.water-fish svg:nth-child(3) {
+  top: 44%;
+  width: 1.75rem;
+  height: 0.875rem;
+  animation-duration: 36s;
+  animation-delay: -29s;
+}
+
+/* The motif faces left, so it is turned round to swim to the right. */
+@keyframes swim {
+  from {
+    transform: translate(-4rem, 0) scaleX(-1);
+  }
+  50% {
+    transform: translate(14rem, -0.5rem) scaleX(-1);
+  }
+  to {
+    transform: translate(32rem, 0) scaleX(-1);
+  }
+}
+
 /*
  * A dot with rings going out from it, for the step an order is at right now.
  * It takes the colour of the text around it, and has to sit on an element that
@@ -349,6 +396,84 @@
 }
 
 /*
+ * The moment an order is placed (components/order-placed.tsx): a fish leaps
+ * out of the water in an arc and dives back in, throwing drops where it leaves
+ * and where it lands. `.leap` is a window whose lower edge is the water line,
+ * so the fish is only seen while it is in the air.
+ */
+.leap {
+  position: relative;
+  width: 16rem;
+  height: 11rem;
+  overflow: hidden;
+}
+
+.leap-fish {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 6.5rem;
+  height: 3.25rem;
+  margin-left: -3.25rem;
+  animation: leap 1.5s cubic-bezier(0.35, 0.1, 0.35, 1) 0.3s both;
+}
+
+/* Nose up on the way out, level at the top, nose down on the way in. */
+@keyframes leap {
+  from {
+    transform: translate(-5rem, 4.5rem) rotate(-58deg) scaleX(-1);
+  }
+  45% {
+    transform: translate(0, -6rem) rotate(0deg) scaleX(-1);
+  }
+  to {
+    transform: translate(5rem, 5rem) rotate(62deg) scaleX(-1);
+  }
+}
+
+.leap-drops {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+}
+
+.leap-drops i {
+  position: absolute;
+  bottom: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+  /* Unseen until its moment: the animation does not fill backwards. */
+  opacity: 0;
+  animation: drop 0.7s cubic-bezier(0.2, 0.7, 0.4, 1) var(--at) forwards;
+}
+
+@keyframes drop {
+  from {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: translate(var(--dx), var(--dy)) scale(0.4);
+    opacity: 0;
+  }
+}
+
+/* The surface the fish breaks: one long wave, sliding by a wavelength. */
+.leap-water {
+  width: 32rem;
+  max-width: none;
+  animation: tide 2.4s linear infinite;
+}
+
+@keyframes tide {
+  to {
+    transform: translateX(-4rem);
+  }
+}
+
+/*
  * People who ask their device for less motion get none of the above: things
  * appear in place, and the water is still.
  */
@@ -364,6 +489,7 @@
   }
 
   .water-rings,
+  .water-fish,
   .ripple {
     display: none;
   }

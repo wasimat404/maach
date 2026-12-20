@@ -1,8 +1,10 @@
+import Image from "next/image";
 import type { Schemas } from "@maach/api-client";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { rupees, weight } from "@/lib/format";
+import { photoFor } from "@/photos";
 
 type Item = Schemas["ShopItem"];
 
@@ -18,10 +20,20 @@ interface ItemCardProps {
 
 /** One fish a store sells: its names, price per kilogram and the cuts on offer. */
 function ItemCard({ item, controls, footer }: ItemCardProps) {
+  const photo = photoFor(item.fish);
   return (
     <Card elevation="raised">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex items-start gap-3">
+        {/* The fish itself where we hold its picture, described for those who
+            cannot see it; otherwise one of its kind, as decoration. */}
+        <Image
+          src={photo.image}
+          alt={photo.exact ? photo.alt : ""}
+          placeholder="blur"
+          sizes="56px"
+          className="size-14 shrink-0 rounded-card object-cover"
+        />
+        <div className="min-w-0 flex-1">
           <h3 className="font-heading text-text">{item.names.en}</h3>
           {item.names.bn ? (
             <p lang="bn" className="text-sm text-text-secondary">

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { Search } from "lucide-react";
 
@@ -14,6 +15,7 @@ import { api } from "@/lib/api";
 import { choosePlace, placeFromAddress } from "@/lib/place";
 import { usePlace } from "@/lib/use-place";
 import { useSession } from "@/lib/use-session";
+import { fisherman, ilishOnIce, prawnsOnLeaf } from "@/photos";
 
 import { NearbyStores } from "./nearby-stores";
 
@@ -48,7 +50,22 @@ function Home() {
   // or the search field) is pulled up to sit across its lower edge.
   return (
     <main className="pb-10">
-      <Water className="rounded-b-sheet px-gutter pb-16 pt-5">
+      <Water
+        className="rounded-b-sheet px-gutter pb-16 pt-5"
+        backdrop={
+          place.status === "chosen" ? (
+            // The catch, fading into the water where the words are.
+            <Image
+              src={ilishOnIce}
+              alt=""
+              priority
+              placeholder="blur"
+              sizes="(min-width: 448px) 290px, 65vw"
+              className="absolute inset-y-0 right-0 -z-[1] h-full w-[65%] object-cover [mask-image:linear-gradient(to_right,transparent,black_55%)]"
+            />
+          ) : null
+        }
+      >
         <header className="flex min-h-11 items-center justify-between gap-4">
           {place.status === "chosen" ? (
             <PlaceBar place={place.place} onWater />
@@ -60,15 +77,40 @@ function Home() {
 
         {place.status === "none" ? (
           <div className="animate-rise">
-            <h1 className="mt-10 max-w-[16ch] text-2xl leading-tight">Fresh fish from shops near you</h1>
+            <h1 className="mt-8 max-w-[16ch] text-2xl leading-tight">Fresh fish from shops near you</h1>
             <p className="mt-3 max-w-[34ch] text-sm text-surface/80">
               Tell us where to deliver and we will show the fish shops that reach you.
             </p>
+            {/* What is on the counters this morning. */}
+            <div className="mt-6 grid h-44 grid-cols-3 grid-rows-2 gap-2">
+              <Image
+                src={ilishOnIce}
+                alt="Ilish on ice at a fish market"
+                priority
+                placeholder="blur"
+                sizes="(min-width: 448px) 275px, 62vw"
+                className="col-span-2 row-span-2 size-full rounded-card object-cover"
+              />
+              <Image
+                src={prawnsOnLeaf}
+                alt="Raw prawns on a banana leaf"
+                placeholder="blur"
+                sizes="(min-width: 448px) 135px, 30vw"
+                className="size-full rounded-card object-cover"
+              />
+              <Image
+                src={fisherman}
+                alt="A fisherman pulling in his net from a wooden boat"
+                placeholder="blur"
+                sizes="(min-width: 448px) 135px, 30vw"
+                className="size-full rounded-card object-cover"
+              />
+            </div>
           </div>
         ) : null}
 
         {place.status === "chosen" ? (
-          <p className="mt-8 max-w-[18ch] animate-rise text-2xl font-heading leading-tight tracking-[-0.015em]">
+          <p className="mt-8 max-w-[13ch] animate-rise text-2xl font-heading leading-tight tracking-[-0.015em] [text-shadow:0_1px_12px_rgb(15_39_74/0.35)]">
             This morning&apos;s catch, cut the way you cook it.
           </p>
         ) : null}
