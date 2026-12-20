@@ -525,12 +525,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Search for a fish across the stores that deliver to a point
-         * @description Items on sale whose fish matches `q`, from stores that deliver to the
-         *     point. The fish is matched as in `GET /v1/fish`: English, Bengali,
-         *     aliases and misspellings. Results for the best-matching fish come
-         *     first; for the same fish, open stores before closed ones and nearer
-         *     before farther.
+         * What is on sale at the stores that deliver to a point
+         * @description With `q`, a search: items on sale whose fish matches it. The fish is
+         *     matched as in `GET /v1/fish`: English, Bengali, aliases and
+         *     misspellings. Results for the best-matching fish come first.
+         *
+         *     Without `q`, everything on sale, for browsing, with the fish in
+         *     alphabetical order.
+         *
+         *     Either way, for the same fish, open stores come before closed ones and
+         *     nearer before farther, and `category` keeps the results to one kind of
+         *     fish.
          */
         get: operations["searchItems"];
         put?: never;
@@ -2941,8 +2946,13 @@ export interface operations {
     searchItems: {
         parameters: {
             query: {
-                /** @description Search text, at least 2 characters. */
-                q: string;
+                /**
+                 * @description Search text, at least 2 characters. Leave the parameter out to
+                 *     browse; sending it empty is a search for nothing and is refused.
+                 */
+                q?: string;
+                /** @description Only fish of this category. */
+                category?: components["schemas"]["FishCategory"];
                 /**
                  * @description Latitude of the delivery point, in decimal degrees.
                  * @example 22.5177
@@ -2978,8 +2988,9 @@ export interface operations {
             };
             /**
              * @description `lat` or `lng` is missing or malformed (`invalid_location`), `q` is
-             *     shorter than 2 characters (`query_too_short`), or `limit` or
-             *     `cursor` is invalid (`invalid_page`).
+             *     sent but shorter than 2 characters (`query_too_short`), `category`
+             *     is not a category (`invalid_category`), or `limit` or `cursor` is
+             *     invalid (`invalid_page`).
              */
             400: {
                 headers: {
