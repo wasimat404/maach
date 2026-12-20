@@ -7,6 +7,16 @@ export function rupees(paise: number): string {
   return RUPEES.format(paise / 100);
 }
 
+/**
+ * What a weight costs at a price per kilogram, in paise, rounded the way the
+ * server rounds it (half a paisa up; services/api/internal/orders/pricing.go).
+ * For showing a price beside a fish before it is in the cart: what is charged
+ * is always the server's own sum.
+ */
+export function amount(grams: number, perKgPaise: number): number {
+  return Math.floor((grams * perKgPaise + 500) / 1000);
+}
+
 /** 500 → "500 g"; 1500 → "1.5 kg". */
 export function weight(grams: number): string {
   if (grams < 1000) {

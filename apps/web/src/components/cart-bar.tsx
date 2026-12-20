@@ -4,7 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ShoppingBag } from "lucide-react";
 
+import { hasTabBar } from "@/components/tab-bar";
 import { useCart } from "@/lib/use-cart";
+import { cn } from "@/lib/utils";
 
 /** A bar along the bottom of the customer screens while there is a cart. */
 function CartBar() {
@@ -19,7 +21,15 @@ function CartBar() {
     <>
       {/* Keeps the last of the page clear of the bar. */}
       <div className="h-24" aria-hidden="true" />
-      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-md animate-rise px-gutter pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div
+        className={cn(
+          "fixed inset-x-0 z-30 mx-auto w-full max-w-md animate-rise px-gutter",
+          // On a screen with the tab bar, the cart bar floats just above it.
+          hasTabBar(pathname)
+            ? "bottom-[calc(4.5rem+env(safe-area-inset-bottom))] pb-3"
+            : "bottom-0 pb-[max(1rem,env(safe-area-inset-bottom))]",
+        )}
+      >
         <Link
           href="/cart"
           data-ripple=""
