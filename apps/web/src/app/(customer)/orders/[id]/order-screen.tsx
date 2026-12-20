@@ -7,6 +7,7 @@ import type { Schemas } from "@maach/api-client";
 
 import { InfoBanner } from "@/components/info-banner";
 import { ListSkeleton } from "@/components/list-skeleton";
+import { OrderPlaced } from "@/components/order-placed";
 import { OrderReview } from "@/components/order-review";
 import { statusLabel, statusTone } from "@/components/order-status";
 import { TopBar } from "@/components/top-bar";
@@ -15,6 +16,7 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import { rupees, timeOfDay, weight } from "@/lib/format";
+import { takeJustPlaced } from "@/lib/just-placed";
 import { followOrder, isFinal, type OrderEvent } from "@/lib/order-stream";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
@@ -104,6 +106,17 @@ function OrderScreen({ id }: { id: string }) {
   const [confirming, setConfirming] = React.useState(false);
   const [cancelling, setCancelling] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
+  // Arriving here straight from placing the order is celebrated, once, unless
+  // the person has asked their device for less motion. Decided before the
+  // first paint, so the loading bars are never seen under it.
+  const [celebrating, setCelebrating] = React.useState(false);
+  React.useLayoutEffect(() => {
+    if (takeJustPlaced(id) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setCelebrating(true);
+    }
+  }, [id]);
+  const endCelebration = React.useCallback(() => setCelebrating(false), []);
 
   React.useEffect(() => {
     if (session.status === "signed-out") {
@@ -200,6 +213,8 @@ function OrderScreen({ id }: { id: string }) {
           />
         ) : null}
       </div>
+
+      {celebrating ? <OrderPlaced shop={order?.store.name} onDone={endCelebration} /> : null}
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>

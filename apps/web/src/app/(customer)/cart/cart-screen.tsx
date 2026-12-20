@@ -17,6 +17,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import { cartLines, clearCart, setLineGrams, type Cart } from "@/lib/cart";
 import { opensAt, rupees, weight } from "@/lib/format";
+import { haptic } from "@/lib/haptics";
+import { markJustPlaced } from "@/lib/just-placed";
 import { getPlace } from "@/lib/place";
 import { useCart } from "@/lib/use-cart";
 import { useSession } from "@/lib/use-session";
@@ -156,6 +158,7 @@ function CartScreen() {
       });
       if (data) {
         clearCart();
+        markJustPlaced(data.id);
         router.replace(`/orders/${data.id}`);
         return;
       }
@@ -163,6 +166,7 @@ function CartScreen() {
         // Something sold while the customer was deciding; show which.
         setPricing({ status: "lines", problems: lineProblems(failure.error.fields) });
       }
+      haptic("warning");
       setError(describeError(failure, response));
     } catch {
       // The request may or may not have arrived. Pressing the button again
