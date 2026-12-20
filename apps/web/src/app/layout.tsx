@@ -1,23 +1,25 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Noto_Sans_Bengali } from "next/font/google";
+import { DM_Sans, Noto_Sans_Bengali } from "next/font/google";
 
 import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
 
 import "./globals.css";
 
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
+// The typeface of the approved designs. The extended Latin subset is the one
+// that carries the rupee sign.
+const dmSans = DM_Sans({
+  subsets: ["latin", "latin-ext"],
+  variable: "--font-dm-sans",
   display: "swap",
 });
 
-// Inter has no Bengali glyphs, and fish names are shown in Bengali everywhere.
+// DM Sans has no Bengali glyphs, and fish names are shown in Bengali everywhere.
 // Without a font of our own, a device with no Bengali system font shows empty
 // boxes. The browser only downloads this when Bengali text is on the page.
 const bengali = Noto_Sans_Bengali({
   subsets: ["bengali"],
-  weight: ["400", "600"],
+  weight: ["400", "700"],
   variable: "--font-bengali",
   display: "swap",
 });
@@ -35,7 +37,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${bengali.variable}`}>
+    <html lang="en" className={`${dmSans.variable} ${bengali.variable}`}>
       <body>
         {children}
         <PushKeeper />
