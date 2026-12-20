@@ -517,3 +517,11 @@ The client's approved customer design arrived as a Figma file after the first cu
 - The floating cart bar stays, above the tab bar: the design shows no way from Home to the cart.
 - Before a place is chosen, the earlier opening screen (blue header, three photographs, the place picker) remains; the design's home assumes a place.
 - `/search` now redirects to `/explore`, which does both.
+
+## Orders: a fish on every line, and search (2026-12-21)
+
+The approved "My Orders" screen shows a picture beside each order and has a box to "search order ID or fish".
+
+- An order line, and a priced cart line, now carries `fish`: the catalogue's entry for what the listing is of. It is read through the listing when the order is shown, not copied onto the line, because it is not one of the things an order has to freeze: a listing is of one fish for good. The line's `names` is still the store's own wording at the moment of pricing.
+- `GET /v1/orders?q=` keeps the customer's orders whose number, or a fish in them (English or Bengali name as on the line), contains the text. It is a filter over one customer's orders, which are few; it uses no index and is deliberately not offered on the store's or the admin's lists, where it would scan.
+- What is typed is matched as written: `%` and `_` are not wildcards. A leading `#` is dropped, since order numbers are shown with one and stored without.
