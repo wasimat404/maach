@@ -456,3 +456,27 @@ The first pass of the customer screens was judged flat. This is what changed and
 - Two curves only: `ease-soft` for things arriving, `ease-spring` for things answering a touch.
 - Under `prefers-reduced-motion` all of it is off: no rings, no rise, no shimmer.
 - No animation library. Everything is CSS keyframes and one small listener.
+
+## Photographs, fish decoration and haptics (2026-12-21)
+
+**Photographs**
+
+- Every photograph in the app is CC0 (no copyright, free for commercial use), from the WordPress Photo Directory. `apps/web/src/photos/SOURCES.md` lists each file with the page it came from; a photograph is not committed without its row there.
+- No photograph shows a person who can be recognised. A free licence covers the photographer's rights, not the rights of someone pictured, and a face on a shop's front page reads as that person recommending it. Faces wait for pictures whose subjects have agreed in writing.
+- The catalogue has no pictures of its own yet. Until shops or the admin can upload them, a fish is shown beside one photograph of its kind (river fish, sea fish, prawn, crab, dried), small, as a marker. Only a species we hold a true photograph of (ilish, so far) is described as that fish to a screen reader. Showing one species' photograph large on another's card would mislead people who know their fish.
+- Photographs are imported, not served from `public/`, so Next sizes them for each screen, serves a modern format and shows a blurred preview while they load.
+
+**Fish decoration**
+
+- One motif, drawn the way a fish is on alpona and kantha work, is used throughout: swimming across the blue header, faint at the end of the top bar, and as *jora maach* (the pair of fish) closing every customer screen. It is decoration and hidden from screen readers.
+
+**Placing an order**
+
+- An order that has just been placed is celebrated for three seconds over its own screen: a fish leaps out of the water and dives back, then a tick. It says "Order placed" and that the shop has ten minutes to accept, because at that moment nothing is confirmed.
+- It plays once. The cart notes the order's id in `sessionStorage` and the order screen takes the note; a reload, or opening the order later, does not replay it. With reduced motion it does not play at all.
+
+**Haptics**
+
+- Anything that ripples when pressed also gives a short buzz (8ms) when the press lands as a click, so a scroll that started on a button does not buzz. A placed order gives a two-beat buzz and a refused one two knocks.
+- Android browsers vibrate through `navigator.vibrate`. Safari on iPhone has no such call; from iOS 17.4 it ticks when a switch-style checkbox is toggled, so a hidden one is toggled instead. That path follows a published technique and has not been tried on a real iPhone from here.
+- There is no setting to turn haptics off: the phone's own setting governs it.
