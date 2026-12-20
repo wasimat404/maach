@@ -3,6 +3,7 @@ package orders
 import (
 	"github.com/google/uuid"
 
+	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/i18n"
 )
 
@@ -18,7 +19,10 @@ const (
 // Line is one priced line of a cart or an order: a weight of one listing in
 // one cut, at the prices the server read from the store's listing.
 type Line struct {
-	VendorItemID           uuid.UUID
+	VendorItemID uuid.UUID
+	// Fish is the catalogue's entry for what the listing is of. Names is what
+	// the store calls it, which may differ.
+	Fish                   catalog.FishResponse
 	Names                  i18n.Names
 	CutCode                string
 	CutNames               i18n.Names

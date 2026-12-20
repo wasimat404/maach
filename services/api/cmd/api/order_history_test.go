@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/httpx"
@@ -163,6 +166,114 @@ func TestOrderListsCanBeNarrowed(t *testing.T) {
 		neighbour, _ := a.openShop("Lake Market Machher Dokan", gariahat, 5000)
 		if got := orderNumbers(a.orderPage("/v1/vendor/orders?status=delivered&from=2026-12-01", neighbour)); got != "" {
 			t.Errorf("another store sees %q", got)
+		}
+	})
+}
+
+// A customer finds an order by part of its number or of a fish in it, and
+// every line says which fish it is of.
+func TestCustomerSearchesTheirOrders(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	ilish := a.addItem(m.vendor, a.listing("ilish"))
+	// A store may call a fish what it likes; the line keeps that name.
+	riverKatla := a.addItem(m.vendor, with(a.listing("katla"), map[string]any{"names_override": map[string]string{"en": "River Katla 100%", "bn": "কাতলা"}}))
+
+	order := func(lines ...map[string]any) orders.Response {
+		t.Helper()
+		o, res := a.order(m.customer, uuid.NewString(), m.cod(lines...))
+		if res.status != http.StatusCreated {
+			t.Fatalf("order: %d %s", res.status, res.raw)
+		}
+		return o
+	}
+	rohuOnly := order(line(m.rohu, "whole", 1000))
+	both := order(line(m.rohu, "whole", 500), line(ilish, "whole", 500))
+	katla := order(line(riverKatla, "whole", 500))
+
+	search := func(q string) string {
+		t.Helper()
+		return orderNumbers(a.orderPage("/v1/orders?q="+url.QueryEscape(q), m.customer))
+	}
+	n := func(os ...orders.Response) string {
+		numbers := make([]string, len(os))
+		for i, o := range os {
+			numbers[i] = o.Number
+		}
+		return strings.Join(numbers, " ")
+	}
+
+	t.Run("by a fish, in either language and any case", func(t *testing.T) {
+		for q, want := range map[string]string{
+			"ilish": n(both),
+			"ILI":   n(both),
+			"ইলিশ":  n(both),
+			"rohu":  n(both, rohuOnly),
+			"shark": "",
+		} {
+			if got := search(q); got != want {
+				t.Errorf("q=%q: %q, want %q", q, got, want)
+			}
+		}
+	})
+
+	t.Run("by number, with or without the hash", func(t *testing.T) {
+		for _, q := range []string{both.Number, "#" + both.Number, "  " + strings.ToLower(both.Number) + " "} {
+			if got := search(q); got != n(both) {
+				t.Errorf("q=%q: %q, want %q", q, got, n(both))
+			}
+		}
+	})
+
+	t.Run("what is typed is matched as written, not as a pattern", func(t *testing.T) {
+		// "%" and "_" mean themselves: only the katla is called "100%".
+		for q, want := range map[string]string{"100%": n(katla), "%": n(katla), "_": "", `\`: ""} {
+			if got := search(q); got != want {
+				t.Errorf("q=%q: %q, want %q", q, got, want)
+			}
+		}
+	})
+
+	t.Run("an empty search is no search, and narrowing still applies", func(t *testing.T) {
+		if got := search("  "); got != n(katla, both, rohuOnly) {
+			t.Errorf("empty: %q", got)
+		}
+		if got := orderNumbers(a.orderPage("/v1/orders?q=rohu&status=delivered", m.customer)); got != "" {
+			t.Errorf("rohu, delivered: %q, want none", got)
+		}
+	})
+
+	t.Run("too long to be a number or a name", func(t *testing.T) {
+		res := a.call(http.MethodGet, "/v1/orders?q="+strings.Repeat("a", 61), m.customer, nil)
+		if res.status != http.StatusBadRequest || res.errorBody(t).Code != "invalid_query" {
+			t.Errorf("%d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("only their own orders", func(t *testing.T) {
+		if got := orderNumbers(a.orderPage("/v1/orders?q=rohu", a.customer())); got != "" {
+			t.Errorf("another customer finds %q", got)
+		}
+	})
+
+	t.Run("each line names its fish", func(t *testing.T) {
+		page := a.orderPage("/v1/orders?q="+both.Number, m.customer)
+		got := make([]string, 0, 2)
+		for _, item := range page.Items[0].Items {
+			got = append(got, item.Fish.Slug+"/"+item.Fish.Category)
+		}
+		if strings.Join(got, " ") != "rohu/freshwater ilish/freshwater" {
+			t.Errorf("fish = %v", got)
+		}
+		if listed := page.Items[0].Items[0]; katla.Items[0].Fish.Slug != "katla" || katla.Items[0].Names["en"] != "River Katla 100%" || listed.Fish.Names["en"] != "Rohu" {
+			t.Errorf("a line keeps the store's name beside the catalogue's fish: %+v / %+v", katla.Items[0], listed)
+		}
+	})
+
+	t.Run("a priced cart names its fish too", func(t *testing.T) {
+		res := a.call(http.MethodPost, "/v1/cart/price", m.customer, m.cart(line(ilish, "whole", 500)))
+		if res.status != http.StatusOK || !strings.Contains(string(res.raw), `"slug":"ilish"`) {
+			t.Errorf("%d %s", res.status, res.raw)
 		}
 	})
 }

@@ -10,7 +10,7 @@ SELECT sqlc.embed(v),
 -- name: ListItemsForQuote :many
 -- The listings a cart names, as they are right now. Listings of another store,
 -- and removed ones, are simply absent.
-SELECT sqlc.embed(i), f.names AS fish_names
+SELECT sqlc.embed(i), sqlc.embed(f)
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = ANY (@ids::uuid[])
@@ -21,7 +21,7 @@ SELECT sqlc.embed(i), f.names AS fish_names
 -- The same rows, locked until the order commits so that price and stock cannot
 -- move under it. Always in id order: two orders that share two fish lock them
 -- in the same sequence and so cannot deadlock.
-SELECT sqlc.embed(i), f.names AS fish_names
+SELECT sqlc.embed(i), sqlc.embed(f)
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = ANY (@ids::uuid[])
@@ -116,9 +116,16 @@ RETURNING *;
 -- The lines of several orders at once, each order's in the sequence of its cart.
 -- A line stores the cut's code; what the cut is called comes from cut_types,
 -- which only the platform edits and whose rows an order line keeps alive.
-SELECT sqlc.embed(oi), c.names AS cut_names
+--
+-- Which fish a line was is read through its listing. That is the one thing
+-- not copied onto the line, and safe to read later: a listing is of one fish
+-- for good, and neither row can be deleted while an order points at it. It is
+-- wanted for the fish's picture and kind, never for a name or a price.
+SELECT sqlc.embed(oi), c.names AS cut_names, sqlc.embed(f)
   FROM order_items oi
   JOIN cut_types c ON c.code = oi.cut_code
+  JOIN vendor_items vi ON vi.id = oi.vendor_item_id
+  JOIN fish f ON f.id = vi.fish_id
  WHERE oi.order_id = ANY (@order_ids::uuid[])
  ORDER BY oi.order_id, oi.line_number;
 
@@ -130,10 +137,21 @@ SELECT * FROM order_events WHERE order_id = @order_id AND id > @after_id ORDER B
 -- Newest first, keyset-paginated on (created_at, id). The three lists take the
 -- same optional narrowing: to some statuses, and to orders made from one
 -- moment up to another.
+--
+-- A customer can also look for an order by part of its number or of the name
+-- of a fish in it. search_pattern is a LIKE pattern, already escaped. One
+-- customer's orders are few, so this is a filter over them, not an index.
 SELECT *
   FROM orders
  WHERE customer_id = @customer_id
    AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('search_pattern')::text IS NULL
+        OR number ILIKE sqlc.narg('search_pattern')::text
+        OR EXISTS (SELECT 1
+                     FROM order_items oi
+                    WHERE oi.order_id = orders.id
+                      AND (oi.fish_name_snapshot ->> 'en' ILIKE sqlc.narg('search_pattern')::text
+                           OR oi.fish_name_snapshot ->> 'bn' ILIKE sqlc.narg('search_pattern')::text)))
    AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
    AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL

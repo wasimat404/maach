@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -154,7 +155,7 @@ func (h *Handler) Price(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, l := range q.Lines {
 		res.Items[i] = ItemResponse{
-			VendorItemID: l.VendorItemID, Names: l.Names, CutCode: l.CutCode, CutNames: l.CutNames,
+			VendorItemID: l.VendorItemID, Fish: l.Fish, Names: l.Names, CutCode: l.CutCode, CutNames: l.CutNames,
 			QuantityGrams: l.QuantityGrams, PricePerKgPaise: l.PricePerKgPaise,
 			CutSurchargePerKgPaise: l.CutSurchargePerKgPaise,
 			LineTotalPaise:         l.LineTotalPaise,
@@ -315,9 +316,28 @@ func (h *Handler) listMine(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "missing bearer token")
 		return
 	}
+	search, ok := searchFrom(r.URL.Query().Get("q"))
+	if !ok {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_query",
+			"q must be at most "+strconv.Itoa(maxSearchLength)+" characters")
+		return
+	}
 	h.list(w, r, func(f Filter, p Page) ([]Summary, error) {
+		f.Search = search
 		return h.svc.ListForCustomer(r.Context(), who.UserID, f, p)
 	})
+}
+
+// maxSearchLength is longer than any order number or fish name.
+const maxSearchLength = 60
+
+// searchFrom tidies what a customer typed to find an order: the spaces round
+// it go, and so does a leading "#", which order numbers are written with on
+// screen and not stored with. It reports false for text too long to be either
+// a number or a name.
+func searchFrom(raw string) (search string, ok bool) {
+	search = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
+	return search, utf8.RuneCountInString(search) <= maxSearchLength
 }
 
 func (h *Handler) listForStore(w http.ResponseWriter, r *http.Request) {

@@ -318,7 +318,7 @@ func (q *Queries) GetStoreForCheckout(ctx context.Context, arg GetStoreForChecko
 }
 
 const listItemsForQuote = `-- name: ListItemsForQuote :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.names AS fish_names
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = ANY ($1::uuid[])
@@ -333,7 +333,7 @@ type ListItemsForQuoteParams struct {
 
 type ListItemsForQuoteRow struct {
 	VendorItem VendorItem
-	FishNames  i18n.Names
+	Fish       Fish
 }
 
 // The listings a cart names, as they are right now. Listings of another store,
@@ -366,7 +366,16 @@ func (q *Queries) ListItemsForQuote(ctx context.Context, arg ListItemsForQuotePa
 			&i.VendorItem.DeletedAt,
 			&i.VendorItem.CreatedAt,
 			&i.VendorItem.UpdatedAt,
-			&i.FishNames,
+			&i.Fish.ID,
+			&i.Fish.Slug,
+			&i.Fish.Names,
+			&i.Fish.Aliases,
+			&i.Fish.Category,
+			&i.Fish.DefaultImageKey,
+			&i.Fish.IsActive,
+			&i.Fish.SearchText,
+			&i.Fish.CreatedAt,
+			&i.Fish.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -418,9 +427,11 @@ func (q *Queries) ListOrderEvents(ctx context.Context, arg ListOrderEventsParams
 }
 
 const listOrderItems = `-- name: ListOrderItems :many
-SELECT oi.id, oi.order_id, oi.vendor_item_id, oi.fish_name_snapshot, oi.line_number, oi.cut_code, oi.quantity_grams, oi.price_per_kg_paise, oi.cut_surcharge_per_kg_paise, oi.line_total_paise, oi.created_at, oi.updated_at, c.names AS cut_names
+SELECT oi.id, oi.order_id, oi.vendor_item_id, oi.fish_name_snapshot, oi.line_number, oi.cut_code, oi.quantity_grams, oi.price_per_kg_paise, oi.cut_surcharge_per_kg_paise, oi.line_total_paise, oi.created_at, oi.updated_at, c.names AS cut_names, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
   FROM order_items oi
   JOIN cut_types c ON c.code = oi.cut_code
+  JOIN vendor_items vi ON vi.id = oi.vendor_item_id
+  JOIN fish f ON f.id = vi.fish_id
  WHERE oi.order_id = ANY ($1::uuid[])
  ORDER BY oi.order_id, oi.line_number
 `
@@ -428,11 +439,17 @@ SELECT oi.id, oi.order_id, oi.vendor_item_id, oi.fish_name_snapshot, oi.line_num
 type ListOrderItemsRow struct {
 	OrderItem OrderItem
 	CutNames  i18n.Names
+	Fish      Fish
 }
 
 // The lines of several orders at once, each order's in the sequence of its cart.
 // A line stores the cut's code; what the cut is called comes from cut_types,
 // which only the platform edits and whose rows an order line keeps alive.
+//
+// Which fish a line was is read through its listing. That is the one thing
+// not copied onto the line, and safe to read later: a listing is of one fish
+// for good, and neither row can be deleted while an order points at it. It is
+// wanted for the fish's picture and kind, never for a name or a price.
 func (q *Queries) ListOrderItems(ctx context.Context, orderIds []uuid.UUID) ([]ListOrderItemsRow, error) {
 	rows, err := q.db.Query(ctx, listOrderItems, orderIds)
 	if err != nil {
@@ -456,6 +473,16 @@ func (q *Queries) ListOrderItems(ctx context.Context, orderIds []uuid.UUID) ([]L
 			&i.OrderItem.CreatedAt,
 			&i.OrderItem.UpdatedAt,
 			&i.CutNames,
+			&i.Fish.ID,
+			&i.Fish.Slug,
+			&i.Fish.Names,
+			&i.Fish.Aliases,
+			&i.Fish.Category,
+			&i.Fish.DefaultImageKey,
+			&i.Fish.IsActive,
+			&i.Fish.SearchText,
+			&i.Fish.CreatedAt,
+			&i.Fish.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -583,17 +610,25 @@ SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, deliver
   FROM orders
  WHERE customer_id = $1
    AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
-   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
-   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
-   AND ($5::timestamptz IS NULL
-        OR (created_at, id) < ($5::timestamptz, $6::uuid))
+   AND ($3::text IS NULL
+        OR number ILIKE $3::text
+        OR EXISTS (SELECT 1
+                     FROM order_items oi
+                    WHERE oi.order_id = orders.id
+                      AND (oi.fish_name_snapshot ->> 'en' ILIKE $3::text
+                           OR oi.fish_name_snapshot ->> 'bn' ILIKE $3::text)))
+   AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
+   AND ($5::timestamptz IS NULL OR created_at < $5::timestamptz)
+   AND ($6::timestamptz IS NULL
+        OR (created_at, id) < ($6::timestamptz, $7::uuid))
  ORDER BY created_at DESC, id DESC
- LIMIT $7
+ LIMIT $8
 `
 
 type ListOrdersForCustomerParams struct {
 	CustomerID      uuid.UUID
 	Statuses        []string
+	SearchPattern   *string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
 	BeforeCreatedAt *time.Time
@@ -604,10 +639,15 @@ type ListOrdersForCustomerParams struct {
 // Newest first, keyset-paginated on (created_at, id). The three lists take the
 // same optional narrowing: to some statuses, and to orders made from one
 // moment up to another.
+//
+// A customer can also look for an order by part of its number or of the name
+// of a fish in it. search_pattern is a LIKE pattern, already escaped. One
+// customer's orders are few, so this is a filter over them, not an index.
 func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCustomerParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrdersForCustomer,
 		arg.CustomerID,
 		arg.Statuses,
+		arg.SearchPattern,
 		arg.MadeFrom,
 		arg.MadeBefore,
 		arg.BeforeCreatedAt,
@@ -822,7 +862,7 @@ func (q *Queries) ListReviewsForOrders(ctx context.Context, orderIds []uuid.UUID
 }
 
 const lockItemsForOrder = `-- name: LockItemsForOrder :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.names AS fish_names
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = ANY ($1::uuid[])
@@ -839,7 +879,7 @@ type LockItemsForOrderParams struct {
 
 type LockItemsForOrderRow struct {
 	VendorItem VendorItem
-	FishNames  i18n.Names
+	Fish       Fish
 }
 
 // The same rows, locked until the order commits so that price and stock cannot
@@ -873,7 +913,16 @@ func (q *Queries) LockItemsForOrder(ctx context.Context, arg LockItemsForOrderPa
 			&i.VendorItem.DeletedAt,
 			&i.VendorItem.CreatedAt,
 			&i.VendorItem.UpdatedAt,
-			&i.FishNames,
+			&i.Fish.ID,
+			&i.Fish.Slug,
+			&i.Fish.Names,
+			&i.Fish.Aliases,
+			&i.Fish.Category,
+			&i.Fish.DefaultImageKey,
+			&i.Fish.IsActive,
+			&i.Fish.SearchText,
+			&i.Fish.CreatedAt,
+			&i.Fish.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
