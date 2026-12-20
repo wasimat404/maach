@@ -94,6 +94,13 @@ export function dateTime(iso: string): string {
   return DATE_TIME.format(new Date(iso));
 }
 
+const DATE = new Intl.DateTimeFormat("en-GB", { timeZone: IST, day: "2-digit", month: "short", year: "numeric" });
+
+/** "12 Nov 2026", the Indian calendar day. */
+export function calendarDay(iso: string): string {
+  return DATE.format(new Date(iso));
+}
+
 /** "10:05 am", in Indian time. */
 export function timeOfDay(iso: string): string {
   return CLOCK.format(new Date(iso));
