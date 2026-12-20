@@ -525,3 +525,15 @@ The approved "My Orders" screen shows a picture beside each order and has a box 
 - An order line, and a priced cart line, now carries `fish`: the catalogue's entry for what the listing is of. It is read through the listing when the order is shown, not copied onto the line, because it is not one of the things an order has to freeze: a listing is of one fish for good. The line's `names` is still the store's own wording at the moment of pricing.
 - `GET /v1/orders?q=` keeps the customer's orders whose number, or a fish in them (English or Bengali name as on the line), contains the text. It is a filter over one customer's orders, which are few; it uses no index and is deliberately not offered on the store's or the admin's lists, where it would scan.
 - What is typed is matched as written: `%` and `_` are not wildcards. A leading `#` is dropped, since order numbers are shown with one and stored without.
+
+## My Orders to the approved design (2026-12-21)
+
+Rebuilt from the 2x export `09 / My Orders — Multiple Orders`.
+
+- The three views are the frame's: all, ongoing (every status an order can still move on from) and delivered. A declined or cancelled order is in "All Orders" only.
+- Status chips take the frame's colours: amber while someone has work to do on the order (the shop to answer, the fish to be prepared), blue while it is moving along, green once delivered, red if it fell through. The order page's large status icon takes the same colour.
+- The frame gives an order on its way a "Track order" button and every other order both "View details" and "View order". There is one order page, so each card has one way into it: "Track order" when it is out for delivery, "View order" otherwise.
+- The card says which shop the order was from, after what was in it.
+- The order count beside "Recent orders" is shown once the last page is loaded, since the API gives no total.
+- The filter button inside the frame's search box is left out: nothing says what it opens, and the three views already narrow the list.
+- An order's picture is its first fish's, by the same rule as everywhere else (the fish's own photograph where there is one, otherwise one of its kind).
