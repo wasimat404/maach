@@ -16,10 +16,22 @@ const badgeVariants = cva("inline-flex items-center rounded-chip px-3 py-1 text-
   defaultVariants: { tone: "neutral" },
 });
 
-interface BadgeProps extends React.ComponentProps<"span">, VariantProps<typeof badgeVariants> {}
+interface BadgeProps extends React.ComponentProps<"span">, VariantProps<typeof badgeVariants> {
+  /**
+   * Puts a dot before the label with rings going out from it, for a state that
+   * is true at this moment and may change: a shop that is open, an order on
+   * its way.
+   */
+  live?: boolean;
+}
 
-function Badge({ className, tone, ...props }: BadgeProps) {
-  return <span className={cn(badgeVariants({ tone }), className)} {...props} />;
+function Badge({ className, tone, live = false, children, ...props }: BadgeProps) {
+  return (
+    <span className={cn(badgeVariants({ tone }), live && "gap-2", className)} {...props}>
+      {live ? <span className="pulse relative size-1.5 rounded-chip bg-current" aria-hidden="true" /> : null}
+      {children}
+    </span>
+  );
 }
 
 export { Badge };
