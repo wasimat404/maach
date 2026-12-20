@@ -137,7 +137,7 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
                   className={cn(
                     "relative h-10 rounded-chip border px-4 text-sm font-heading transition-[transform,background-color,border-color] duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     selected
-                      ? "border-primary bg-primary text-primary-foreground [--ripple:var(--color-surface)]"
+                      ? "border-primary bg-primary text-primary-foreground [--ripple:var(--color-on-primary)]"
                       : "border-border bg-surface text-text hover:border-primary/40 hover:bg-primary-soft",
                   )}
                 >

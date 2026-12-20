@@ -15,7 +15,7 @@ const Dialog = DialogPrimitive.Root;
 function DialogContent({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 animate-fade bg-text/45 backdrop-blur-[3px]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 animate-fade bg-ink/55 backdrop-blur-[3px]" />
       <DialogPrimitive.Content
         className={cn(
           "fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md animate-sheet rounded-t-sheet bg-card p-card pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-float focus:outline-none",

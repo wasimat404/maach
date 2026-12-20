@@ -174,7 +174,7 @@ function OrderList() {
                 className={cn(
                   "relative h-10 rounded-card text-sm transition-[background-color,color] duration-200 ease-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                   selected
-                    ? "lit bg-primary font-heading text-primary-foreground [--ripple:var(--color-surface)]"
+                    ? "lit bg-primary font-heading text-primary-foreground [--ripple:var(--color-on-primary)]"
                     : "font-medium text-text-secondary",
                 )}
               >

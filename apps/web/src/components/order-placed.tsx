@@ -78,11 +78,11 @@ function OrderPlaced({ shop, onDone }: OrderPlacedProps) {
           </svg>
         </div>
 
-        <span className="mt-8 flex size-14 animate-pop items-center justify-center rounded-chip bg-surface text-primary [animation-delay:1.75s]">
+        <span className="mt-8 flex size-14 animate-pop items-center justify-center rounded-chip bg-on-primary text-primary [animation-delay:1.75s]">
           <Check className="size-7" strokeWidth={3} aria-hidden="true" />
         </span>
         <p className="mt-5 animate-rise text-2xl font-heading [animation-delay:1.85s]">Order placed</p>
-        <p className="mt-2 max-w-[26ch] animate-rise text-sm text-surface/80 [animation-delay:1.95s]">
+        <p className="mt-2 max-w-[26ch] animate-rise text-sm text-on-primary/80 [animation-delay:1.95s]">
           {shop ?? "The shop"} has ten minutes to accept it.
         </p>
       </Water>

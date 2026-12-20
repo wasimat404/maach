@@ -33,13 +33,13 @@ function CartBar() {
         <Link
           href="/cart"
           data-ripple=""
-          className="lit relative flex h-14 items-center justify-between gap-3 rounded-chip bg-primary pl-2 pr-5 text-primary-foreground transition-transform duration-200 ease-soft [--ripple:var(--color-surface)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="lit relative flex h-14 items-center justify-between gap-3 rounded-chip bg-primary pl-2 pr-5 text-primary-foreground transition-transform duration-200 ease-soft [--ripple:var(--color-on-primary)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           <span className="flex min-w-0 items-center gap-3">
             {/* Keyed on the count, so the bubble bounces when a fish is added. */}
             <span
               key={count}
-              className="flex size-10 shrink-0 animate-pop items-center justify-center rounded-chip bg-surface/20"
+              className="flex size-10 shrink-0 animate-pop items-center justify-center rounded-chip bg-on-primary/20"
             >
               <ShoppingBag className="size-5" aria-hidden="true" />
             </span>
