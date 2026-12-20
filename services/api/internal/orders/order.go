@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/geo"
 	"maach/services/api/internal/i18n"
@@ -67,14 +68,16 @@ type StoreResponse struct {
 
 // ItemResponse is one line of an order as JSON.
 type ItemResponse struct {
-	VendorItemID           uuid.UUID  `json:"vendor_item_id"`
-	Names                  i18n.Names `json:"names"`
-	CutCode                string     `json:"cut_code"`
-	CutNames               i18n.Names `json:"cut_names"`
-	QuantityGrams          int32      `json:"quantity_grams"`
-	PricePerKgPaise        int32      `json:"price_per_kg_paise"`
-	CutSurchargePerKgPaise int32      `json:"cut_surcharge_per_kg_paise"`
-	LineTotalPaise         int64      `json:"line_total_paise"`
+	VendorItemID uuid.UUID `json:"vendor_item_id"`
+	// Fish is which fish the line is of, for its picture and its kind.
+	Fish                   catalog.FishResponse `json:"fish"`
+	Names                  i18n.Names           `json:"names"`
+	CutCode                string               `json:"cut_code"`
+	CutNames               i18n.Names           `json:"cut_names"`
+	QuantityGrams          int32                `json:"quantity_grams"`
+	PricePerKgPaise        int32                `json:"price_per_kg_paise"`
+	CutSurchargePerKgPaise int32                `json:"cut_surcharge_per_kg_paise"`
+	LineTotalPaise         int64                `json:"line_total_paise"`
 }
 
 // EventResponse is one step of an order's history as JSON. It says what
@@ -148,7 +151,8 @@ func NewResponse(s Summary) Response {
 	for i, row := range s.Items {
 		it := row.OrderItem
 		res.Items[i] = ItemResponse{
-			VendorItemID: it.VendorItemID, Names: it.FishNameSnapshot, CutCode: it.CutCode, CutNames: row.CutNames,
+			VendorItemID: it.VendorItemID, Fish: catalog.NewFishResponse(row.Fish),
+			Names: it.FishNameSnapshot, CutCode: it.CutCode, CutNames: row.CutNames,
 			QuantityGrams: it.QuantityGrams, PricePerKgPaise: it.PricePerKgPaise,
 			CutSurchargePerKgPaise: it.CutSurchargePerKgPaise, LineTotalPaise: int64(it.LineTotalPaise),
 		}

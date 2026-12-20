@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/i18n"
 	"maach/services/api/internal/vendors"
@@ -62,11 +63,11 @@ type Quote struct {
 	MeetsMinimum bool
 }
 
-// itemRow is a listing with its fish's catalogue names, as both item queries
-// return it.
+// itemRow is a listing with the catalogue's entry for its fish, as both item
+// queries return it.
 type itemRow struct {
 	dbgen.VendorItem
-	FishNames i18n.Names
+	Fish dbgen.Fish
 }
 
 // quote prices a cart from the rows the queries read. With lock set, the
@@ -151,7 +152,7 @@ func loadItems(ctx context.Context, q *dbgen.Queries, cart Cart, lock bool) (map
 			return nil, fmt.Errorf("orders: lock items: %w", err)
 		}
 		for _, r := range rows {
-			listings[r.VendorItem.ID] = &listing{item: itemRow{r.VendorItem, r.FishNames}, cuts: map[string]offeredCut{}}
+			listings[r.VendorItem.ID] = &listing{item: itemRow{r.VendorItem, r.Fish}, cuts: map[string]offeredCut{}}
 		}
 	} else {
 		rows, err := q.ListItemsForQuote(ctx, dbgen.ListItemsForQuoteParams{Ids: ids, VendorID: cart.VendorID})
@@ -159,7 +160,7 @@ func loadItems(ctx context.Context, q *dbgen.Queries, cart Cart, lock bool) (map
 			return nil, fmt.Errorf("orders: load items: %w", err)
 		}
 		for _, r := range rows {
-			listings[r.VendorItem.ID] = &listing{item: itemRow{r.VendorItem, r.FishNames}, cuts: map[string]offeredCut{}}
+			listings[r.VendorItem.ID] = &listing{item: itemRow{r.VendorItem, r.Fish}, cuts: map[string]offeredCut{}}
 		}
 	}
 
@@ -213,12 +214,13 @@ func priceCart(cart Cart, listings map[uuid.UUID]*listing) ([]Line, error) {
 		}
 		wanted[cl.VendorItemID] += int64(cl.QuantityGrams)
 
-		names := l.item.FishNames
+		names := l.item.Fish.Names
 		if len(l.item.NamesOverride) > 0 {
 			names = l.item.NamesOverride
 		}
 		lines = append(lines, priceLine(Line{
-			VendorItemID: cl.VendorItemID, Names: names, CutCode: cl.CutCode, CutNames: cut.names,
+			VendorItemID: cl.VendorItemID, Fish: catalog.NewFishResponse(l.item.Fish),
+			Names: names, CutCode: cl.CutCode, CutNames: cut.names,
 			QuantityGrams: cl.QuantityGrams, PricePerKgPaise: l.item.PricePerKgPaise,
 			CutSurchargePerKgPaise: cut.surchargePerKgPaise,
 		}))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -551,6 +552,21 @@ type Filter struct {
 	// From and Before bound when the order was made: on or after From, and
 	// earlier than Before.
 	From, Before *time.Time
+	// Search, when not empty, keeps the orders whose number or one of whose
+	// fish contains it, whatever the case. Only the customer's list offers it.
+	Search string
+}
+
+// likeEscaper makes text match itself inside a LIKE pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// searchPattern is the LIKE pattern for "contains f.Search", or nil for no search.
+func (f Filter) searchPattern() *string {
+	if f.Search == "" {
+		return nil
+	}
+	pattern := "%" + likeEscaper.Replace(f.Search) + "%"
+	return &pattern
 }
 
 func (p Page) before() (*time.Time, uuid.NullUUID) {
@@ -564,7 +580,8 @@ func (p Page) before() (*time.Time, uuid.NullUUID) {
 func (s *Service) ListForCustomer(ctx context.Context, customerID uuid.UUID, f Filter, p Page) ([]Summary, error) {
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForCustomer(ctx, dbgen.ListOrdersForCustomerParams{
-		CustomerID: customerID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+		CustomerID: customerID, Statuses: f.Statuses, SearchPattern: f.searchPattern(),
+		MadeFrom: f.From, MadeBefore: f.Before,
 		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
