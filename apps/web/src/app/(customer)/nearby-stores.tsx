@@ -118,9 +118,9 @@ function NearbyStores({ place }: { place: Place }) {
 
   return (
     <section aria-labelledby="nearby-heading" className="mt-8">
-      <h1 id="nearby-heading" className="text-xl text-text">
+      <h2 id="nearby-heading" className="text-xl text-text">
         Fish shops delivering to {place.label}
-      </h1>
+      </h2>
       <ul className="mt-4 grid gap-card-gap">
         {listing.shops.map((shop, index) => (
           <li key={shop.id} className="animate-rise" style={stagger(index)}>
@@ -133,7 +133,7 @@ function NearbyStores({ place }: { place: Place }) {
                 {initials(shop.name)}
               </span>
               <div className="min-w-0 flex-1">
-                <h2 className="font-heading text-text">{shop.name}</h2>
+                <h3 className="font-heading text-text">{shop.name}</h3>
                 {shop.description ? <p className="mt-1 text-sm text-text-secondary">{shop.description}</p> : null}
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <ShopStatus shop={shop} />
