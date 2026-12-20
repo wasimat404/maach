@@ -789,6 +789,140 @@ func TestSearch(t *testing.T) {
 	})
 }
 
+// Leaving q out of a search is browsing: everything on sale from the stores
+// that deliver to the point.
+func TestBrowse(t *testing.T) {
+	a := newApp(t)
+	a.now = tuesdayMorning
+
+	alpha, _ := a.openShop("Alpha", gariahat, 3000)
+	a.addItem(alpha, a.listing("rohu"))
+	a.addItem(alpha, a.listing("ilish"))
+	a.addItem(alpha, a.listing("tiger-prawn"))
+	a.addItem(alpha, with(a.listing("pabda"), map[string]any{"status": "hidden"}))
+	a.addItem(alpha, with(a.listing("katla"), map[string]any{"stock_grams": 0}))
+
+	beta, _ := a.openShop("Beta", north(1000), 3000)
+	a.addItem(beta, a.listing("ilish"))
+	a.addItem(beta, a.listing("bhetki"))
+
+	// Too far away to deliver to Gariahat.
+	gamma, _ := a.openShop("Gamma", saltLake, 1000)
+	a.addItem(gamma, a.listing("crab"))
+
+	// Delivers here, but is closed on Tuesdays.
+	delta, _ := a.shop("Delta", north(500), 3000)
+	a.patchProfile(delta, map[string]any{"hours": []map[string]any{day(3, "06:00", "13:00")}, "accepting_orders": true})
+	a.addItem(delta, a.listing("ilish"))
+
+	browse := func(p geo.Point, extra string) httpx.Page[storefront.OfferResponse] {
+		t.Helper()
+		res := a.call(http.MethodGet, "/v1/search?"+at(p)+extra, "", nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("browse %q: %d %s", extra, res.status, res.raw)
+		}
+		var page httpx.Page[storefront.OfferResponse]
+		res.into(t, &page)
+		return page
+	}
+
+	t.Run("everything on sale here, by fish, then open and near first", func(t *testing.T) {
+		got := offers(browse(gariahat, "").Items)
+		want := "bhetki@Beta, ilish@Alpha, ilish@Beta, ilish@Delta, rohu@Alpha, tiger-prawn@Alpha"
+		if got != want {
+			t.Fatalf("offers = %q\n   want %q", got, want)
+		}
+	})
+
+	t.Run("one category", func(t *testing.T) {
+		for category, want := range map[string]string{
+			"freshwater": "ilish@Alpha, ilish@Beta, ilish@Delta, rohu@Alpha",
+			"sea":        "bhetki@Beta",
+			"prawn":      "tiger-prawn@Alpha",
+			"crab":       "",
+		} {
+			page := browse(gariahat, "&category="+category)
+			if got := offers(page.Items); got != want {
+				t.Errorf("%s: offers = %q, want %q", category, got, want)
+			}
+			if page.Items == nil {
+				t.Errorf("%s: items is null, want an empty list", category)
+			}
+		}
+	})
+
+	t.Run("somewhere else, other stores", func(t *testing.T) {
+		if got := offers(browse(saltLake, "").Items); got != "crab@Gamma" {
+			t.Fatalf("offers = %q, want only Gamma's", got)
+		}
+	})
+
+	t.Run("a search can be kept to one category too", func(t *testing.T) {
+		// "bhetki" finds bhetki and, through an alias, bhola; both are sea fish.
+		if got := offers(a.search("bhetki", gariahat, "&category=sea").Items); got != "bhetki@Beta" {
+			t.Errorf("sea: offers = %q", got)
+		}
+		if got := offers(a.search("bhetki", gariahat, "&category=prawn").Items); got != "" {
+			t.Errorf("prawn: offers = %q, want none", got)
+		}
+	})
+
+	t.Run("a category that is not one", func(t *testing.T) {
+		for _, path := range []string{"/v1/search?category=shark&", "/v1/search?q=ilish&category=shark&"} {
+			res := a.call(http.MethodGet, path+at(gariahat), "", nil)
+			if res.status != http.StatusBadRequest || res.errorBody(t).Code != "invalid_category" {
+				t.Errorf("%s: %d %s", path, res.status, res.raw)
+			}
+		}
+	})
+
+	t.Run("paging", func(t *testing.T) {
+		var seen []string
+		cursor := ""
+		for range 8 {
+			page := browse(gariahat, "&limit=2"+cursor)
+			seen = append(seen, offers(page.Items))
+			if page.NextCursor == nil {
+				break
+			}
+			cursor = "&cursor=" + *page.NextCursor
+		}
+		if got := strings.Join(seen, " | "); got != "bhetki@Beta, ilish@Alpha | ilish@Beta, ilish@Delta | rohu@Alpha, tiger-prawn@Alpha" {
+			t.Fatalf("pages = %q", got)
+		}
+	})
+
+	t.Run("each category is cached once for the cell", func(t *testing.T) {
+		a.clearStorefrontCache()
+		browse(gariahat, "")
+		browse(gariahat, "&category=sea")
+		browse(gariahat, "&category=sea&limit=1")
+		if keys := a.cacheKeys("*browse:*"); len(keys) != 2 {
+			t.Fatalf("browse cache keys = %v, want one for everything and one for sea", keys)
+		}
+	})
+
+	t.Run("nothing private is published", func(t *testing.T) {
+		res := a.call(http.MethodGet, "/v1/search?"+at(gariahat), "", nil)
+		for _, secret := range []string{"sku", "wholesale", "phone", "email", "commission", "owner", "stock_grams", "vendor_id"} {
+			if strings.Contains(string(res.raw), secret) {
+				t.Errorf("browse results contain %q:\n%s", secret, res.raw)
+			}
+		}
+	})
+
+	// Last, because it changes the catalogue for anything that follows.
+	t.Run("a fish the catalogue has retired is not listed", func(t *testing.T) {
+		if _, err := a.pool.Exec(context.Background(), "UPDATE fish SET is_active = false WHERE slug = 'rohu'"); err != nil {
+			t.Fatal(err)
+		}
+		a.clearStorefrontCache()
+		if got := offers(browse(gariahat, "&category=freshwater").Items); got != "ilish@Alpha, ilish@Beta, ilish@Delta" {
+			t.Fatalf("offers = %q, want no rohu", got)
+		}
+	})
+}
+
 // Search results are cached for a whole cell too, and must be narrowed to the
 // stores that deliver to the exact point just as the store list is.
 func TestSearchIsExactWithinOneCacheCell(t *testing.T) {

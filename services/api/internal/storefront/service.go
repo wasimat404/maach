@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -236,11 +237,13 @@ func (s *Service) withCuts(ctx context.Context, listed []listedItem) ([]Item, er
 	return items, nil
 }
 
-// Offer is one search result: an item on sale, and the store selling it.
+// Offer is one result of searching or browsing: an item on sale, and the
+// store selling it.
 type Offer struct {
 	Item Item
 	Shop NearbyShop
-	// Rank is how well the item's fish matched the query; 0 is the best match.
+	// Rank puts the fish in order: how well it matched the query when
+	// searching, its place in the alphabet when browsing. 0 comes first.
 	Rank int
 }
 
@@ -252,12 +255,13 @@ type match struct {
 	Item     Item      `json:"item"`
 }
 
-// Search finds fish matching query on sale at stores that deliver to at. The
-// best-matching fish come first; for the same fish, open stores come before
-// closed ones and nearer before farther.
+// Search finds fish matching query on sale at stores that deliver to at, of
+// one category when category is not empty. The best-matching fish come first;
+// for the same fish, open stores come before closed ones and nearer before
+// farther.
 //
 // It returns catalog.ErrQueryTooShort for a query under two characters.
-func (s *Service) Search(ctx context.Context, query string, at geo.Point, now time.Time) ([]Offer, error) {
+func (s *Service) Search(ctx context.Context, query, category string, at geo.Point, now time.Time) ([]Offer, error) {
 	query, err := catalog.NormaliseQuery(query)
 	if err != nil {
 		return nil, err
@@ -281,6 +285,44 @@ func (s *Service) Search(ctx context.Context, query string, at geo.Point, now ti
 		return nil, err
 	}
 
+	// The cache holds a query's matches in every category; a search within
+	// one category is the same entry, narrowed here.
+	if category != "" {
+		matches = slices.DeleteFunc(matches, func(m match) bool { return m.Item.Fish.Category != category })
+	}
+	return offersFrom(matches, shops), nil
+}
+
+// Browse lists everything on sale at stores that deliver to at, of one
+// category when category is not empty. Fish come in alphabetical order; for
+// the same fish, open stores come before closed ones and nearer before
+// farther, as in a search.
+func (s *Service) Browse(ctx context.Context, category string, at geo.Point, now time.Time) ([]Offer, error) {
+	cell := geo.CellAt(at)
+	candidates, err := s.shopsNearCell(ctx, cell)
+	if err != nil {
+		return nil, err
+	}
+	shops := covering(candidates, at, now)
+	if len(shops) == 0 {
+		return []Offer{}, nil
+	}
+
+	// Cached for the whole cell and narrowed to the point afterwards, like
+	// search. Each category has its own entry: one category is a fraction of
+	// everything, and it is what most requests ask for.
+	matches, err := redis.Fetch(ctx, s.cache, keyPrefix+"browse:"+cell.Hash+":"+category, cacheTTL, func(ctx context.Context) ([]match, error) {
+		return s.onSaleNearCell(ctx, category, candidates)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return offersFrom(matches, shops), nil
+}
+
+// offersFrom keeps the matches sold by one of shops, the stores that deliver
+// to the point asked about, and puts them in the order they are served in.
+func offersFrom(matches []match, shops []NearbyShop) []Offer {
 	delivering := make(map[uuid.UUID]NearbyShop, len(shops))
 	for _, shop := range shops {
 		delivering[shop.ID] = shop
@@ -292,7 +334,57 @@ func (s *Service) Search(ctx context.Context, query string, at geo.Point, now ti
 		}
 	}
 	slices.SortFunc(offers, func(a, b Offer) int { return a.key().compare(b.key()) })
-	return offers, nil
+	return offers
+}
+
+// onSaleNearCell is what Browse caches: everything shops have on sale, each
+// item ranked by where its fish falls in the alphabet.
+func (s *Service) onSaleNearCell(ctx context.Context, category string, shops []Shop) ([]match, error) {
+	if len(shops) == 0 {
+		return []match{}, nil
+	}
+	params := dbgen.ListEverythingOnSaleParams{VendorIds: make([]uuid.UUID, len(shops))}
+	for i, shop := range shops {
+		params.VendorIds[i] = shop.ID
+	}
+	if category != "" {
+		params.Category = &category
+	}
+	rows, err := s.queries.ListEverythingOnSale(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("storefront: list everything on sale: %w", err)
+	}
+
+	// A fish's rank is its place among the fish found, by English name and
+	// then by slug, which no two fish share.
+	fish := make(map[uuid.UUID]dbgen.Fish, len(rows))
+	for _, row := range rows {
+		fish[row.Fish.ID] = row.Fish
+	}
+	inOrder := slices.SortedFunc(maps.Values(fish), func(a, b dbgen.Fish) int {
+		return cmp.Or(
+			cmp.Compare(strings.ToLower(a.Names[i18n.English]), strings.ToLower(b.Names[i18n.English])),
+			cmp.Compare(a.Slug, b.Slug),
+		)
+	})
+	rank := make(map[uuid.UUID]int, len(inOrder))
+	for i, f := range inOrder {
+		rank[f.ID] = i
+	}
+
+	listed := make([]listedItem, len(rows))
+	for i, row := range rows {
+		listed[i] = listedItem{item: row.VendorItem, fish: row.Fish}
+	}
+	items, err := s.withCuts(ctx, listed)
+	if err != nil {
+		return nil, err
+	}
+	matches := make([]match, len(items))
+	for i, item := range items {
+		matches[i] = match{VendorID: rows[i].VendorItem.VendorID, Rank: rank[rows[i].Fish.ID], Item: item}
+	}
+	return matches, nil
 }
 
 func (s *Service) matchesNearCell(ctx context.Context, query string, shops []Shop) ([]match, error) {

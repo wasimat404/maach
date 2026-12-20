@@ -49,6 +49,19 @@ SELECT sqlc.embed(i), sqlc.embed(f)
    AND i.status = 'in_stock'
    AND i.deleted_at IS NULL;
 
+-- name: ListEverythingOnSale :many
+-- Browsing: all that these stores have to sell right now, of one category when
+-- one is given. A fish the catalogue has retired is left out, as it is from
+-- search.
+SELECT sqlc.embed(i), sqlc.embed(f)
+  FROM vendor_items i
+  JOIN fish f ON f.id = i.fish_id
+ WHERE i.vendor_id = ANY (@vendor_ids::uuid[])
+   AND (sqlc.narg(category)::text IS NULL OR f.category = sqlc.narg(category)::text)
+   AND f.is_active
+   AND i.status = 'in_stock'
+   AND i.deleted_at IS NULL;
+
 -- name: ListCutsWithNames :many
 -- An item's cuts as a customer sees them, in the catalogue's display order.
 SELECT c.vendor_item_id, c.cut_code, t.names, c.surcharge_per_kg_paise

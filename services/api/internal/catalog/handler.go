@@ -101,7 +101,7 @@ func (h *Handler) fishPage(w http.ResponseWriter, r *http.Request, includeInacti
 	}
 	filter := FishFilter{Query: q.Get("q"), IncludeInactive: includeInactive, Limit: limit}
 	if category := q.Get("category"); category != "" {
-		if !validCategory(category) {
+		if !ValidCategory(category) {
 			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_category", "category must be one of freshwater, sea, prawn, crab, dried")
 			return nil, nil, false
 		}

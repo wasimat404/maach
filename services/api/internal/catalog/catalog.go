@@ -35,7 +35,8 @@ const (
 	CutCodesOneOf = CutWhole + " " + CutCleaned + " " + CutBengali + " " + CutCurry + " " + CutSteaks + " " + CutFillet
 )
 
-func validCategory(c string) bool {
+// ValidCategory reports whether c is one of the catalogue's categories.
+func ValidCategory(c string) bool {
 	switch c {
 	case CategoryFreshwater, CategorySea, CategoryPrawn, CategoryCrab, CategoryDried:
 		return true
