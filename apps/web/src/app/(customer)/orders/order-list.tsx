@@ -3,14 +3,17 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ReceiptIndianRupee } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderStatusBadge } from "@/components/order-status";
+import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { CardLink } from "@/components/ui/card";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import { dateTime, rupees } from "@/lib/format";
+import { stagger } from "@/lib/motion";
 import { useSession } from "@/lib/use-session";
 
 type Order = Schemas["Order"];
@@ -54,51 +57,48 @@ function OrderList() {
   }, [signedIn, load]);
 
   return (
-    <main className="px-gutter pb-10 pt-6">
-      <Link href="/account" className="inline-flex items-center gap-2 text-sm font-heading text-primary">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Your account
-      </Link>
-      <h1 className="mt-6 text-2xl text-text">Your orders</h1>
+    <main className="pb-10">
+      <TopBar title="Your orders" back={{ href: "/account", label: "Your account" }} />
 
-      {!signedIn || listing.status === "loading" ? (
-        <p className="mt-6 text-sm text-text-secondary" aria-live="polite">
-          Loading…
-        </p>
-      ) : null}
+      <div className="px-gutter pt-5">
+        {!signedIn || listing.status === "loading" ? <ListSkeleton label="Loading…" /> : null}
 
-      {signedIn && listing.status === "failed" ? (
-        <div className="mt-6">
-          <p role="alert" className="rounded-card bg-danger-soft p-4 text-sm text-danger">
-            {listing.message}
-          </p>
-          <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
+        {signedIn && listing.status === "failed" ? (
+          <div>
+            <p role="alert" className="rounded-card bg-danger-soft p-4 text-sm text-danger">
+              {listing.message}
+            </p>
+            <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
 
-      {signedIn && listing.status === "ready" ? (
-        listing.orders.length === 0 ? (
-          <p className="mt-6 text-sm text-text-secondary">You have not ordered anything yet.</p>
-        ) : (
-          <>
-            <ul className="mt-6 grid gap-card-gap">
-              {listing.orders.map((order) => (
-                <li key={order.id}>
-                  <Link
-                    href={`/orders/${order.id}`}
-                    className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Card className="transition-colors hover:border-primary">
+        {signedIn && listing.status === "ready" ? (
+          listing.orders.length === 0 ? (
+            <div className="flex animate-rise flex-col items-center pt-11 text-center">
+              <span className="flex size-20 items-center justify-center rounded-chip bg-primary-soft text-primary">
+                <ReceiptIndianRupee className="size-9" aria-hidden="true" />
+              </span>
+              <p className="mt-6 text-sm text-text-secondary">You have not ordered anything yet.</p>
+              <Button asChild className="mt-6">
+                <Link href="/">Find fish shops</Link>
+              </Button>
+            </div>
+          ) : (
+            <>
+              <ul className="grid gap-card-gap">
+                {listing.orders.map((order, index) => (
+                  <li key={order.id} className="animate-rise" style={stagger(index)}>
+                    <CardLink href={`/orders/${order.id}`}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <h2 className="font-heading text-text">{order.store.name}</h2>
-                          <p className="text-sm text-text-secondary">
+                          <p className="tabular text-sm text-text-secondary">
                             {order.number} · {dateTime(order.created_at)}
                           </p>
                         </div>
-                        <p className="shrink-0 font-heading text-text">{rupees(order.total_paise)}</p>
+                        <p className="tabular shrink-0 font-heading text-text">{rupees(order.total_paise)}</p>
                       </div>
                       <p className="mt-2 text-sm text-text-secondary">
                         {order.items.map((item) => item.names.en).join(", ")}
@@ -106,25 +106,25 @@ function OrderList() {
                       <div className="mt-3">
                         <OrderStatusBadge status={order.status} />
                       </div>
-                    </Card>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            {listing.nextCursor ? (
-              <Button
-                variant="secondary"
-                fullWidth
-                className="mt-4"
-                disabled={listing.loadingMore}
-                onClick={() => void load(listing.nextCursor, listing.orders)}
-              >
-                {listing.loadingMore ? "Loading…" : "Show older orders"}
-              </Button>
-            ) : null}
-          </>
-        )
-      ) : null}
+                    </CardLink>
+                  </li>
+                ))}
+              </ul>
+              {listing.nextCursor ? (
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  className="mt-4"
+                  disabled={listing.loadingMore}
+                  onClick={() => void load(listing.nextCursor, listing.orders)}
+                >
+                  {listing.loadingMore ? "Loading…" : "Show older orders"}
+                </Button>
+              ) : null}
+            </>
+          )
+        ) : null}
+      </div>
     </main>
   );
 }

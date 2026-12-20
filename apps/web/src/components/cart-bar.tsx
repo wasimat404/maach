@@ -18,14 +18,21 @@ function CartBar() {
   return (
     <>
       {/* Keeps the last of the page clear of the bar. */}
-      <div className="h-20" aria-hidden="true" />
-      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-md px-gutter pb-4">
+      <div className="h-24" aria-hidden="true" />
+      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-md animate-rise px-gutter pb-[max(1rem,env(safe-area-inset-bottom))]">
         <Link
           href="/cart"
-          className="flex h-14 items-center justify-between gap-3 rounded-button bg-primary px-5 text-primary-foreground shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          data-ripple=""
+          className="lit relative flex h-14 items-center justify-between gap-3 rounded-chip bg-primary pl-2 pr-5 text-primary-foreground transition-transform duration-200 ease-soft [--ripple:var(--color-surface)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           <span className="flex min-w-0 items-center gap-3">
-            <ShoppingBag className="size-5 shrink-0" aria-hidden="true" />
+            {/* Keyed on the count, so the bubble bounces when a fish is added. */}
+            <span
+              key={count}
+              className="flex size-10 shrink-0 animate-pop items-center justify-center rounded-chip bg-surface/20"
+            >
+              <ShoppingBag className="size-5" aria-hidden="true" />
+            </span>
             <span className="truncate">
               {count} {count === 1 ? "item" : "items"} from {cart.store.name}
             </span>

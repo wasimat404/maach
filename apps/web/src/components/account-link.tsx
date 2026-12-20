@@ -7,6 +7,7 @@ import { UserRound } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { useSession } from "@/lib/use-session";
+import { cn } from "@/lib/utils";
 
 /**
  * How many notifications the signed-in person has not read. Asked once per
@@ -38,13 +39,18 @@ function useUnreadCount(): number {
   return signedIn ? count : 0;
 }
 
-/** A count in a small filled pill, for unread notifications. */
-function UnreadBadge({ count }: { count: number }) {
+/** A count in a small filled pill, for unread notifications. White on the blue header. */
+function UnreadBadge({ count, onWater = false }: { count: number; onWater?: boolean }) {
   if (count === 0) {
     return null;
   }
   return (
-    <span className="rounded-chip bg-primary px-2 py-0.5 text-xs font-heading text-primary-foreground">
+    <span
+      className={cn(
+        "tabular animate-pop rounded-chip px-2 py-0.5 text-xs font-heading",
+        onWater ? "bg-surface text-primary" : "bg-primary text-primary-foreground",
+      )}
+    >
       {count > 99 ? "99+" : count}
       <span className="sr-only"> unread</span>
     </span>
@@ -52,25 +58,32 @@ function UnreadBadge({ count }: { count: number }) {
 }
 
 // "Sign in" for a visitor; the way to their account for someone signed in.
-function AccountLink() {
+// On the home screen's blue header (`onWater`) it is a pill of clear glass.
+function AccountLink({ onWater = false }: { onWater?: boolean }) {
   const session = useSession();
   const unread = useUnreadCount();
 
   if (session.status === "loading") {
-    return <span className="h-5" aria-hidden="true" />;
+    return <span className="h-10" aria-hidden="true" />;
   }
+  const pill = cn(
+    "relative inline-flex h-10 shrink-0 items-center gap-2 rounded-chip px-4 text-sm font-heading transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2",
+    onWater
+      ? "border border-surface/25 bg-surface/15 text-surface [--ripple:var(--color-surface)] focus-visible:ring-surface"
+      : "bg-primary-soft text-primary focus-visible:ring-ring",
+  );
   if (session.status === "signed-out") {
     return (
-      <Link href="/login" className="text-sm font-heading text-primary">
+      <Link href="/login" data-ripple="" className={pill}>
         Sign in
       </Link>
     );
   }
   return (
-    <Link href="/account" className="inline-flex shrink-0 items-center gap-2 text-sm font-heading text-primary">
+    <Link href="/account" data-ripple="" className={pill}>
       <UserRound className="size-4" aria-hidden="true" />
       Account
-      <UnreadBadge count={unread} />
+      <UnreadBadge count={unread} onWater={onWater} />
     </Link>
   );
 }

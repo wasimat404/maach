@@ -61,7 +61,7 @@ function PushSetting() {
   };
 
   return (
-    <Card className="mt-card-gap">
+    <Card elevation="raised" className="mt-card-gap">
       <div className="flex items-start gap-4">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-chip bg-primary-soft text-primary">
           <BellRing className="size-5" aria-hidden="true" />

@@ -6,14 +6,18 @@ import { cn } from "@/lib/utils";
 
 // shadcn/ui button, restyled to the MAACH tokens: primary, secondary outline and
 // destructive, each available full-width for the mobile screens.
+//
+// A press shrinks the button a touch and sends a water ring out from the finger
+// (see components/ripples.tsx). `--ripple` is the ring's colour: white on the
+// filled buttons, the brand blue (the default) on the light ones.
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-button text-base font-heading transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-5 [&_svg]:shrink-0",
+  "relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-button text-base font-heading transition-[transform,background-color,border-color,box-shadow,filter] duration-200 ease-soft active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_svg]:pointer-events-none [&_svg]:size-5 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        primary: "bg-primary text-primary-foreground hover:bg-primary/90",
-        secondary: "border border-primary bg-surface text-primary hover:bg-primary-soft",
-        destructive: "bg-danger text-destructive-foreground hover:bg-danger/90",
+        primary: "lit bg-primary text-primary-foreground [--ripple:var(--color-surface)] hover:brightness-110",
+        secondary: "border border-primary/30 bg-surface text-primary shadow-card hover:border-primary hover:bg-primary-soft",
+        destructive: "bg-danger text-destructive-foreground [--ripple:var(--color-surface)] hover:brightness-110",
         ghost: "text-primary hover:bg-primary-soft",
       },
       size: {
@@ -42,7 +46,7 @@ export interface ButtonProps
 
 function Button({ className, variant, size, fullWidth, asChild = false, ...props }: ButtonProps) {
   const Comp = asChild ? Slot : "button";
-  return <Comp className={cn(buttonVariants({ variant, size, fullWidth }), className)} {...props} />;
+  return <Comp data-ripple="" className={cn(buttonVariants({ variant, size, fullWidth }), className)} {...props} />;
 }
 
 export { Button, buttonVariants };

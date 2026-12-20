@@ -1,15 +1,17 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { Bell } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { ListSkeleton } from "@/components/list-skeleton";
+import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardLink } from "@/components/ui/card";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import { dateTime } from "@/lib/format";
+import { stagger } from "@/lib/motion";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
 
@@ -66,84 +68,88 @@ function NotificationList() {
   }, [signedIn, load]);
 
   return (
-    <main className="px-gutter pb-10 pt-6">
-      <Link href="/account" className="inline-flex items-center gap-2 text-sm font-heading text-primary">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Your account
-      </Link>
-      <h1 className="mt-6 text-2xl text-text">Notifications</h1>
+    <main className="pb-10">
+      <TopBar title="Notifications" back={{ href: "/account", label: "Your account" }} />
 
-      {!signedIn || listing.status === "loading" ? (
-        <p className="mt-6 text-sm text-text-secondary" aria-live="polite">
-          Loading…
-        </p>
-      ) : null}
+      <div className="px-gutter pt-5">
+        {!signedIn || listing.status === "loading" ? <ListSkeleton label="Loading…" /> : null}
 
-      {signedIn && listing.status === "failed" ? (
-        <div className="mt-6">
-          <p role="alert" className="rounded-card bg-danger-soft p-4 text-sm text-danger">
-            {listing.message}
-          </p>
-          <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
+        {signedIn && listing.status === "failed" ? (
+          <div>
+            <p role="alert" className="rounded-card bg-danger-soft p-4 text-sm text-danger">
+              {listing.message}
+            </p>
+            <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
 
-      {signedIn && listing.status === "ready" ? (
-        listing.items.length === 0 ? (
-          <p className="mt-6 text-sm text-text-secondary">Nothing yet. News of your orders will appear here.</p>
-        ) : (
-          <>
-            <ul className="mt-6 grid gap-card-gap">
-              {listing.items.map((item) => {
-                const unread = item.read_at === null;
-                // A store owner's inbox also holds notices about orders placed
-                // with the store. Those are not theirs as a customer, and the
-                // order page here would not find them.
-                const orderId = item.data.audience === "customer" ? item.data.order_id : undefined;
-                const body = (
-                  <Card className={cn(unread && "border-primary bg-primary-soft")}>
-                    <div className="flex items-start justify-between gap-3">
-                      <h2 className="font-heading text-text">
-                        {item.title}
-                        {unread ? <span className="sr-only"> (new)</span> : null}
-                      </h2>
-                      <span className="shrink-0 text-sm text-text-secondary">{dateTime(item.created_at)}</span>
-                    </div>
-                    <p className="mt-1 text-sm text-text-secondary">{item.body}</p>
-                  </Card>
-                );
-                return (
-                  <li key={item.id}>
-                    {orderId ? (
-                      <Link
-                        href={`/orders/${orderId}`}
-                        className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {body}
-                      </Link>
-                    ) : (
-                      body
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            {listing.nextCursor ? (
-              <Button
-                variant="secondary"
-                fullWidth
-                className="mt-4"
-                disabled={listing.loadingMore}
-                onClick={() => void load(listing.nextCursor, listing.items)}
-              >
-                {listing.loadingMore ? "Loading…" : "Show older"}
-              </Button>
-            ) : null}
-          </>
-        )
-      ) : null}
+        {signedIn && listing.status === "ready" ? (
+          listing.items.length === 0 ? (
+            <div className="flex animate-rise flex-col items-center pt-11 text-center">
+              <span className="flex size-20 items-center justify-center rounded-chip bg-primary-soft text-primary">
+                <Bell className="size-9" aria-hidden="true" />
+              </span>
+              <p className="mt-6 max-w-[28ch] text-sm text-text-secondary">
+                Nothing yet. News of your orders will appear here.
+              </p>
+            </div>
+          ) : (
+            <>
+              <ul className="grid gap-card-gap">
+                {listing.items.map((item, index) => {
+                  const unread = item.read_at === null;
+                  // A store owner's inbox also holds notices about orders placed
+                  // with the store. Those are not theirs as a customer, and the
+                  // order page here would not find them.
+                  const orderId = item.data.audience === "customer" ? item.data.order_id : undefined;
+                  const tint = cn(unread && "border-primary/40 bg-primary-soft");
+                  const body = (
+                    <>
+                      <div className="flex items-start justify-between gap-3">
+                        <h2 className="flex items-center gap-2 font-heading text-text">
+                          {unread ? (
+                            <span className="size-2 shrink-0 rounded-chip bg-primary" aria-hidden="true" />
+                          ) : null}
+                          {item.title}
+                          {unread ? <span className="sr-only"> (new)</span> : null}
+                        </h2>
+                        <span className="tabular shrink-0 text-sm text-text-secondary">{dateTime(item.created_at)}</span>
+                      </div>
+                      <p className="mt-1 text-sm text-text-secondary">{item.body}</p>
+                    </>
+                  );
+                  return (
+                    <li key={item.id} className="animate-rise" style={stagger(index)}>
+                      {orderId ? (
+                        <CardLink href={`/orders/${orderId}`} className={tint}>
+                          {body}
+                        </CardLink>
+                      ) : (
+                        <Card elevation="raised" className={tint}>
+                          {body}
+                        </Card>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {listing.nextCursor ? (
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  className="mt-4"
+                  disabled={listing.loadingMore}
+                  onClick={() => void load(listing.nextCursor, listing.items)}
+                >
+                  {listing.loadingMore ? "Loading…" : "Show older"}
+                </Button>
+              ) : null}
+            </>
+          )
+        ) : null}
+      </div>
     </main>
   );
 }

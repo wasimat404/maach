@@ -21,9 +21,13 @@
   --radius-card: 12px;
   --radius-button: 10px;
   --radius-chip: 999px;
+  --radius-sheet: 24px;
 
   /* Shadows */
   --shadow-card: 0 1px 2px rgba(15,39,74,0.04);
+  --shadow-raised: 0 1px 2px rgba(15,39,74,0.05), 0 10px 24px -14px rgba(15,39,74,0.22);
+  --shadow-float: 0 2px 6px rgba(15,39,74,0.08), 0 24px 48px -20px rgba(15,39,74,0.34);
+  --shadow-glow: 0 10px 22px -10px rgba(20,93,235,0.60);
 
   /* Spacing */
   --spacing-gutter: 16px;

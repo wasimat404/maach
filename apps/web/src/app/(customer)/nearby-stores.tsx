@@ -1,14 +1,15 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import type { Schemas } from "@maach/api-client";
 
 import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardLink } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
-import { distance } from "@/lib/format";
+import { distance, initials } from "@/lib/format";
+import { stagger } from "@/lib/motion";
 import type { Place } from "@/lib/place";
 
 type Shop = Schemas["Shop"];
@@ -59,15 +60,30 @@ function NearbyStores({ place }: { place: Place }) {
 
   if (listing.status === "loading") {
     return (
-      <p className="mt-8 text-sm text-text-secondary" aria-live="polite">
-        Finding fish shops near {place.label}…
-      </p>
+      <div className="mt-8">
+        <p className="sr-only" aria-live="polite">
+          Finding fish shops near {place.label}…
+        </p>
+        <Skeleton className="h-6 w-3/4" />
+        <div className="mt-4 grid gap-card-gap">
+          {[0, 1, 2].map((row) => (
+            <Card key={row} elevation="raised" className="flex gap-4">
+              <Skeleton className="size-12 shrink-0 rounded-card" />
+              <div className="flex-1">
+                <Skeleton className="w-2/3" />
+                <Skeleton className="mt-3 w-full" />
+                <Skeleton className="mt-3 w-1/2" />
+              </div>
+            </Card>
+          ))}
+        </div>
+      </div>
     );
   }
 
   if (listing.status === "elsewhere") {
     return (
-      <Card className="mt-8">
+      <Card elevation="raised" className="mt-8 animate-rise">
         <h2 className="text-xl text-text">We are not there yet</h2>
         <p className="mt-2 text-sm text-text-secondary">
           MAACH delivers in Kolkata, Howrah, Salt Lake and New Town. Choose a place there to see its fish shops.
@@ -91,7 +107,7 @@ function NearbyStores({ place }: { place: Place }) {
 
   if (listing.shops.length === 0) {
     return (
-      <Card className="mt-8">
+      <Card elevation="raised" className="mt-8 animate-rise">
         <h2 className="text-xl text-text">No fish shops deliver here yet</h2>
         <p className="mt-2 text-sm text-text-secondary">
           Nobody reaches {place.label} at the moment. Try a nearby area, or check back soon.
@@ -106,27 +122,29 @@ function NearbyStores({ place }: { place: Place }) {
         Fish shops delivering to {place.label}
       </h1>
       <ul className="mt-4 grid gap-card-gap">
-        {listing.shops.map((shop) => (
-          <li key={shop.id}>
-            <Link
-              href={`/v/${shop.slug}`}
-              className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Card className="transition-colors hover:border-primary">
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="font-heading text-text">{shop.name}</h2>
-                  {shop.distance_m !== null ? (
-                    <span className="shrink-0 text-sm text-text-secondary">{distance(shop.distance_m)}</span>
-                  ) : null}
-                </div>
+        {listing.shops.map((shop, index) => (
+          <li key={shop.id} className="animate-rise" style={stagger(index)}>
+            <CardLink href={`/v/${shop.slug}`} className="flex gap-4">
+              {/* No shop has a photo yet, so its initials stand in for one. */}
+              <span
+                className="flex size-12 shrink-0 items-center justify-center rounded-card bg-primary-soft font-heading text-primary"
+                aria-hidden="true"
+              >
+                {initials(shop.name)}
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-heading text-text">{shop.name}</h2>
                 {shop.description ? <p className="mt-1 text-sm text-text-secondary">{shop.description}</p> : null}
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <ShopStatus shop={shop} />
                   <ShopRating shop={shop} />
                 </div>
-                <p className="mt-2 text-sm text-text-secondary">{deliveryTerms(shop)}</p>
-              </Card>
-            </Link>
+                <p className="tabular mt-2 text-sm text-text-secondary">
+                  {shop.distance_m !== null ? `${distance(shop.distance_m)} · ` : ""}
+                  {deliveryTerms(shop)}
+                </p>
+              </div>
+            </CardLink>
           </li>
         ))}
       </ul>

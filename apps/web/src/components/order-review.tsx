@@ -43,8 +43,8 @@ function OrderReview({ order, onReviewed }: { order: Order; onReviewed: (order: 
 
   if (order.review) {
     return (
-      <Card className="mt-card-gap">
-        <h2 className="font-heading text-text">Your review</h2>
+      <Card elevation="raised" className="mt-card-gap">
+        <h3 className="font-heading text-text">Your review</h3>
         <div className="mt-3">
           <Stars rating={order.review.rating} />
         </div>
@@ -75,7 +75,7 @@ function OrderReview({ order, onReviewed }: { order: Order; onReviewed: (order: 
   };
 
   return (
-    <Card className="mt-card-gap">
+    <Card elevation="raised" className="mt-card-gap animate-rise">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -84,9 +84,9 @@ function OrderReview({ order, onReviewed }: { order: Order; onReviewed: (order: 
           }
         }}
       >
-        <h2 id="review-heading" className="font-heading text-text">
+        <h3 id="review-heading" className="font-heading text-text">
           How was your order from {order.store.name}?
-        </h2>
+        </h3>
         <div role="radiogroup" aria-labelledby="review-heading" className="mt-3 flex items-center gap-1">
           {STARS.map((star) => (
             <button
@@ -96,7 +96,7 @@ function OrderReview({ order, onReviewed }: { order: Order; onReviewed: (order: 
               aria-checked={rating === star}
               aria-label={`${star} out of 5: ${MEANING[star]}`}
               onClick={() => setRating(star)}
-              className="flex size-11 items-center justify-center rounded-button focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex size-11 items-center justify-center rounded-button transition-transform duration-200 ease-spring active:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Star className={cn("size-7", star <= rating ? "fill-current text-warning" : "text-text-muted")} aria-hidden="true" />
             </button>

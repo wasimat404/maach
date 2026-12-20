@@ -3,13 +3,16 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Minus, Plus } from "lucide-react";
+import { ShoppingBag } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { InfoBanner } from "@/components/info-banner";
+import { Stepper } from "@/components/stepper";
+import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import { cartLines, clearCart, setLineGrams, type Cart } from "@/lib/cart";
@@ -172,13 +175,18 @@ function CartScreen() {
 
   if (!cart) {
     return (
-      <main className="px-gutter pb-10 pt-6">
-        <BackLink href="/" label="All shops" />
-        <h1 className="mt-6 text-2xl text-text">Your cart</h1>
-        <p className="mt-2 text-sm text-text-secondary">There is nothing in it yet. Pick a shop and add some fish.</p>
-        <Button asChild className="mt-6">
-          <Link href="/">Find fish shops</Link>
-        </Button>
+      <main className="pb-10">
+        <TopBar title="Your cart" back={{ href: "/", label: "All shops" }} />
+        <div className="flex animate-rise flex-col items-center px-gutter pt-16 text-center">
+          <span className="flex size-20 items-center justify-center rounded-chip bg-primary-soft text-primary">
+            <ShoppingBag className="size-9" aria-hidden="true" />
+          </span>
+          <h2 className="mt-6 text-xl text-text">Nothing in it yet</h2>
+          <p className="mt-2 max-w-[28ch] text-sm text-text-secondary">Pick a shop and add some fish.</p>
+          <Button asChild className="mt-6">
+            <Link href="/">Find fish shops</Link>
+          </Button>
+        </div>
       </main>
     );
   }
@@ -189,194 +197,198 @@ function CartScreen() {
   const ready = quote !== null && quote.store_open && quote.meets_minimum && canPay;
 
   return (
-    <main className="px-gutter pb-10 pt-6">
-      <BackLink href={`/v/${cart.store.slug}`} label={cart.store.name} />
-      <h1 className="mt-6 text-2xl text-text">Your cart</h1>
-      <p className="mt-1 text-sm text-text-secondary">From {cart.store.name}</p>
+    <main className="pb-10">
+      <TopBar
+        title="Your cart"
+        subtitle={`From ${cart.store.name}`}
+        back={{ href: `/v/${cart.store.slug}`, label: cart.store.name }}
+      />
 
-      <ul className="mt-6 grid gap-card-gap">
-        {cart.lines.map((line, i) => {
-          const priced = quote?.items[i];
-          return (
-            <li key={`${line.itemId}:${line.cutCode}`}>
-              <Card>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="font-heading text-text">{line.names.en}</h2>
-                    <p className="text-sm text-text-secondary">{line.cutNames.en}</p>
+      <div className="px-gutter pt-5">
+        <ul className="grid gap-card-gap">
+          {cart.lines.map((line, i) => {
+            const priced = quote?.items[i];
+            return (
+              <li key={`${line.itemId}:${line.cutCode}`}>
+                <Card elevation="raised">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="font-heading text-text">{line.names.en}</h2>
+                      <p className="text-sm text-text-secondary">{line.cutNames.en}</p>
+                    </div>
+                    {priced ? (
+                      <p key={priced.line_total_paise} className="tabular shrink-0 animate-fade font-heading text-text">
+                        {rupees(priced.line_total_paise)}
+                      </p>
+                    ) : null}
                   </div>
-                  {priced ? <p className="shrink-0 font-heading text-text">{rupees(priced.line_total_paise)}</p> : null}
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="icon"
-                    // At the minimum, one step down takes the line out of the cart.
-                    aria-label={line.grams <= line.minGrams ? `Remove ${line.names.en}` : `Less ${line.names.en}`}
-                    onClick={() => setLineGrams(line.itemId, line.cutCode, line.grams - line.stepGrams)}
-                  >
-                    <Minus aria-hidden="true" />
-                  </Button>
-                  <output className="min-w-16 text-center font-heading text-text">{weight(line.grams)}</output>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="icon"
-                    aria-label={`More ${line.names.en}`}
-                    onClick={() => setLineGrams(line.itemId, line.cutCode, line.grams + line.stepGrams)}
-                  >
-                    <Plus aria-hidden="true" />
-                  </Button>
-                  <button
-                    type="button"
-                    className="ml-auto text-sm font-heading text-danger"
-                    onClick={() => setLineGrams(line.itemId, line.cutCode, 0)}
-                  >
-                    Remove
-                  </button>
-                </div>
-                {problems[i] ? (
-                  <p role="alert" className="mt-3 text-sm text-danger">
-                    {line.names.en} {problems[i]}.
-                  </p>
-                ) : null}
-              </Card>
-            </li>
-          );
-        })}
-      </ul>
-
-      {session.status === "signed-out" ? (
-        <Card className="mt-6">
-          <p className="text-sm text-text-secondary">Sign in to see the total and place your order.</p>
-          <Button asChild fullWidth className="mt-4">
-            <Link href="/login?next=/cart">Sign in to order</Link>
-          </Button>
-        </Card>
-      ) : null}
-
-      {signedIn && addresses !== null && addresses.length === 0 ? (
-        <Card className="mt-6">
-          <p className="text-sm text-text-secondary">Add the address you want this delivered to.</p>
-          <Button asChild fullWidth className="mt-4">
-            <Link href="/account/addresses">Add an address</Link>
-          </Button>
-        </Card>
-      ) : null}
-
-      {signedIn && addresses !== null && addresses.length > 0 ? (
-        <>
-          <section className="mt-6">
-            <label htmlFor="deliver-to" className="text-sm font-heading text-text">
-              Deliver to
-            </label>
-            <Select id="deliver-to" className="mt-2" value={addressId ?? ""} onChange={(e) => setAddressId(e.target.value)}>
-              {addresses.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}: {a.line1}, {a.pincode}
-                </option>
-              ))}
-            </Select>
-          </section>
-
-          <div aria-live="polite">
-            {pricing.status === "loading" ? <p className="mt-6 text-sm text-text-secondary">Working out the total…</p> : null}
-            {pricing.status === "failed" ? (
-              <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
-                {pricing.message}
-              </p>
-            ) : null}
-            {pricing.status === "lines" ? (
-              <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
-                Some of the fish in your cart cannot be ordered as it is. Change or remove the lines marked above.
-              </p>
-            ) : null}
-          </div>
-
-          {quote ? (
-            <>
-              <Card className="mt-6">
-                <dl className="grid grid-cols-[1fr_auto] gap-y-2 text-sm">
-                  <dt className="text-text-secondary">Fish</dt>
-                  <dd className="text-right text-text">{rupees(quote.subtotal_paise)}</dd>
-                  {quote.cutting_paise > 0 ? (
-                    <>
-                      <dt className="text-text-secondary">Cutting</dt>
-                      <dd className="text-right text-text">{rupees(quote.cutting_paise)}</dd>
-                    </>
+                  <div className="mt-4 flex items-center justify-between gap-3">
+                    <Stepper
+                      label={weight(line.grams)}
+                      less={{
+                        // At the minimum, one step down takes the line out of the cart.
+                        label: line.grams <= line.minGrams ? `Remove ${line.names.en}` : `Less ${line.names.en}`,
+                        onPress: () => setLineGrams(line.itemId, line.cutCode, line.grams - line.stepGrams),
+                      }}
+                      more={{
+                        label: `More ${line.names.en}`,
+                        onPress: () => setLineGrams(line.itemId, line.cutCode, line.grams + line.stepGrams),
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="rounded-button px-2 py-1 text-sm font-heading text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                      onClick={() => setLineGrams(line.itemId, line.cutCode, 0)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  {problems[i] ? (
+                    <p role="alert" className="mt-3 text-sm text-danger">
+                      {line.names.en} {problems[i]}.
+                    </p>
                   ) : null}
-                  <dt className="text-text-secondary">Delivery</dt>
-                  <dd className="text-right text-text">
-                    {quote.delivery_fee_paise === 0 ? "Free" : rupees(quote.delivery_fee_paise)}
-                  </dd>
-                  <dt className="border-t border-border pt-2 font-heading text-text">Total</dt>
-                  <dd className="border-t border-border pt-2 text-right font-heading text-text">
-                    {rupees(quote.total_paise)}
-                  </dd>
-                </dl>
-              </Card>
+                </Card>
+              </li>
+            );
+          })}
+        </ul>
 
-              {!quote.store_open ? (
-                <InfoBanner className="mt-4">
-                  {cart.store.name} is closed.{" "}
-                  {quote.next_open_at ? `${opensAt(quote.next_open_at)}.` : "It is not taking orders at the moment."} Your
-                  cart will keep.
-                </InfoBanner>
-              ) : null}
-              {!quote.meets_minimum ? (
-                <InfoBanner className="mt-4">
-                  This shop&apos;s minimum order is {rupees(quote.min_order_paise)} before delivery. Add a little more.
-                </InfoBanner>
-              ) : null}
-              {!canPay ? (
-                <InfoBanner className="mt-4">
-                  This shop does not take cash on delivery, and paying online is not available yet.
-                </InfoBanner>
-              ) : null}
+        {session.status === "signed-out" ? (
+          <Card elevation="raised" className="mt-6">
+            <p className="text-sm text-text-secondary">Sign in to see the total and place your order.</p>
+            <Button asChild fullWidth className="mt-4">
+              <Link href="/login?next=/cart">Sign in to order</Link>
+            </Button>
+          </Card>
+        ) : null}
 
-              <section className="mt-6">
-                <label htmlFor="note" className="text-sm font-heading text-text">
-                  Note for the shop (optional)
-                </label>
-                <Textarea
-                  id="note"
-                  className="mt-2"
-                  rows={2}
-                  maxLength={MAX_NOTE_LENGTH}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Medium pieces, please"
-                />
-              </section>
+        {signedIn && addresses !== null && addresses.length === 0 ? (
+          <Card elevation="raised" className="mt-6">
+            <p className="text-sm text-text-secondary">Add the address you want this delivered to.</p>
+            <Button asChild fullWidth className="mt-4">
+              <Link href="/account/addresses">Add an address</Link>
+            </Button>
+          </Card>
+        ) : null}
 
-              <p className="mt-6 text-sm text-text-secondary">
-                Pay {rupees(quote.total_paise)} in cash when your fish arrives.
+        {signedIn && addresses !== null && addresses.length > 0 ? (
+          <>
+            <section className="mt-6">
+              <label htmlFor="deliver-to" className="text-sm font-heading text-text">
+                Deliver to
+              </label>
+              <Select id="deliver-to" className="mt-2" value={addressId ?? ""} onChange={(e) => setAddressId(e.target.value)}>
+                {addresses.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}: {a.line1}, {a.pincode}
+                  </option>
+                ))}
+              </Select>
+            </section>
+
+            <div aria-live="polite">
+              {pricing.status === "loading" ? (
+                <>
+                  <p className="sr-only">Working out the total…</p>
+                  <Card elevation="raised" className="mt-6">
+                    <Skeleton className="w-full" />
+                    <Skeleton className="mt-3 w-full" />
+                    <Skeleton className="mt-4 h-6 w-1/2" />
+                  </Card>
+                </>
+              ) : null}
+              {pricing.status === "failed" ? (
+                <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
+                  {pricing.message}
+                </p>
+              ) : null}
+              {pricing.status === "lines" ? (
+                <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
+                  Some of the fish in your cart cannot be ordered as it is. Change or remove the lines marked above.
+                </p>
+              ) : null}
+            </div>
+
+            {quote ? (
+              <>
+                <Card elevation="raised" className="mt-6 animate-fade">
+                  <dl className="tabular grid gap-2 text-sm">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-text-secondary">Fish</dt>
+                      <dd className="text-text">{rupees(quote.subtotal_paise)}</dd>
+                    </div>
+                    {quote.cutting_paise > 0 ? (
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-text-secondary">Cutting</dt>
+                        <dd className="text-text">{rupees(quote.cutting_paise)}</dd>
+                      </div>
+                    ) : null}
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-text-secondary">Delivery</dt>
+                      <dd className="text-text">
+                        {quote.delivery_fee_paise === 0 ? "Free" : rupees(quote.delivery_fee_paise)}
+                      </dd>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-border pt-3">
+                      <dt className="text-base font-heading text-text">Total</dt>
+                      <dd className="text-xl font-heading text-text">{rupees(quote.total_paise)}</dd>
+                    </div>
+                  </dl>
+                </Card>
+
+                {!quote.store_open ? (
+                  <InfoBanner className="mt-4">
+                    {cart.store.name} is closed.{" "}
+                    {quote.next_open_at ? `${opensAt(quote.next_open_at)}.` : "It is not taking orders at the moment."} Your
+                    cart will keep.
+                  </InfoBanner>
+                ) : null}
+                {!quote.meets_minimum ? (
+                  <InfoBanner className="mt-4">
+                    This shop&apos;s minimum order is {rupees(quote.min_order_paise)} before delivery. Add a little more.
+                  </InfoBanner>
+                ) : null}
+                {!canPay ? (
+                  <InfoBanner className="mt-4">
+                    This shop does not take cash on delivery, and paying online is not available yet.
+                  </InfoBanner>
+                ) : null}
+
+                <section className="mt-6">
+                  <label htmlFor="note" className="text-sm font-heading text-text">
+                    Note for the shop (optional)
+                  </label>
+                  <Textarea
+                    id="note"
+                    className="mt-2"
+                    rows={2}
+                    maxLength={MAX_NOTE_LENGTH}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Medium pieces, please"
+                  />
+                </section>
+
+                <p className="mt-6 text-sm text-text-secondary">
+                  Pay {rupees(quote.total_paise)} in cash when your fish arrives.
+                </p>
+              </>
+            ) : null}
+
+            {error ? (
+              <p role="alert" className="mt-4 rounded-card bg-danger-soft p-4 text-sm text-danger">
+                {error}
               </p>
-            </>
-          ) : null}
+            ) : null}
 
-          {error ? (
-            <p role="alert" className="mt-4 rounded-card bg-danger-soft p-4 text-sm text-danger">
-              {error}
-            </p>
-          ) : null}
-
-          <Button fullWidth className="mt-4" disabled={!ready || placing} onClick={() => void place()}>
-            {placing ? "Placing your order…" : quote ? `Place order · ${rupees(quote.total_paise)}` : "Place order"}
-          </Button>
-        </>
-      ) : null}
+            <Button fullWidth className="mt-4" disabled={!ready || placing} onClick={() => void place()}>
+              {placing ? "Placing your order…" : quote ? `Place order · ${rupees(quote.total_paise)}` : "Place order"}
+            </Button>
+          </>
+        ) : null}
+      </div>
     </main>
-  );
-}
-
-function BackLink({ href, label }: { href: string; label: string }) {
-  return (
-    <Link href={href} className="inline-flex items-center gap-2 text-sm font-heading text-primary">
-      <ArrowLeft className="size-4" aria-hidden="true" />
-      {label}
-    </Link>
   );
 }
 

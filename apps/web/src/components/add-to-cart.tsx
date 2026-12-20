@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Minus, Plus } from "lucide-react";
+import { Check } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { Stepper } from "@/components/stepper";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { addToCart, belongsToAnotherStore, getCart, type Cart } from "@/lib/cart";
@@ -13,6 +14,8 @@ import { useCart } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
 
 type Item = Schemas["ShopItem"];
+
+const ADDED_NOTE_MS = 1400;
 
 interface AddToCartProps {
   store: Cart["store"];
@@ -28,6 +31,17 @@ function AddToCart({ store, item }: AddToCartProps) {
   const [cutCode, setCutCode] = React.useState(item.cuts[0]?.code);
   const [grams, setGrams] = React.useState(item.min_order_grams);
   const [confirming, setConfirming] = React.useState(false);
+
+  // The button says "Added" for a moment after a press, so the tap is seen to
+  // have landed even when the cart bar is off screen.
+  const [added, setAdded] = React.useState(false);
+  React.useEffect(() => {
+    if (!added) {
+      return;
+    }
+    const timer = window.setTimeout(() => setAdded(false), ADDED_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [added]);
 
   const cut = item.cuts.find((c) => c.code === cutCode);
   if (!cut) {
@@ -54,6 +68,7 @@ function AddToCart({ store, item }: AddToCartProps) {
     });
     setGrams(item.min_order_grams);
     setConfirming(false);
+    setAdded(true);
   };
 
   return (
@@ -68,9 +83,12 @@ function AddToCart({ store, item }: AddToCartProps) {
               role="radio"
               aria-checked={selected}
               onClick={() => setCutCode(c.code)}
+              data-ripple=""
               className={cn(
-                "rounded-chip border px-3 py-1 text-sm transition-colors",
-                selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-primary-soft text-text",
+                "relative h-9 rounded-chip border px-4 text-sm transition-[transform,background-color,border-color,color] duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                selected
+                  ? "border-primary bg-primary font-heading text-primary-foreground [--ripple:var(--color-surface)]"
+                  : "border-border bg-surface text-text hover:border-primary/40",
               )}
             >
               {c.names.en}
@@ -82,39 +100,35 @@ function AddToCart({ store, item }: AddToCartProps) {
         })}
       </div>
 
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="icon"
-            aria-label={`Less ${item.names.en}`}
-            disabled={grams <= item.min_order_grams}
-            onClick={() => setGrams(grams - item.step_grams)}
-          >
-            <Minus aria-hidden="true" />
-          </Button>
-          <output aria-live="polite" className="min-w-16 text-center font-heading text-text">
-            {weight(grams)}
-          </output>
-          <Button
-            type="button"
-            variant="secondary"
-            size="icon"
-            aria-label={`More ${item.names.en}`}
-            disabled={grams + item.step_grams > room}
-            onClick={() => setGrams(grams + item.step_grams)}
-          >
-            <Plus aria-hidden="true" />
-          </Button>
-        </div>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <Stepper
+          label={weight(grams)}
+          less={{
+            label: `Less ${item.names.en}`,
+            disabled: grams <= item.min_order_grams,
+            onPress: () => setGrams(grams - item.step_grams),
+          }}
+          more={{
+            label: `More ${item.names.en}`,
+            disabled: grams + item.step_grams > room,
+            onPress: () => setGrams(grams + item.step_grams),
+          }}
+        />
         <Button
           type="button"
           size="sm"
+          className="min-w-32"
           disabled={!canAdd}
           onClick={() => (belongsToAnotherStore(store.id) ? setConfirming(true) : add())}
         >
-          Add to cart
+          {added ? (
+            <span key="added" className="inline-flex animate-pop items-center gap-2">
+              <Check aria-hidden="true" />
+              Added
+            </span>
+          ) : (
+            "Add to cart"
+          )}
         </Button>
       </div>
 

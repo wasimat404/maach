@@ -27,6 +27,20 @@
   --color-destructive-foreground: var(--color-surface);
   --color-input: var(--color-border);
   --color-ring: var(--color-primary);
+
+  /*
+   * Motion. Two curves cover everything: "soft" settles without overshoot and
+   * is used for things arriving on screen; "spring" overshoots a little and is
+   * kept for small things answering a touch.
+   */
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --animate-rise: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-pop: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  --animate-fade: fade 0.25s ease-out both;
+  --animate-sheet: sheet 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
 }
 
 @layer base {
@@ -47,5 +61,310 @@
   h3,
   h4 {
     font-weight: var(--font-weight-heading);
+    letter-spacing: -0.015em;
+  }
+
+  /* Prices and weights line up in lists when every digit is the same width. */
+  output,
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The grey flash a phone paints over a tapped link fights the ripple. */
+  a,
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/*
+ * Frosted glass, for bars that float over scrolling content. Where the browser
+ * cannot blur what is behind, the bar is simply almost opaque.
+ */
+@utility glass {
+  background-color: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-surface) 90%, transparent),
+    inset 0 -1px 0 var(--color-border);
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    background-color: color-mix(in srgb, var(--color-surface) 72%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+  }
+}
+
+/*
+ * A filled control lit from above: a thin highlight along its top edge and a
+ * glow of its own colour underneath. This is what lifts the primary button off
+ * the page.
+ */
+@utility lit {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-surface) 16%, transparent),
+    transparent 60%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-surface) 30%, transparent),
+    var(--shadow-glow);
+}
+
+/* A card that can be tapped rises a little under the pointer and sinks when pressed. */
+@utility lift {
+  transition:
+    transform 0.3s var(--ease-soft),
+    box-shadow 0.3s var(--ease-soft),
+    border-color 0.3s var(--ease-soft);
+
+  @media (hover: hover) {
+    &:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-float);
+    }
+  }
+
+  &:active {
+    transform: scale(0.985);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+/* Grey bars standing in for content that is on its way. */
+@utility skeleton {
+  border-radius: var(--radius-button);
+  background-color: var(--color-primary-soft);
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in srgb, var(--color-surface) 80%, transparent) 50%,
+    transparent 70%
+  );
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/*
+ * The water-drop press. `components/ripples.tsx` puts a `.ripple` layer inside
+ * the pressed element and one `i` per ring, centred on the finger and sized to
+ * reach the furthest corner. The first ring is a soft disc with a brighter rim;
+ * the second is the rim alone, a beat later, the way a drop leaves two rings.
+ */
+.ripple {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.ripple i {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0);
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--ripple, var(--color-primary)) 12%, transparent) 0%,
+    color-mix(in srgb, var(--ripple, var(--color-primary)) 18%, transparent) 70%,
+    color-mix(in srgb, var(--ripple, var(--color-primary)) 42%, transparent) 92%,
+    transparent 100%
+  );
+  animation: ripple 0.7s var(--ease-soft) forwards;
+}
+
+.ripple i + i {
+  background: radial-gradient(
+    closest-side,
+    transparent 80%,
+    color-mix(in srgb, var(--ripple, var(--color-primary)) 34%, transparent) 93%,
+    transparent 100%
+  );
+  animation-duration: 0.85s;
+  animation-delay: 0.12s;
+}
+
+@keyframes ripple {
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+/*
+ * The water surface behind the home and sign-in headers: the brand blue,
+ * deepening towards the bottom, with light drifting across it and rings
+ * spreading from where a drop has landed. Every colour is a token or a mix of
+ * two tokens.
+ */
+.water {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--color-surface);
+  background:
+    radial-gradient(
+      120% 80% at 100% 0%,
+      color-mix(in srgb, var(--color-surface) 26%, transparent),
+      transparent 55%
+    ),
+    linear-gradient(
+      165deg,
+      var(--color-primary) 10%,
+      color-mix(in oklab, var(--color-primary) 58%, var(--color-text)) 100%
+    );
+}
+
+.water-light {
+  position: absolute;
+  inset: -30%;
+  z-index: -1;
+  background:
+    radial-gradient(
+      38% 30% at 25% 35%,
+      color-mix(in srgb, var(--color-surface) 20%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      30% 26% at 72% 68%,
+      color-mix(in srgb, var(--color-primary-soft) 18%, transparent),
+      transparent 70%
+    );
+  animation: drift 16s ease-in-out infinite alternate;
+}
+
+@keyframes drift {
+  to {
+    transform: translate3d(6%, 5%, 0) rotate(6deg);
+  }
+}
+
+.water-rings {
+  position: absolute;
+  top: 34%;
+  right: 16%;
+  z-index: -1;
+  width: 0;
+  height: 0;
+}
+
+.water-rings i {
+  position: absolute;
+  width: 26rem;
+  height: 26rem;
+  margin: -13rem 0 0 -13rem;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--color-surface) 55%, transparent);
+  box-shadow: inset 0 0 28px color-mix(in srgb, var(--color-surface) 10%, transparent);
+  opacity: 0;
+  animation: ring 6s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+.water-rings i:nth-child(2) {
+  animation-delay: 0.9s;
+}
+
+.water-rings i:nth-child(3) {
+  animation-delay: 1.8s;
+}
+
+@keyframes ring {
+  0% {
+    transform: scale(0.04);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.7;
+  }
+  70%,
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+/*
+ * A dot with rings going out from it, for the step an order is at right now.
+ * It takes the colour of the text around it, and has to sit on an element that
+ * is positioned.
+ */
+.pulse::before,
+.pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  animation: pulse 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+.pulse::after {
+  animation-delay: 0.8s;
+}
+
+@keyframes pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  to {
+    /* A small dot throws its rings wide; a large circle sets a shorter reach. */
+    transform: scale(var(--pulse-reach, 2.4));
+    opacity: 0;
+  }
+}
+
+/*
+ * People who ask their device for less motion get none of the above: things
+ * appear in place, and the water is still.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .water-rings,
+  .ripple {
+    display: none;
   }
 }

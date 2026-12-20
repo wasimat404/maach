@@ -423,3 +423,36 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 ## Admin desk width (2026-12-16)
 
 - The admin desk is `max-w-7xl` (1280px), up from `max-w-6xl`. The store registrations table, with a registration's three actions and its details open, needs 1160px once a store's name is kept on one line; the old width left it 1062px. It fits at 1280px and wider, and scrolls sideways inside its card below that, as before.
+
+## Look and motion of the customer screens (2026-12-21)
+
+The first pass of the customer screens was judged flat. This is what changed and what was left alone.
+
+**What stays as approved**
+
+- Every colour is still one of the section 7 tokens, or two of them mixed (`color-mix`). The deep end of the blue header is the primary mixed with the heading navy; glass is the surface white at 72%. No new colour was added to `tokens.json`.
+- Radii for cards, buttons and chips, the 16px gutter, the 12px gap, Inter and the 14/16/20/24 scale are unchanged.
+- The store and admin screens keep the flat card (`shadow.card`) they were designed with. The store screens are still rebuilt from the Figma exports when those arrive, not restyled by guesswork.
+
+**What was added to the tokens**
+
+- Three shadows, all tinted with the heading navy or the primary so they read as the same light: `raised` for the customer screens' cards, `float` for things that sit above the page (the search field, sheets, a card under the pointer) and `glow` under a filled primary button.
+- `radius.sheet`, 24px, for the foot of the blue header and the top of a bottom sheet.
+
+**Depth and contrast**
+
+- The home and sign-in screens open on a blue "water" header in white type; the first thing below it (search, the place picker, the sign-in card) sits across its lower edge. This is where the contrast comes from, in place of grey-on-pale-blue everywhere.
+- Inner screens use the top bar from the component inventory (back chevron, title, subtitle) as frosted glass that stays put while the screen scrolls. Its title is the screen's `h1`; what used to be a second large heading in the page is gone or is an `h2`.
+- `Card` takes `elevation`: `flat` (default, as designed) or `raised`.
+- A dialog is a bottom sheet on a phone and a centred dialog from the `sm` width up. One component, so the admin desk gets the centred form unchanged.
+- A shop has no photo in the data model, so its initials in a soft blue tile stand in for one. When shops can upload a photo the tile is where it goes.
+
+**Motion**
+
+- A press sends two water rings out from the finger. One listener on the document draws them for anything marked `data-ripple`, so links and cards get it without becoming client components; the rings are CSS.
+- Rings also spread slowly on the blue header, and from the dot of anything that is true right now and may change: a shop that is open, an order that can still move.
+- Lists arrive row by row (45ms apart, capped at eight rows so a long list is not kept waiting). Loading shows the shape of what is coming as shimmering bars, with the old wording kept for screen readers.
+- Small things answer a touch with a short bounce: the weight in the stepper, the cart bar's bag when a fish is added, "Added" on the button for 1.4s.
+- Two curves only: `ease-soft` for things arriving, `ease-spring` for things answering a touch.
+- Under `prefers-reduced-motion` all of it is off: no rings, no rise, no shimmer.
+- No animation library. Everything is CSS keyframes and one small listener.
