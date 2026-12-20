@@ -866,20 +866,30 @@ paths:
     get:
       tags: [storefront]
       operationId: searchItems
-      summary: Search for a fish across the stores that deliver to a point
+      summary: What is on sale at the stores that deliver to a point
       description: |
-        Items on sale whose fish matches `q`, from stores that deliver to the
-        point. The fish is matched as in `GET /v1/fish`: English, Bengali,
-        aliases and misspellings. Results for the best-matching fish come
-        first; for the same fish, open stores before closed ones and nearer
-        before farther.
+        With `q`, a search: items on sale whose fish matches it. The fish is
+        matched as in `GET /v1/fish`: English, Bengali, aliases and
+        misspellings. Results for the best-matching fish come first.
+
+        Without `q`, everything on sale, for browsing, with the fish in
+        alphabetical order.
+
+        Either way, for the same fish, open stores come before closed ones and
+        nearer before farther, and `category` keeps the results to one kind of
+        fish.
       security: []
       parameters:
         - name: q
           in: query
-          required: true
-          description: Search text, at least 2 characters.
+          description: |
+            Search text, at least 2 characters. Leave the parameter out to
+            browse; sending it empty is a search for nothing and is refused.
           schema: { type: string, minLength: 2 }
+        - name: category
+          in: query
+          description: Only fish of this category.
+          schema: { $ref: "#/components/schemas/FishCategory" }
         - $ref: "#/components/parameters/Lat"
         - $ref: "#/components/parameters/Lng"
         - $ref: "#/components/parameters/Limit"
@@ -903,8 +913,9 @@ paths:
         "400":
           description: |
             `lat` or `lng` is missing or malformed (`invalid_location`), `q` is
-            shorter than 2 characters (`query_too_short`), or `limit` or
-            `cursor` is invalid (`invalid_page`).
+            sent but shorter than 2 characters (`query_too_short`), `category`
+            is not a category (`invalid_category`), or `limit` or `cursor` is
+            invalid (`invalid_page`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

@@ -480,3 +480,14 @@ The first pass of the customer screens was judged flat. This is what changed and
 - Anything that ripples when pressed also gives a short buzz (8ms) when the press lands as a click, so a scroll that started on a button does not buzz. A placed order gives a two-beat buzz and a refused one two knocks.
 - Android browsers vibrate through `navigator.vibrate`. Safari on iPhone has no such call; from iOS 17.4 it ticks when a switch-style checkbox is toggled, so a hidden one is toggled instead. That path follows a published technique and has not been tried on a real iPhone from here.
 - There is no setting to turn haptics off: the phone's own setting governs it.
+
+## Browsing what is on sale (2026-12-21)
+
+The approved customer design opens on fish, not on shops: "Fresh picks" on the home screen and a category list on Explore. Both need everything on sale near the customer, which only search could give, and only for a typed query.
+
+- `GET /v1/search` now answers without `q`: everything on sale from the stores that deliver to the point. It is the same question as a search with the query left out, so it is the same endpoint, the same `Offer` rows and the same paging, not a second route.
+- `q` left out means browse; `q` sent empty is still refused as too short. A client that clears its search box should drop the parameter, and one that sends `q=` by mistake finds out.
+- `category` narrows either. For a search it filters the cached matches; for browsing each category is its own cache entry, since one category is what most requests ask for and is a fraction of everything.
+- Browsing lists fish alphabetically by English name, and for the same fish open stores first and nearer first, as search does. So the same fish from two shops sit together and their prices can be compared.
+- A fish the catalogue has retired is not listed, even if a shop still has it in stock.
+- The multi-vendor model underneath is unchanged: an order still comes from one shop.

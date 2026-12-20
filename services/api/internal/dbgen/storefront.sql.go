@@ -95,6 +95,79 @@ func (q *Queries) ListCutsWithNames(ctx context.Context, vendorItemIds []uuid.UU
 	return items, nil
 }
 
+const listEverythingOnSale = `-- name: ListEverythingOnSale :many
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
+  FROM vendor_items i
+  JOIN fish f ON f.id = i.fish_id
+ WHERE i.vendor_id = ANY ($1::uuid[])
+   AND ($2::text IS NULL OR f.category = $2::text)
+   AND f.is_active
+   AND i.status = 'in_stock'
+   AND i.deleted_at IS NULL
+`
+
+type ListEverythingOnSaleParams struct {
+	VendorIds []uuid.UUID
+	Category  *string
+}
+
+type ListEverythingOnSaleRow struct {
+	VendorItem VendorItem
+	Fish       Fish
+}
+
+// Browsing: all that these stores have to sell right now, of one category when
+// one is given. A fish the catalogue has retired is left out, as it is from
+// search.
+func (q *Queries) ListEverythingOnSale(ctx context.Context, arg ListEverythingOnSaleParams) ([]ListEverythingOnSaleRow, error) {
+	rows, err := q.db.Query(ctx, listEverythingOnSale, arg.VendorIds, arg.Category)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEverythingOnSaleRow{}
+	for rows.Next() {
+		var i ListEverythingOnSaleRow
+		if err := rows.Scan(
+			&i.VendorItem.ID,
+			&i.VendorItem.VendorID,
+			&i.VendorItem.FishID,
+			&i.VendorItem.Sku,
+			&i.VendorItem.NamesOverride,
+			&i.VendorItem.ImageKey,
+			&i.VendorItem.PricePerKgPaise,
+			&i.VendorItem.WholesalePricePerKgPaise,
+			&i.VendorItem.WholesaleMinKg,
+			&i.VendorItem.StockGrams,
+			&i.VendorItem.Status,
+			&i.VendorItem.MinOrderGrams,
+			&i.VendorItem.StepGrams,
+			&i.VendorItem.Grade,
+			&i.VendorItem.Tags,
+			&i.VendorItem.DeletedAt,
+			&i.VendorItem.CreatedAt,
+			&i.VendorItem.UpdatedAt,
+			&i.Fish.ID,
+			&i.Fish.Slug,
+			&i.Fish.Names,
+			&i.Fish.Aliases,
+			&i.Fish.Category,
+			&i.Fish.DefaultImageKey,
+			&i.Fish.IsActive,
+			&i.Fish.SearchText,
+			&i.Fish.CreatedAt,
+			&i.Fish.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHoursForVendors = `-- name: ListHoursForVendors :many
 SELECT id, vendor_id, weekday, opens, closes, closed, created_at, updated_at FROM vendor_hours WHERE vendor_id = ANY ($1::uuid[])
 `

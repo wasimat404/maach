@@ -164,15 +164,31 @@ func (h *Handler) Shop(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, ShopPageResponse{Shop: detail, Items: items, NextCursor: next})
 }
 
-// Search handles GET /v1/search?q=&lat=&lng=: fish matching q, on sale at
-// stores that deliver to the point.
+// Search handles GET /v1/search?lat=&lng=[&q=][&category=]: what is on sale
+// at stores that deliver to the point. With q it is a search for a fish;
+// without, it is everything, for browsing. Either can be kept to one category.
 func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 	at, ok := requiredPoint(w, r)
 	if !ok {
 		return
 	}
+	query := r.URL.Query()
+	category := query.Get("category")
+	if category != "" && !catalog.ValidCategory(category) {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_category", "category must be one of freshwater, sea, prawn, crab, dried")
+		return
+	}
+
 	now := h.now()
-	offers, err := h.svc.Search(r.Context(), r.URL.Query().Get("q"), at, now)
+	var offers []Offer
+	var err error
+	// A q that is sent but empty is a search for nothing, and is refused as
+	// too short; only leaving q out asks for everything.
+	if query.Has("q") {
+		offers, err = h.svc.Search(r.Context(), query.Get("q"), category, at, now)
+	} else {
+		offers, err = h.svc.Browse(r.Context(), category, at, now)
+	}
 	if errors.Is(err, catalog.ErrQueryTooShort) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "query_too_short",
 			"q must be at least "+strconv.Itoa(catalog.MinQueryLength)+" characters")
