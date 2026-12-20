@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Bengali } from "next/font/google";
 
+import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
-import { Ripples } from "@/components/ripples";
 
 import "./globals.css";
 
@@ -39,7 +39,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         {children}
         <PushKeeper />
-        <Ripples />
+        <PressFeedback />
       </body>
     </html>
   );

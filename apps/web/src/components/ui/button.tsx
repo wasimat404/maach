@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 // destructive, each available full-width for the mobile screens.
 //
 // A press shrinks the button a touch and sends a water ring out from the finger
-// (see components/ripples.tsx). `--ripple` is the ring's colour: white on the
+// (see components/press-feedback.tsx). `--ripple` is the ring's colour: white on the
 // filled buttons, the brand blue (the default) on the light ones.
 const buttonVariants = cva(
   "relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-button text-base font-heading transition-[transform,background-color,border-color,box-shadow,filter] duration-200 ease-soft active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_svg]:pointer-events-none [&_svg]:size-5 [&_svg]:shrink-0",

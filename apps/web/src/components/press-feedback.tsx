@@ -2,15 +2,20 @@
 
 import * as React from "react";
 
+import { haptic } from "@/lib/haptics";
+
 /**
- * Draws the water-drop rings where something marked `data-ripple` is pressed.
+ * What pressing something marked `data-ripple` feels like: water-drop rings
+ * spread from the finger as it goes down, and the phone gives a small buzz as
+ * the press lands.
  *
- * There is one listener for the whole document rather than one per button, so
- * links, cards and buttons all behave the same and none of them needs to be a
- * client component for it. The rings themselves are CSS (`.ripple` in
- * globals.css); this only says where they start and how far they must reach.
+ * There is one pair of listeners for the whole document rather than one per
+ * button, so links, cards and buttons all behave the same and none of them
+ * needs to be a client component for it. The rings themselves are CSS
+ * (`.ripple` in globals.css); this only says where they start and how far they
+ * must reach.
  */
-function Ripples() {
+function PressFeedback() {
   React.useEffect(() => {
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -45,11 +50,23 @@ function Ripples() {
       host.append(layer);
     };
 
+    // The buzz waits for the click: a browser will not vibrate for a touch
+    // that has not finished, and a press that turns into a scroll never clicks.
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-ripple]")) {
+        haptic("tap");
+      }
+    };
+
     document.addEventListener("pointerdown", onPointerDown, { passive: true });
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("click", onClick, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("click", onClick);
+    };
   }, []);
 
   return null;
 }
 
-export { Ripples };
+export { PressFeedback };
