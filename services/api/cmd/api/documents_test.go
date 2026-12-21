@@ -104,7 +104,7 @@ func TestVendorDocumentUploadAndAdminReview(t *testing.T) {
 	licence := []byte("%PDF-1.7 trade licence of Lake Market Fish")
 
 	p := a.presign(vendorToken, "trade_license", "application/pdf", len(licence))
-	wantPrefix := "vendors/" + store.ID.String() + "/trade_license/"
+	wantPrefix := "uploads/" + store.ID.String() + "/trade_license/"
 	if !strings.HasPrefix(p.Key, wantPrefix) || !strings.HasSuffix(p.Key, ".pdf") {
 		t.Fatalf("key = %q, want %s<random>.pdf", p.Key, wantPrefix)
 	}
@@ -133,8 +133,25 @@ func TestVendorDocumentUploadAndAdminReview(t *testing.T) {
 	if attached.Kind != "trade_license" || attached.ContentType != "application/pdf" || attached.SizeBytes != len(licence) || attached.Status != "pending" {
 		t.Fatalf("attached = %+v", attached)
 	}
-	if strings.Contains(string(res.raw), "vendors/") {
+	if strings.Contains(string(res.raw), "vendors/") || strings.Contains(string(res.raw), "uploads/") {
 		t.Errorf("the object key leaked into the response: %s", res.raw)
+	}
+
+	// What is on file is a copy under a key no upload URL was ever issued
+	// for. The URL the browser used stays good for five minutes; a file PUT
+	// to it now, of the same type and size as S3 insists, changes nothing an
+	// admin will be shown.
+	var filedUnder string
+	if err := a.pool.QueryRow(context.Background(),
+		`SELECT s3_key FROM vendor_documents WHERE id = $1`, attached.ID).Scan(&filedUnder); err != nil {
+		t.Fatal(err)
+	}
+	if want := "vendors/" + store.ID.String() + "/trade_license/"; !strings.HasPrefix(filedUnder, want) {
+		t.Fatalf("filed under %q, want a key under %s", filedUnder, want)
+	}
+	forged := bytes.Repeat([]byte("x"), len(licence))
+	if status, body := s3Do(t, p.Method, p.UploadURL, p.Headers, forged); status != http.StatusOK {
+		t.Fatalf("second PUT to the upload URL: %d %s", status, body)
 	}
 
 	// Attaching the same upload again (a retried request) changes nothing.
@@ -202,6 +219,70 @@ func TestReplacingADocumentSendsItBackToReview(t *testing.T) {
 	}
 }
 
+// Once an admin has decided on a store, its documents are the record of what
+// was decided on, and the owner can no longer swap them.
+func TestDocumentsAreLockedOnceAStoreIsReviewed(t *testing.T) {
+	a := newApp(t)
+	vendorToken := a.signIn(dbtest.RandomPhone(t), "vendor")
+	adminToken := a.adminToken()
+	store := a.registerStore(vendorToken, "Sealdah Fish")
+	licence := []byte("%PDF the licence the store was approved on")
+	a.upload(vendorToken, "trade_license", "application/pdf", licence)
+
+	// An upload URL from before the decision must be of no use after it.
+	early := a.presign(vendorToken, "trade_license", "application/pdf", 9)
+	if status, _ := s3Do(t, early.Method, early.UploadURL, early.Headers, []byte("%PDF fake")); status != http.StatusOK {
+		t.Fatalf("upload: %d", status)
+	}
+
+	decide := func(action string) {
+		t.Helper()
+		res := a.call(http.MethodPost, "/v1/admin/vendors/"+store.ID.String()+"/"+action, adminToken, nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", action, res.status, res.raw)
+		}
+	}
+	locked := func(when string) {
+		t.Helper()
+		res := a.call(http.MethodPost, "/v1/vendor/documents/presign", vendorToken,
+			map[string]any{"kind": "trade_license", "content_type": "application/pdf", "size_bytes": 9})
+		wantCode(t, res, http.StatusConflict, "documents_locked")
+		res = a.call(http.MethodPost, "/v1/vendor/documents", vendorToken, map[string]string{"kind": "trade_license", "key": early.Key})
+		wantCode(t, res, http.StatusConflict, "documents_locked")
+
+		docs := a.adminDocuments(adminToken, store.ID.String())
+		if len(docs) != 1 || docs[0].Status != "pending" {
+			t.Fatalf("%s: documents = %+v, want the one that was reviewed", when, docs)
+		}
+		if status, body := s3Do(t, http.MethodGet, docs[0].URL, nil, nil); status != http.StatusOK || !bytes.Equal(body, licence) {
+			t.Fatalf("%s: the file on record is %d %q", when, status, body)
+		}
+	}
+
+	decide("approve")
+	locked("approved")
+	decide("suspend")
+	locked("suspended")
+}
+
+// A store that was turned down fixes its papers and sends them again.
+func TestARejectedStoreMayUploadAgain(t *testing.T) {
+	a := newApp(t)
+	vendorToken := a.signIn(dbtest.RandomPhone(t), "vendor")
+	adminToken := a.adminToken()
+	store := a.registerStore(vendorToken, "Second Try Fish")
+	a.upload(vendorToken, "fssai", "application/pdf", []byte("%PDF expired licence"))
+
+	res := a.call(http.MethodPost, "/v1/admin/vendors/"+store.ID.String()+"/reject", adminToken, map[string]string{"reason": "The licence has expired"})
+	if res.status != http.StatusOK {
+		t.Fatalf("reject: %d %s", res.status, res.raw)
+	}
+	renewed := a.upload(vendorToken, "fssai", "application/pdf", []byte("%PDF renewed licence"))
+	if renewed.Status != "pending" {
+		t.Fatalf("the renewed licence = %+v", renewed)
+	}
+}
+
 func TestVendorsCannotAttachEachOthersUploads(t *testing.T) {
 	a := newApp(t)
 	adminToken := a.adminToken()
@@ -218,9 +299,10 @@ func TestVendorsCannotAttachEachOthersUploads(t *testing.T) {
 
 	for name, body := range map[string]map[string]string{
 		"another store's key":       {"kind": "bank_proof", "key": p.Key},
-		"path traversal":            {"kind": "bank_proof", "key": "vendors/" + bob.ID.String() + "/bank_proof/../../" + alice.ID.String() + "/bank_proof/x.pdf"},
-		"bare prefix":               {"kind": "bank_proof", "key": "vendors/" + bob.ID.String() + "/bank_proof/"},
-		"nested under own prefix":   {"kind": "bank_proof", "key": "vendors/" + bob.ID.String() + "/bank_proof/a/b.pdf"},
+		"path traversal":            {"kind": "bank_proof", "key": "uploads/" + bob.ID.String() + "/bank_proof/../../" + alice.ID.String() + "/bank_proof/x.pdf"},
+		"bare prefix":               {"kind": "bank_proof", "key": "uploads/" + bob.ID.String() + "/bank_proof/"},
+		"nested under own prefix":   {"kind": "bank_proof", "key": "uploads/" + bob.ID.String() + "/bank_proof/a/b.pdf"},
+		"a key of the kept kind":    {"kind": "bank_proof", "key": "vendors/" + bob.ID.String() + "/bank_proof/x.pdf"},
 		"someone else's key prefix": {"kind": "bank_proof", "key": strings.Replace(p.Key, alice.ID.String(), bob.ID.String()+"x", 1)},
 	} {
 		res := a.call(http.MethodPost, "/v1/vendor/documents", bobToken, body)
