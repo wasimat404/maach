@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -100,6 +101,25 @@ func (b *Bucket) Head(ctx context.Context, key string) (Object, error) {
 		return Object{}, fmt.Errorf("storage: head object: %w", err)
 	}
 	return Object{Size: aws.ToInt64(out.ContentLength), ContentType: aws.ToString(out.ContentType)}, nil
+}
+
+// Copy makes a copy of the object under from at to, inside the bucket. S3
+// does the copying; the bytes do not pass through us.
+func (b *Bucket) Copy(ctx context.Context, from, to string) error {
+	_, err := b.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket: aws.String(b.name),
+		Key:    aws.String(to),
+		// The source is named as bucket/key, with the key escaped as a path.
+		CopySource: aws.String(b.name + "/" + (&url.URL{Path: from}).EscapedPath()),
+	})
+	if err != nil {
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey" {
+			return ErrNotFound
+		}
+		return fmt.Errorf("storage: copy object: %w", err)
+	}
+	return nil
 }
 
 // Delete removes the object under key. Deleting a missing object is not an error.

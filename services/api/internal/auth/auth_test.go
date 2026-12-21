@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -70,11 +72,26 @@ type env struct {
 	logs   *observer.ObservedLogs
 	h      http.Handler
 	ip     string
+	// agent is the User-Agent requests are sent with.
+	agent string
+	// limits is the namespace this test's rate limits are counted under.
+	limits string
+	// challenges holds, per phone, the challenge the latest code request
+	// returned: what a browser keeps between asking for a code and entering it.
+	challenges map[string]string
 }
 
 const testSecret = "test-secret-test-secret-test-secret-0123"
 
-func newEnv(t *testing.T) *env {
+// plentyOfSends is a ceiling on codes per minute that no test reaches by
+// accident.
+const plentyOfSends = 1_000_000
+
+func newEnv(t *testing.T) *env { return newEnvSending(t, plentyOfSends) }
+
+// newEnvSending is newEnv with the installation-wide ceiling on codes sent
+// per minute set to sendsPerMinute.
+func newEnvSending(t *testing.T, sendsPerMinute int) *env {
 	t.Helper()
 	pool := dbtest.NewMigratedPool(t)
 	rdb := dbtest.NewRedis(t)
@@ -83,14 +100,20 @@ func newEnv(t *testing.T) *env {
 
 	sender := &recordingSender{}
 	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
+	// Every test shares one Redis. A namespace of its own keeps the ceiling
+	// that counts all numbers together from counting other tests' numbers.
+	limits := "test-" + uuid.NewString() + ":"
 	svc := auth.NewService(pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), auth.OTPTTL),
-		redis.NewLimiter(rdb), sender, tokens, log)
+		redis.NewLimiter(rdb, limits), sender, tokens, sendsPerMinute, log)
 
 	return &env{
 		t: t, pool: pool, rdb: rdb, sender: sender, tokens: tokens, logs: logs,
-		h:  auth.NewHandler(svc, log, true, 0).Routes(),
-		ip: dbtest.RandomIP(t).String(),
+		h:          auth.NewHandler(svc, log, true, 0).Routes(),
+		ip:         dbtest.RandomIP(t).String(),
+		agent:      "maach-test/1.0",
+		limits:     limits,
+		challenges: map[string]string{},
 	}
 }
 
@@ -134,8 +157,11 @@ func (e *env) post(path string, body any, cookies ...*http.Cookie) response {
 		}
 	}
 	req := httptest.NewRequest(http.MethodPost, path, &buf)
-	req.RemoteAddr = e.ip + ":40000"
-	req.Header.Set("User-Agent", "maach-test/1.0")
+	req.RemoteAddr = net.JoinHostPort(e.ip, "40000")
+	req.Header.Set("User-Agent", e.agent)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for _, c := range cookies {
 		req.AddCookie(c)
 	}
@@ -145,7 +171,26 @@ func (e *env) post(path string, body any, cookies ...*http.Cookie) response {
 }
 
 func (e *env) requestOTP(phone string) response {
-	return e.post("/otp/request", map[string]string{"phone": phone})
+	res := e.post("/otp/request", map[string]string{"phone": phone})
+	if res.Code == http.StatusOK {
+		var body struct {
+			Challenge string `json:"challenge"`
+		}
+		res.json(e.t, &body)
+		e.challenges[phone] = body.Challenge
+	}
+	return res
+}
+
+// attempt is the body of a verify request: the code, with the challenge the
+// phone's latest request was answered with.
+func (e *env) attempt(phone, code string) map[string]string {
+	return map[string]string{"phone": phone, "challenge": e.challenges[phone], "code": code}
+}
+
+// verify enters code for phone.
+func (e *env) verify(phone, code string) response {
+	return e.post("/otp/verify", e.attempt(phone, code))
 }
 
 // signIn runs request + verify and returns the login body and refresh cookie.
@@ -154,7 +199,7 @@ func (e *env) signIn(phone, role string) (auth.LoginResponse, *http.Cookie) {
 	if res := e.requestOTP(phone); res.Code != http.StatusOK {
 		e.t.Fatalf("otp request: %d %s", res.Code, res.Body)
 	}
-	body := map[string]string{"phone": phone, "code": e.sender.code(e.t, phone)}
+	body := e.attempt(phone, e.sender.code(e.t, phone))
 	if role != "" {
 		body["role"] = role
 	}
@@ -190,12 +235,17 @@ func TestOTPSignInCreatesUserAndSession(t *testing.T) {
 		t.Fatalf("request: %d %s", res.Code, res.Body)
 	}
 	var requested struct {
-		ExpiresIn int `json:"expires_in"`
+		Challenge string `json:"challenge"`
+		ExpiresIn int    `json:"expires_in"`
 	}
 	res.json(t, &requested)
 	if requested.ExpiresIn != 300 {
 		t.Errorf("expires_in = %d, want 300", requested.ExpiresIn)
 	}
+	if len(requested.Challenge) != auth.ChallengeLength {
+		t.Fatalf("challenge = %q, want %d characters", requested.Challenge, auth.ChallengeLength)
+	}
+	otpKey := "otp:" + phone + ":" + requested.Challenge
 	if cc := res.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", cc)
 	}
@@ -206,7 +256,7 @@ func TestOTPSignInCreatesUserAndSession(t *testing.T) {
 	}
 
 	t.Run("the code is hashed at rest with a 5 minute TTL", func(t *testing.T) {
-		stored, err := e.rdb.HGetAll(ctx(t), "otp:"+phone).Result()
+		stored, err := e.rdb.HGetAll(ctx(t), otpKey).Result()
 		if err != nil || len(stored) == 0 {
 			t.Fatalf("otp key missing: %v %v", stored, err)
 		}
@@ -215,13 +265,13 @@ func TestOTPSignInCreatesUserAndSession(t *testing.T) {
 				t.Errorf("redis field %s contains the plaintext code", field)
 			}
 		}
-		ttl, err := e.rdb.TTL(ctx(t), "otp:"+phone).Result()
+		ttl, err := e.rdb.TTL(ctx(t), otpKey).Result()
 		if err != nil || ttl <= 4*time.Minute || ttl > 5*time.Minute {
 			t.Errorf("ttl = %v (%v), want just under 5m", ttl, err)
 		}
 	})
 
-	res = e.post("/otp/verify", map[string]string{"phone": phone, "code": code})
+	res = e.verify(phone, code)
 	if res.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", res.Code, res.Body)
 	}
@@ -284,7 +334,7 @@ func TestOTPSignInCreatesUserAndSession(t *testing.T) {
 	})
 
 	t.Run("the code cannot be used twice", func(t *testing.T) {
-		again := e.post("/otp/verify", map[string]string{"phone": phone, "code": code})
+		again := e.verify(phone, code)
 		if again.Code != http.StatusUnauthorized || again.errorCode(t) != "invalid_otp" {
 			t.Fatalf("second verify: %d %s", again.Code, again.Body)
 		}
@@ -314,7 +364,9 @@ func TestOTPVerifyRejectsWrongCodes(t *testing.T) {
 	e := newEnv(t)
 
 	t.Run("no code was requested", func(t *testing.T) {
-		res := e.post("/otp/verify", map[string]string{"phone": dbtest.RandomPhone(t), "code": "123456"})
+		res := e.post("/otp/verify", map[string]string{
+			"phone": dbtest.RandomPhone(t), "challenge": "AAAAAAAAAAAAAAAAAAAAAA", "code": "123456",
+		})
 		if res.Code != http.StatusUnauthorized || res.errorCode(t) != "invalid_otp" {
 			t.Fatalf("got %d %s", res.Code, res.Body)
 		}
@@ -326,12 +378,12 @@ func TestOTPVerifyRejectsWrongCodes(t *testing.T) {
 		code := e.sender.code(t, phone)
 
 		for i, want := range []string{"invalid_otp", "invalid_otp", "otp_attempts_exceeded"} {
-			res := e.post("/otp/verify", map[string]string{"phone": phone, "code": wrongCode(code)})
+			res := e.verify(phone, wrongCode(code))
 			if res.Code != http.StatusUnauthorized || res.errorCode(t) != want {
 				t.Fatalf("attempt %d: got %d %s, want %s", i+1, res.Code, res.Body, want)
 			}
 		}
-		res := e.post("/otp/verify", map[string]string{"phone": phone, "code": code})
+		res := e.verify(phone, code)
 		if res.Code != http.StatusUnauthorized {
 			t.Fatalf("the correct code still worked after 3 wrong attempts: %d", res.Code)
 		}
@@ -346,26 +398,62 @@ func TestOTPVerifyRejectsWrongCodes(t *testing.T) {
 		e.requestOTP(phone)
 		code := e.sender.code(t, phone)
 		for range 2 {
-			e.post("/otp/verify", map[string]string{"phone": phone, "code": wrongCode(code)})
+			e.verify(phone, wrongCode(code))
 		}
-		if res := e.post("/otp/verify", map[string]string{"phone": phone, "code": code}); res.Code != http.StatusOK {
+		if res := e.verify(phone, code); res.Code != http.StatusOK {
 			t.Fatalf("got %d %s", res.Code, res.Body)
 		}
 	})
 
-	t.Run("a new request replaces the old code", func(t *testing.T) {
+	t.Run("a code only works with the challenge it was issued under", func(t *testing.T) {
 		phone := dbtest.RandomPhone(t)
 		e.requestOTP(phone)
-		first := e.sender.code(t, phone)
+		first, firstChallenge := e.sender.code(t, phone), e.challenges[phone]
 		e.requestOTP(phone)
 		second := e.sender.code(t, phone)
 		if first != second {
-			if res := e.post("/otp/verify", map[string]string{"phone": phone, "code": first}); res.Code != http.StatusUnauthorized {
-				t.Fatalf("the replaced code still worked: %d", res.Code)
+			// The first code under the second request's challenge, and the other
+			// way round: neither pairing was ever issued.
+			if res := e.verify(phone, first); res.Code != http.StatusUnauthorized {
+				t.Fatalf("the first code worked under the second challenge: %d", res.Code)
 			}
 		}
-		if res := e.post("/otp/verify", map[string]string{"phone": phone, "code": second}); res.Code != http.StatusOK {
-			t.Fatalf("the latest code was rejected: %d %s", res.Code, res.Body)
+		// Asking again did not cancel the first code. Whoever asked for it can
+		// still use it, which is what keeps a stranger who knows the number
+		// from locking its owner out by asking for codes of their own.
+		res := e.post("/otp/verify", map[string]string{"phone": phone, "challenge": firstChallenge, "code": first})
+		if res.Code != http.StatusOK {
+			t.Fatalf("the first code was rejected under its own challenge: %d %s", res.Code, res.Body)
+		}
+	})
+
+	t.Run("a stranger who knows the number cannot burn its code", func(t *testing.T) {
+		phone := dbtest.RandomPhone(t)
+		e.requestOTP(phone)
+		code := e.sender.code(t, phone)
+
+		// Without the challenge, guesses at the number's code count against
+		// nothing: there is no code under the challenge they came with.
+		for range 10 {
+			res := e.post("/otp/verify", map[string]string{
+				"phone": phone, "challenge": "AAAAAAAAAAAAAAAAAAAAAA", "code": wrongCode(code),
+			})
+			if res.Code != http.StatusUnauthorized || res.errorCode(t) != "invalid_otp" {
+				t.Fatalf("got %d %s", res.Code, res.Body)
+			}
+		}
+		if res := e.verify(phone, code); res.Code != http.StatusOK {
+			t.Fatalf("the owner's code was burned by someone else's guesses: %d %s", res.Code, res.Body)
+		}
+	})
+
+	t.Run("a malformed challenge is refused before it reaches redis", func(t *testing.T) {
+		phone := dbtest.RandomPhone(t)
+		for _, challenge := range []string{"", "short", "*:*:*:*:*:*:*:*:*:*:*", strings.Repeat("A", 23)} {
+			res := e.post("/otp/verify", map[string]string{"phone": phone, "challenge": challenge, "code": "123456"})
+			if res.Code != http.StatusUnprocessableEntity && res.Code != http.StatusUnauthorized {
+				t.Fatalf("challenge %q: got %d %s", challenge, res.Code, res.Body)
+			}
 		}
 	})
 
@@ -376,7 +464,7 @@ func TestOTPVerifyRejectsWrongCodes(t *testing.T) {
 		if e.sender.code(t, a) == e.sender.code(t, b) {
 			t.Skip("both phones drew the same code")
 		}
-		if res := e.post("/otp/verify", map[string]string{"phone": b, "code": e.sender.code(t, a)}); res.Code != http.StatusUnauthorized {
+		if res := e.verify(b, e.sender.code(t, a)); res.Code != http.StatusUnauthorized {
 			t.Fatalf("got %d", res.Code)
 		}
 	})
@@ -387,12 +475,12 @@ func TestOTPStoreExpiry(t *testing.T) {
 	store := auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), 150*time.Millisecond)
 	phone := dbtest.RandomPhone(t)
 
-	code, err := store.Issue(ctx(t), phone)
+	code, challenge, err := store.Issue(ctx(t), phone)
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if err := store.Verify(ctx(t), phone, code); !errors.Is(err, auth.ErrOTPInvalid) {
+	if err := store.Verify(ctx(t), phone, challenge, code); !errors.Is(err, auth.ErrOTPInvalid) {
 		t.Fatalf("Verify after expiry = %v, want ErrOTPInvalid", err)
 	}
 }
@@ -446,6 +534,82 @@ func TestOTPRequestRateLimits(t *testing.T) {
 	})
 }
 
+func TestOTPRequestCeilings(t *testing.T) {
+	t.Run("10 per phone per day, however the hours fall", func(t *testing.T) {
+		e := newEnv(t)
+		phone := dbtest.RandomPhone(t)
+		for i := 1; i <= 10; i++ {
+			// A new hour begins after every fifth request.
+			if i == 6 {
+				if err := e.rdb.Del(ctx(t), e.limits+"rl:otp:phone:"+phone).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// And each comes from somewhere else, so the address is never what refuses.
+			e.ip = dbtest.RandomIP(t).String()
+			if res := e.requestOTP(phone); res.Code != http.StatusOK {
+				t.Fatalf("request %d: %d %s", i, res.Code, res.Body)
+			}
+		}
+		if err := e.rdb.Del(ctx(t), e.limits+"rl:otp:phone:"+phone).Err(); err != nil {
+			t.Fatal(err)
+		}
+		res := e.requestOTP(phone)
+		if res.Code != http.StatusTooManyRequests || res.errorCode(t) != "rate_limited" {
+			t.Fatalf("11th request of the day: %d %s", res.Code, res.Body)
+		}
+		if retry, err := strconv.Atoi(res.Header().Get("Retry-After")); err != nil || retry < 3600 || retry > 86400 {
+			t.Fatalf("Retry-After = %q, want most of a day", res.Header().Get("Retry-After"))
+		}
+	})
+
+	t.Run("an IPv6 network is one client, whichever of its addresses it uses", func(t *testing.T) {
+		e := newEnv(t)
+		network := dbtest.RandomIP(t).As4()
+		within := func(host int) string {
+			return fmt.Sprintf("2001:db8:%x:%x::%x", int(network[1])<<8|int(network[2]), network[3], host)
+		}
+		for i := 1; i <= 20; i++ {
+			e.ip = within(i)
+			if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusOK {
+				t.Fatalf("request %d: %d %s", i, res.Code, res.Body)
+			}
+		}
+		e.ip = within(0xffff)
+		if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusTooManyRequests {
+			t.Fatalf("a 21st address in the same /64 got a code: %d %s", res.Code, res.Body)
+		}
+		e.ip = "2001:db8:ffff:ffff::1"
+		if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusOK {
+			t.Fatalf("another network: %d %s", res.Code, res.Body)
+		}
+	})
+
+	t.Run("the installation sends no more than its ceiling in a minute", func(t *testing.T) {
+		e := newEnvSending(t, 3)
+		request := func() response {
+			e.ip = dbtest.RandomIP(t).String()
+			return e.requestOTP(dbtest.RandomPhone(t))
+		}
+		for i := 1; i <= 3; i++ {
+			if res := request(); res.Code != http.StatusOK {
+				t.Fatalf("request %d: %d %s", i, res.Code, res.Body)
+			}
+		}
+		res := request()
+		if res.Code != http.StatusTooManyRequests || res.errorCode(t) != "rate_limited" {
+			t.Fatalf("4th request: %d %s", res.Code, res.Body)
+		}
+		if retry, err := strconv.Atoi(res.Header().Get("Retry-After")); err != nil || retry < 1 || retry > 60 {
+			t.Fatalf("Retry-After = %q, want within the minute", res.Header().Get("Retry-After"))
+		}
+		// Hitting the ceiling is an incident, and is logged as one.
+		if e.logs.FilterLevelExact(zapcore.ErrorLevel).FilterField(zap.Int("limit", 3)).Len() != 1 {
+			t.Errorf("want one error log naming the ceiling, got %v", e.logs.All())
+		}
+	})
+}
+
 func TestOTPDeliveryFailure(t *testing.T) {
 	e := newEnv(t)
 	phone := dbtest.RandomPhone(t)
@@ -455,8 +619,8 @@ func TestOTPDeliveryFailure(t *testing.T) {
 	if res.Code != http.StatusServiceUnavailable || res.errorCode(t) != "otp_delivery_failed" {
 		t.Fatalf("got %d %s", res.Code, res.Body)
 	}
-	if n, err := e.rdb.Exists(ctx(t), "otp:"+phone).Result(); err != nil || n != 0 {
-		t.Fatalf("an undelivered code was left in redis")
+	if keys, err := e.rdb.Keys(ctx(t), "otp:"+phone+":*").Result(); err != nil || len(keys) != 0 {
+		t.Fatalf("an undelivered code was left in redis: %v %v", keys, err)
 	}
 }
 
@@ -474,10 +638,10 @@ func TestAuthValidation(t *testing.T) {
 		{"request: missing phone", "/otp/request", map[string]string{}, 422, "phone"},
 		{"request: malformed json", "/otp/request", `{"phone":`, 400, ""},
 		{"request: unknown field", "/otp/request", map[string]string{"phone": phone, "channel": "voice"}, 400, ""},
-		{"verify: short code", "/otp/verify", map[string]string{"phone": phone, "code": "12345"}, 422, "code"},
-		{"verify: non-numeric code", "/otp/verify", map[string]string{"phone": phone, "code": "12345a"}, 422, "code"},
-		{"verify: admin cannot be self-assigned", "/otp/verify", map[string]string{"phone": phone, "code": "123456", "role": "admin"}, 422, "role"},
-		{"verify: delivery cannot be self-assigned", "/otp/verify", map[string]string{"phone": phone, "code": "123456", "role": "delivery"}, 422, "role"},
+		{"verify: short code", "/otp/verify", map[string]string{"phone": phone, "challenge": "AAAAAAAAAAAAAAAAAAAAAA", "code": "12345"}, 422, "code"},
+		{"verify: non-numeric code", "/otp/verify", map[string]string{"phone": phone, "challenge": "AAAAAAAAAAAAAAAAAAAAAA", "code": "12345a"}, 422, "code"},
+		{"verify: admin cannot be self-assigned", "/otp/verify", map[string]string{"phone": phone, "challenge": "AAAAAAAAAAAAAAAAAAAAAA", "code": "123456", "role": "admin"}, 422, "role"},
+		{"verify: delivery cannot be self-assigned", "/otp/verify", map[string]string{"phone": phone, "challenge": "AAAAAAAAAAAAAAAAAAAAAA", "code": "123456", "role": "delivery"}, 422, "role"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -549,7 +713,7 @@ func TestSuspendedUserCannotSignIn(t *testing.T) {
 
 	t.Run("otp verify", func(t *testing.T) {
 		e.requestOTP(phone)
-		res := e.post("/otp/verify", map[string]string{"phone": phone, "code": e.sender.code(t, phone)})
+		res := e.verify(phone, e.sender.code(t, phone))
 		if res.Code != http.StatusForbidden || res.errorCode(t) != "account_suspended" {
 			t.Fatalf("got %d %s", res.Code, res.Body)
 		}
@@ -671,6 +835,63 @@ func TestRefreshRejections(t *testing.T) {
 			t.Fatalf("got %d", res.Code)
 		}
 	})
+}
+
+func TestSignInHasAMaximumAge(t *testing.T) {
+	e := newEnv(t)
+	signedInAt := func(t *testing.T, userID uuid.UUID) time.Time {
+		t.Helper()
+		var at time.Time
+		if err := e.pool.QueryRow(ctx(t),
+			`SELECT signed_in_at FROM sessions WHERE user_id = $1 AND revoked_at IS NULL`, userID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+
+	t.Run("refreshing carries the time of sign-in forward", func(t *testing.T) {
+		login, cookie := e.signIn(dbtest.RandomPhone(t), "")
+		if _, err := e.pool.Exec(ctx(t),
+			`UPDATE sessions SET signed_in_at = now() - interval '10 days' WHERE user_id = $1`, login.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		want := signedInAt(t, login.User.ID)
+		if res := e.post("/refresh", nil, cookie); res.Code != http.StatusOK {
+			t.Fatalf("refresh: %d %s", res.Code, res.Body)
+		}
+		if got := signedInAt(t, login.User.ID); !got.Equal(want) {
+			t.Fatalf("the refreshed session says it signed in at %s, want the original %s", got, want)
+		}
+	})
+
+	t.Run("a sign-in older than the maximum cannot be refreshed", func(t *testing.T) {
+		login, cookie := e.signIn(dbtest.RandomPhone(t), "")
+		if _, err := e.pool.Exec(ctx(t),
+			`UPDATE sessions SET signed_in_at = now() - make_interval(secs => $2) WHERE user_id = $1`,
+			login.User.ID, (auth.MaxSessionAge + time.Minute).Seconds()); err != nil {
+			t.Fatal(err)
+		}
+		res := e.post("/refresh", nil, cookie)
+		if res.Code != http.StatusUnauthorized || res.errorCode(t) != "invalid_refresh_token" {
+			t.Fatalf("got %d %s", res.Code, res.Body)
+		}
+	})
+}
+
+func TestSessionRecordsAnyUserAgent(t *testing.T) {
+	e := newEnv(t)
+	// Bytes that are not UTF-8, which Go accepts in a header and Postgres
+	// refuses as text, then more multi-byte characters than the column keeps.
+	e.agent = "Mozilla\xff\xfe/5.0 " + strings.Repeat("মাছ", 200)
+	login, _ := e.signIn(dbtest.RandomPhone(t), "")
+
+	var agent string
+	if err := e.pool.QueryRow(ctx(t), `SELECT user_agent FROM sessions WHERE user_id = $1`, login.User.ID).Scan(&agent); err != nil {
+		t.Fatal(err)
+	}
+	if n := len([]rune(agent)); n != 255 || !strings.HasPrefix(agent, "Mozilla/5.0 ") {
+		t.Fatalf("stored user agent is %d characters: %q", n, agent)
+	}
 }
 
 func TestConcurrentRefreshHasOneWinner(t *testing.T) {
@@ -856,5 +1077,45 @@ func TestDeriveKeyIsPurposeSpecific(t *testing.T) {
 	}
 	if len(a) != sha256.Size {
 		t.Fatalf("key length = %d", len(a))
+	}
+}
+
+// A thief who has used a copied refresh token must not be able to hide that
+// by signing out with the copy: its row is what a later replay by the token's
+// real owner is recognised from.
+func TestLogoutDoesNotEraseARotatedToken(t *testing.T) {
+	e := newEnv(t)
+	login, copied := e.signIn(dbtest.RandomPhone(t), "")
+
+	// The thief rotates the copy and holds its successor.
+	res := e.post("/refresh", nil, copied)
+	if res.Code != http.StatusOK {
+		t.Fatalf("refresh: %d %s", res.Code, res.Body)
+	}
+	thiefs := res.refreshCookie(t)
+	// Then signs out with the copy, hoping its row goes with it.
+	if res := e.post("/logout", nil, copied); res.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", res.Code, res.Body)
+	}
+	if ok := e.post("/refresh", nil, thiefs); ok.Code != http.StatusOK {
+		t.Fatalf("signing out with a rotated token ended the live session: %d", ok.Code)
+	} else {
+		thiefs = ok.refreshCookie(t)
+	}
+
+	// Later, the owner's browser presents the token it was given.
+	if _, err := e.pool.Exec(ctx(t),
+		`UPDATE sessions SET revoked_at = now() - interval '1 minute' WHERE user_id = $1 AND revoked_at IS NOT NULL`,
+		login.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if replay := e.post("/refresh", nil, copied); replay.Code != http.StatusUnauthorized {
+		t.Fatalf("replay: %d %s", replay.Code, replay.Body)
+	}
+	if res := e.post("/refresh", nil, thiefs); res.Code != http.StatusUnauthorized {
+		t.Fatalf("the thief's session survived the owner's replay: %d", res.Code)
+	}
+	if e.logs.FilterMessage("refresh token reuse detected; all sessions revoked").Len() != 1 {
+		t.Error("the reuse was not detected")
 	}
 }

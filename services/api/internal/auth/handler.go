@@ -60,7 +60,9 @@ type otpRequestBody struct {
 }
 
 type otpRequestResponse struct {
-	ExpiresIn int `json:"expires_in"`
+	// Challenge goes back with the code; see OTPStore.
+	Challenge string `json:"challenge"`
+	ExpiresIn int    `json:"expires_in"`
 }
 
 func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +70,7 @@ func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Bind(w, r, &body) {
 		return
 	}
-	err := h.svc.RequestOTP(r.Context(), body.Phone, httpx.ClientIP(r, h.trustedProxyHops))
+	challenge, err := h.svc.RequestOTP(r.Context(), body.Phone, httpx.ClientIP(r, h.trustedProxyHops))
 	var limited *RateLimitedError
 	switch {
 	case errors.As(err, &limited):
@@ -79,14 +81,15 @@ func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		httpx.WriteInternal(w, r, h.log, "request otp", err)
 	default:
-		httpx.WriteJSON(w, http.StatusOK, otpRequestResponse{ExpiresIn: int(OTPTTL.Seconds())})
+		httpx.WriteJSON(w, http.StatusOK, otpRequestResponse{Challenge: challenge, ExpiresIn: int(OTPTTL.Seconds())})
 	}
 }
 
 type otpVerifyBody struct {
-	Phone string `json:"phone" validate:"required,in_mobile"`
-	Code  string `json:"code" validate:"required,len=6,numeric"`
-	Role  string `json:"role" validate:"omitempty,oneof=customer vendor"`
+	Phone     string `json:"phone" validate:"required,in_mobile"`
+	Challenge string `json:"challenge" validate:"required,len=22"`
+	Code      string `json:"code" validate:"required,len=6,numeric"`
+	Role      string `json:"role" validate:"omitempty,oneof=customer vendor"`
 }
 
 // UserResponse is the public view of a user.
@@ -116,7 +119,7 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	if role == "" {
 		role = RoleCustomer
 	}
-	login, err := h.svc.VerifyOTP(r.Context(), body.Phone, body.Code, role, h.sessionMeta(r))
+	login, err := h.svc.VerifyOTP(r.Context(), body.Phone, body.Challenge, body.Code, role, h.sessionMeta(r))
 	switch {
 	case errors.Is(err, ErrOTPInvalid):
 		httpx.WriteError(w, r, http.StatusUnauthorized, "invalid_otp", "the code is incorrect or has expired")

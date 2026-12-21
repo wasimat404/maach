@@ -52,7 +52,24 @@ var (
 	ErrNotUploaded = errors.New("vendors: no object has been uploaded under this key")
 	// ErrUnacceptableUpload means the uploaded object is not a document we accept.
 	ErrUnacceptableUpload = errors.New("vendors: uploaded object has an unsupported type or size")
+	// ErrDocumentsLocked means the store has been reviewed, and its documents
+	// can no longer be replaced by its owner.
+	ErrDocumentsLocked = errors.New("vendors: documents cannot be changed once the store has been approved")
 )
+
+// DocumentsOpen reports whether a store in this status may still upload
+// documents. Once a store is approved, its documents are the evidence the
+// approval rests on. If the owner could go on replacing them, they could be
+// approved on a genuine licence and then swap it for anything at all, with
+// nobody looking and the original gone. A suspended store is in the same
+// position. Changing an approved store's documents is for an admin to arrange.
+func DocumentsOpen(status string) bool {
+	switch status {
+	case StatusDraft, StatusPendingReview, StatusRejected:
+		return true
+	}
+	return false
+}
 
 // UploadLimitError means the store has asked for too many upload URLs.
 type UploadLimitError struct {
@@ -88,7 +105,22 @@ func NewDocuments(pool *pgxpool.Pool, bucket *storage.Bucket, limiter *redis.Lim
 	return &Documents{queries: dbgen.New(pool), bucket: bucket, limiter: limiter, log: log}
 }
 
-func keyPrefix(vendorID uuid.UUID, kind string) string {
+// A document is uploaded under one prefix and kept under another.
+//
+// The browser PUTs to uploads/, through a URL that stays good for
+// UploadURLTTL whatever happens in the meantime. If the uploaded object were
+// itself the document of record, its owner could PUT to that URL again after
+// attaching it, and what an admin opens would not be what was attached.
+// So attaching copies the object to vendors/, where no upload URL has ever
+// pointed, and the copy is what the row names.
+//
+// uploads/ therefore only ever holds files in transit and files nobody
+// attached, and can be emptied by a lifecycle rule on the bucket.
+func uploadPrefix(vendorID uuid.UUID, kind string) string {
+	return "uploads/" + vendorID.String() + "/" + kind + "/"
+}
+
+func keptPrefix(vendorID uuid.UUID, kind string) string {
 	return "vendors/" + vendorID.String() + "/" + kind + "/"
 }
 
@@ -107,7 +139,7 @@ func (d *Documents) Presign(ctx context.Context, vendorID uuid.UUID, kind, conte
 		return Upload{}, &UploadLimitError{RetryAfter: decision.RetryAfter}
 	}
 
-	key := keyPrefix(vendorID, kind) + uuid.NewString() + "." + ext
+	key := uploadPrefix(vendorID, kind) + uuid.NewString() + "." + ext
 	url, err := d.bucket.PresignPut(ctx, key, contentType, size, UploadURLTTL)
 	if err != nil {
 		return Upload{}, err
@@ -121,9 +153,19 @@ func (d *Documents) Attach(ctx context.Context, vendorID uuid.UUID, kind, key st
 	// The prefix carries the store id, so a vendor can only ever attach an object
 	// that was signed for their own store. S3 keys are literal strings: "../" in
 	// one does not climb out of the prefix.
-	if !strings.HasPrefix(key, keyPrefix(vendorID, kind)) {
+	prefix := uploadPrefix(vendorID, kind)
+	if !strings.HasPrefix(key, prefix) {
 		return dbgen.VendorDocument{}, ErrForeignKey
 	}
+	kept := keptPrefix(vendorID, kind) + strings.TrimPrefix(key, prefix)
+
+	// An upload is filed once. If this one already is, say so and stop: the
+	// request was sent twice, or the upload URL was used again after filing,
+	// and in neither case may the copy on file be written over.
+	if filed, ok, err := d.filedAs(ctx, vendorID, kind, kept); err != nil || ok {
+		return filed, err
+	}
+
 	obj, err := d.bucket.Head(ctx, key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return dbgen.VendorDocument{}, ErrNotUploaded
@@ -135,15 +177,29 @@ func (d *Documents) Attach(ctx context.Context, vendorID uuid.UUID, kind, key st
 		return dbgen.VendorDocument{}, ErrUnacceptableUpload
 	}
 
+	// The upload URL fixes the type and the size of whatever is PUT to it, so
+	// an object swapped in between the check above and this copy is still one
+	// the check would have passed.
+	if err := d.bucket.Copy(ctx, key, kept); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return dbgen.VendorDocument{}, ErrNotUploaded
+		}
+		return dbgen.VendorDocument{}, err
+	}
+
 	row, err := d.queries.UpsertVendorDocument(ctx, dbgen.UpsertVendorDocumentParams{
 		VendorID:    vendorID,
 		Kind:        kind,
-		S3Key:       key,
+		S3Key:       kept,
 		ContentType: obj.ContentType,
 		SizeBytes:   int32(obj.Size), //nolint:gosec // bounded by MaxDocumentBytes above
 	})
 	if err != nil {
 		return dbgen.VendorDocument{}, fmt.Errorf("vendors: record document: %w", err)
+	}
+	// The upload has served its purpose. Left behind, it only costs storage.
+	if err := d.bucket.Delete(ctx, key); err != nil {
+		d.log.Warn("attached upload was not deleted", zap.String("vendor_id", vendorID.String()), zap.Error(err))
 	}
 	if row.ReplacedKey != "" {
 		// The row no longer points at the old file. If this delete fails the file
@@ -157,6 +213,21 @@ func (d *Documents) Attach(ctx context.Context, vendorID uuid.UUID, kind, key st
 		}
 	}
 	return row.VendorDocument, nil
+}
+
+// filedAs returns the store's document of a kind if the object it names is
+// kept.
+func (d *Documents) filedAs(ctx context.Context, vendorID uuid.UUID, kind, kept string) (dbgen.VendorDocument, bool, error) {
+	rows, err := d.queries.ListVendorDocuments(ctx, vendorID)
+	if err != nil {
+		return dbgen.VendorDocument{}, false, fmt.Errorf("vendors: list documents: %w", err)
+	}
+	for _, row := range rows {
+		if row.Kind == kind && row.S3Key == kept {
+			return row, true, nil
+		}
+	}
+	return dbgen.VendorDocument{}, false, nil
 }
 
 // ForAdmin returns the store's documents, each with a link that works for
@@ -196,6 +267,11 @@ func NewDocumentResponse(d dbgen.VendorDocument) DocumentResponse {
 	}
 }
 
+func writeDocumentsLocked(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteError(w, r, http.StatusConflict, "documents_locked",
+		"this store has been reviewed; contact support to change its documents")
+}
+
 type presignBody struct {
 	Kind        string `json:"kind" validate:"required,oneof=trade_license fssai gst bank_proof id_proof"`
 	ContentType string `json:"content_type" validate:"required,oneof=application/pdf image/jpeg image/png"`
@@ -214,6 +290,10 @@ type presignResponse struct {
 // RequireStore.
 func (h *Handler) PresignDocument(w http.ResponseWriter, r *http.Request) {
 	store, _ := StoreFrom(r.Context())
+	if !DocumentsOpen(store.Status) {
+		writeDocumentsLocked(w, r)
+		return
+	}
 	var body presignBody
 	if !httpx.Bind(w, r, &body) {
 		return
@@ -246,6 +326,10 @@ type attachBody struct {
 // AttachDocument handles POST /v1/vendor/documents. It runs behind RequireStore.
 func (h *Handler) AttachDocument(w http.ResponseWriter, r *http.Request) {
 	store, _ := StoreFrom(r.Context())
+	if !DocumentsOpen(store.Status) {
+		writeDocumentsLocked(w, r)
+		return
+	}
 	var body attachBody
 	if !httpx.Bind(w, r, &body) {
 		return

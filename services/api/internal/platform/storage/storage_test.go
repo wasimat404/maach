@@ -151,3 +151,48 @@ func TestPresignedDownloadExpires(t *testing.T) {
 		t.Errorf("expired download: got %d, want 403", status)
 	}
 }
+
+// A copy is a second object: what happens to the first afterwards does not
+// reach it.
+func TestCopyIsIndependentOfItsSource(t *testing.T) {
+	t.Parallel()
+	bucket := dbtest.NewBucket(t)
+	ctx := context.Background()
+	original := []byte("%PDF the document as it was filed")
+
+	// A key with characters a URL would treat specially, to see it survive.
+	const from, to = "uploads/a store/licence #1.pdf", "vendors/a store/licence #1.pdf"
+	url, err := bucket.PresignPut(ctx, from, "application/pdf", int64(len(original)), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := put(t, url, "application/pdf", original); status != http.StatusOK {
+		t.Fatalf("upload: %d", status)
+	}
+	if err := bucket.Copy(ctx, from, to); err != nil {
+		t.Fatalf("Copy: %v", err)
+	}
+	obj, err := bucket.Head(ctx, to)
+	if err != nil || obj.Size != int64(len(original)) || obj.ContentType != "application/pdf" {
+		t.Fatalf("the copy: %+v (%v)", obj, err)
+	}
+
+	// The upload URL is still good. Using it again changes the source only.
+	if status := put(t, url, "application/pdf", bytes.Repeat([]byte("x"), len(original))); status != http.StatusOK {
+		t.Fatalf("second upload: %d", status)
+	}
+	if err := bucket.Delete(ctx, from); err != nil {
+		t.Fatal(err)
+	}
+	link, err := bucket.PresignGet(ctx, to, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, body := get(t, link); status != http.StatusOK || !bytes.Equal(body, original) {
+		t.Fatalf("the copy after its source changed: %d %q", status, body)
+	}
+
+	if err := bucket.Copy(ctx, "uploads/nothing-here.pdf", "vendors/x.pdf"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("copying what is not there: %v, want ErrNotFound", err)
+	}
+}

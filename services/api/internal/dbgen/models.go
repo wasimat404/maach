@@ -154,6 +154,7 @@ type Session struct {
 	RevokedAt        *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	SignedInAt       time.Time
 }
 
 type User struct {

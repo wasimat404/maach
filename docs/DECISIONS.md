@@ -15,7 +15,7 @@ One line per decision that `docs/HANDOFF.md` does not cover. Newest milestone la
 
 **API and toolchain**
 
-- Go 1.23 as the handoff specifies, but it is past upstream support (current is 1.27): chi, pgx, go-redis and goose are pinned to their last releases that build on 1.23 (v5.3.2, v5.7.6, v9.18.0, v3.26.0). Recommend raising the Go version before launch; it is a `go.mod` and CI variable change.
+- (Superseded on 2026-12-21: the API now builds with Go 1.26, see "Security review".) Go 1.23 as the handoff specifies, but it is past upstream support (current is 1.27): chi, pgx, go-redis and goose are pinned to their last releases that build on 1.23 (v5.3.2, v5.7.6, v9.18.0, v3.26.0). Recommend raising the Go version before launch; it is a `go.mod` and CI variable change.
 - Go module path is `maach/services/api` (no host prefix) until the repository's permanent home is known.
 - Migrations are embedded in the API binary and run as `api migrate up|down|status` (goose as a library), so one image serves both the API and the deploy-time migration job.
 - `migrate down` rolls back one step only; no "reset" or "down to zero" command is exposed, because the handoff requires asking before destructive DB actions.
@@ -606,3 +606,75 @@ The approved order screen has "Reorder" on a delivered order.
 - It replaces the cart rather than adding to it: "again" means that basket. A cart that already holds anything, from any shop, is only replaced after asking.
 - With an empty cart and every line available there is nothing to ask or tell, and it goes straight to the cart.
 - The shop's listing is fetched past the browser's cache for this. The storefront may be half a minute old while browsing; a cart should not be built on that.
+
+## Security review (2026-12-21)
+
+How it was done: three separate readings of the code (sign-in and the HTTP layer; who may do what, and ordering; the web app and the build), each traced from handler to SQL, and four scanners over the repository: `govulncheck`, `gosec`, `gitleaks` over every commit, and `pnpm audit`. No critical finding. One high (unpaid orders), the rest medium and low. Everything below was fixed with a test that fails without the fix, unless it is under "Left as it is".
+
+**Toolchain**
+
+- The API builds with Go 1.26.12, not the handoff's 1.23. `govulncheck` reported 51 known vulnerabilities reachable from our code, 47 of them in the Go 1.23 standard library, which no longer gets fixes. With 1.26.12 and current `x/net`, `x/text`, `x/crypto`, pgx, chi and the AWS SDK it reports none. `go.mod` names the patch release, so an older 1.26 cannot be used by accident.
+- `gosec` reports 12 integer conversions and one use of `math/rand`. All were known: each conversion is bounded just above it and says so, and the random number spreads cache expiries.
+- CI now fails on a known vulnerability in a Go or npm dependency and on anything that looks like a credential in any commit (`security` job). Next pins an old `postcss`; a pnpm override replaces it.
+- `make dev` binds the API to 127.0.0.1. The development signing secret is in the Makefile, so anyone who could reach the port could sign in as anybody; trying the app from a phone now needs `HTTP_ADDR=:8080` said out loud.
+
+**Sign-in**
+
+- A sign-in code is verified together with a `challenge`, a random value returned to whoever requested the code. Before, anyone who knew a phone number could spend the three guesses on its pending code and keep its owner from signing in, with no account and no limit. A second request no longer cancels the first code: each is good under its own challenge until it expires.
+- Codes are also limited to 10 per number per day, and to `OTP_MAX_SENDS_PER_MINUTE` (default 300) for the whole installation. The per-address and per-number hourly limits can be spread thin over many addresses and numbers; the ceiling is what bounds the SMS bill. While it is being hit nobody can request a code, and it is logged as an error for that reason.
+- Rate limits count an IPv6 client as its /64. A limit per exact address is no limit when one customer has 2^64 of them.
+- A request body must be declared `application/json` (415 otherwise). A page on any website can make a visitor's browser POST `text/plain` without a preflight, which was enough to spend that visitor's address's code allowance on any number.
+- A sign-in lasts at most 90 days however often it is refreshed (`sessions.signed_in_at`, migration 16). Every refresh issues a token good for 30 days, so a session in use, or a copied one, never ended.
+- Signing out deletes only a live session. A copied refresh token that had been used could be signed out with, which deleted the row that makes a later replay by its owner recognisable as theft.
+- The worker deletes expired sessions hourly. Every refresh left a row for good.
+- `MAACH_ENV` has no default, and production requires `TRUSTED_PROXY_HOPS` to be set, `WEB_ORIGIN` to be one exact https origin and `MSG91_BASE_URL` to be https. A deployment that forgot `MAACH_ENV` ran as development: refresh cookie without `Secure`, the repository's public signing secret accepted. One that forgot the proxy count gave every customer the load balancer's address, and one sign-in allowance between them.
+
+**Requests**
+
+- Every response carries `nosniff`, `X-Frame-Options: DENY`, a `default-src 'none'` policy and, unless the handler sets its own, `Cache-Control: no-store`; HSTS in production.
+- A query string or body holding a NUL, or a query that is not UTF-8, is a 400. Postgres refuses such text, so it used to surface as a 500 and an error log line, on public endpoints.
+- Three more ceilings on request rates: per address over `/v1/auth` (600 a minute), per account over everything a session can call (300 a minute), per account over placing orders (10 in ten minutes). Only sign-in codes, browsing and document uploads had any.
+- `/readyz` reuses its answer for a second and runs the checks once for a burst. It is public and pinged Postgres and Redis per request.
+- The MSG91 error text is logged without the phone number in any of its spellings, and a cache failure is logged with the kind of key and not the key, which ends in what somebody searched for.
+
+**Ordering**
+
+- An account may have 3 unfinished orders, and is asked to wait once 5 of its orders within 24 hours were cancelled or declined (`too_many_open_orders`, `ordering_paused`). A cash order holds the fish and costs nothing: one account could keep any shop sold out all day by ordering its stock, and re-ordering each time the order timed out. The count is taken under a lock on the customer's row, so simultaneous requests cannot each see room for one more. Orders that are delivered never count.
+- A rule tried and dropped: one unanswered order per shop. A customer who forgot the prawns and orders again a minute later is ordinary.
+- A store's owner cannot order from their own store (`own_store`). They could place an order, walk it to delivered on the vendor routes and review it: any rating they liked for eight requests.
+- `POST /v1/orders` takes `expected_total_paise` and refuses with `price_changed` when the cart no longer comes to it. A store could raise a price between the quote and the order. The field is optional so that older clients keep working; the web app always sends it.
+- The timeout sweep goes on past an order it cannot decline. Orders come oldest first, so one that kept failing headed every sweep and nothing timed out after it.
+- Returned stock stops at 2,000 kg, the limit on what a store may enter, and is added in 64 bits. A store that refilled to the limit while its own order was open ended up over it; repeated, the column could be walked to where it overflows and the order returning stock can no longer be declined.
+
+**Documents**
+
+- Attaching a KYC upload files a copy of it under `vendors/`, where no upload URL has ever pointed; uploads arrive under `uploads/`. An upload URL stays good for five minutes after it is used, so the file an admin opened was not necessarily the file that was attached. `uploads/` now only holds files in transit and can be emptied by a lifecycle rule.
+- An upload is filed once. Attaching the same key again returns the document already on file and copies nothing.
+- A store's documents cannot be replaced by its owner once the store is approved or suspended (`documents_locked`). They could be approved on a genuine licence and then swap it, and the replaced file was deleted. Changing them is for an admin to arrange; there is no screen for that yet.
+
+**Storefront**
+
+- A search is answered from which fish the words mean, remembered in each process in a memory of 2,048 entries, and from the entry browsing keeps per place. It used to add an entry to Redis per cell and query, and anyone could make as many as they could think of strings. The same reading fixes a data race: a search within a category compacted, in place, a slice that concurrent requests were reading.
+- A shop page that does not exist is not cached, for the same reason.
+
+**Web app**
+
+- Every page has a Content-Security-Policy with a nonce per request (`src/middleware.ts`): script runs only with the nonce, the page connects only to itself and the API, and nothing may frame it. Every page is therefore rendered per request and none is prerendered; they are thin shells, and a nonce cannot be built once. Styles may be inline, which React and `next/image` need.
+- `next` after sign-in is resolved the way the browser will resolve it and accepted only if it stays on this origin. The old check looked at characters, and `/login?next=/%09/evil.example` passed it: a tab is dropped by the URL parser.
+- Sign-out reports failure. It used to show the signed-out screen whatever the API answered, and a reload signed the next person in as the one who had left.
+- When a session ends, the browser drops that person's cart, the saved address they browsed from, and its push subscription. Other tabs are told at once (BroadcastChannel), and a refresh takes a lock shared by all tabs so that two tabs cannot retire each other's token.
+- A production build refuses an API URL that is not https.
+- The web app has its first unit tests (`pnpm --filter @maach/web test`, Node's own runner, no new dependency), for the redirect check and the policy.
+
+**Left as it is, knowingly**
+
+- An access token outlives sign-out and suspension by up to 15 minutes. That is the price of not reading the database on every request, as decided under M1.
+- Within the limits above, one account can still hold up to three orders of Rs 1,00,000 each for ten minutes. Whether cash orders should have a lower ceiling, or new accounts a smaller one, is a business rule for the owner.
+- Admins sign in with the same single SMS code as everyone else. A second factor, or an address allowlist on `/v1/admin`, should come before launch.
+- A push subscription that a push service answers with 400 or 403 is kept. The fault may be ours, and deleting on it would let a key mix-up wipe every subscription. Ten per account is the bound.
+- Deleted addresses and removed listings keep their rows. The account ceiling bounds how fast they can be made.
+- Order numbers are sequential, so two orders reveal how many were placed between them.
+- A store's phone number is not verified as its owner's.
+- Bucket policy, encryption and lifecycle rules, and the edge that will add the proxy hop, do not exist in this repository yet. They are part of M6 and need their own review then.
+- CI's service images are tags, not digests.
+

@@ -28,7 +28,7 @@ func TestLimiterAllow(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer func() { _ = client.Close() }()
-	limiter := redis.NewLimiter(client)
+	limiter := redis.NewLimiter(client, "")
 
 	t.Run("allows up to the limit then blocks with a retry hint", func(t *testing.T) {
 		key := uniqueKey(t)

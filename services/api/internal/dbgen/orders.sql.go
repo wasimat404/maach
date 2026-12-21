@@ -14,6 +14,38 @@ import (
 	"maach/services/api/internal/i18n"
 )
 
+const countOrdersInHand = `-- name: CountOrdersInHand :one
+SELECT count(*) FILTER (WHERE status IN ('created', 'placed', 'accepted', 'preparing',
+                                         'ready_for_pickup', 'out_for_delivery'))::int AS unfinished,
+       count(*) FILTER (WHERE status IN ('declined', 'cancelled')
+                          AND coalesce(placed_at, created_at) > $1::timestamptz)::int AS fell_through
+  FROM orders
+ WHERE customer_id = $2
+   AND (coalesce(placed_at, created_at) > $1::timestamptz
+        OR status IN ('created', 'placed', 'accepted', 'preparing', 'ready_for_pickup', 'out_for_delivery'))
+`
+
+type CountOrdersInHandParams struct {
+	Since      time.Time
+	CustomerID uuid.UUID
+}
+
+type CountOrdersInHandRow struct {
+	Unfinished  int32
+	FellThrough int32
+}
+
+// What decides whether a customer may place another order: how many of theirs
+// are still on their way, and how many came to nothing since the given time.
+// An order is dated by when it was placed, which is the service's clock, like
+// the time it is compared with.
+func (q *Queries) CountOrdersInHand(ctx context.Context, arg CountOrdersInHandParams) (CountOrdersInHandRow, error) {
+	row := q.db.QueryRow(ctx, countOrdersInHand, arg.Since, arg.CustomerID)
+	var i CountOrdersInHandRow
+	err := row.Scan(&i.Unfinished, &i.FellThrough)
+	return i, err
+}
+
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location,
                     status, payment_method, payment_status,
@@ -1010,8 +1042,8 @@ func (q *Queries) RefreshVendorRating(ctx context.Context, vendorID uuid.UUID) e
 
 const returnStock = `-- name: ReturnStock :exec
 UPDATE vendor_items
-   SET stock_grams = stock_grams + $1,
-       status = CASE WHEN status = 'sold_out' AND stock_grams + $1 >= min_order_grams
+   SET stock_grams = LEAST(stock_grams::bigint + $1::int, 2000000)::int,
+       status = CASE WHEN status = 'sold_out' AND stock_grams::bigint + $1::int >= min_order_grams
                      THEN 'in_stock' ELSE status END
  WHERE id = $2
 `
@@ -1026,6 +1058,12 @@ type ReturnStockParams struct {
 // vendor switched off or hid stays as the vendor left it. A listing removed in
 // the meantime still gets its grams back: the row is kept, and the count stays
 // honest.
+//
+// The count never goes above 2,000 kg, the most a store may enter itself
+// (the bound on stock_grams in inventory/handler.go). A store that refilled to the limit while an order
+// was open would otherwise end up over it, and one that did so on purpose,
+// again and again, could walk the column to where it overflows and the order
+// returning stock can no longer be declined at all.
 func (q *Queries) ReturnStock(ctx context.Context, arg ReturnStockParams) error {
 	_, err := q.db.Exec(ctx, returnStock, arg.Grams, arg.ID)
 	return err

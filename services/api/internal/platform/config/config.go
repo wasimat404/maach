@@ -51,6 +51,12 @@ type Config struct {
 	// TrustedProxyHops is how many reverse proxies sit in front of the API and
 	// append to X-Forwarded-For (1 behind an AWS load balancer, 0 locally).
 	TrustedProxyHops int
+	// trustedProxyHopsSet records that the variable was given, zero included.
+	trustedProxyHopsSet bool
+
+	// OTPMaxSendsPerMinute is the most sign-in codes sent in a minute to all
+	// numbers together: the ceiling on what a flood of requests can cost.
+	OTPMaxSendsPerMinute int
 
 	SMSProvider        string
 	MSG91BaseURL       string
@@ -94,12 +100,21 @@ func (c Config) pushProblems() []string {
 	return []string{"VAPID_SUBJECT must be a mailto: address or an https URL when VAPID_PRIVATE_KEY is set"}
 }
 
+// defaultOTPSendsPerMinute is 18,000 codes an hour: far more sign-ins than one
+// city produces, and a bill that can be lived with if someone does hit it.
+const defaultOTPSendsPerMinute = 300
+
 // Load reads configuration from environment variables and checks what every
 // command needs. Connection strings have no defaults on purpose: a process that
 // starts against the wrong database is worse than one that refuses to start.
+//
+// MAACH_ENV has no default for the same reason. Development relaxes things
+// production relies on (the refresh cookie without Secure, the repository's
+// public signing secret, the mail catcher in place of SMS), so a deployment
+// that forgot the variable must stop, not quietly run as development.
 func Load() (Config, error) {
 	cfg := Config{
-		Env:         getenv("MAACH_ENV", EnvDevelopment),
+		Env:         os.Getenv("MAACH_ENV"),
 		HTTPAddr:    getenv("HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		// An unset replica is not an error: one database then does both jobs.
@@ -126,7 +141,7 @@ func Load() (Config, error) {
 
 	var problems []string
 	if cfg.Env != EnvDevelopment && cfg.Env != EnvProduction {
-		problems = append(problems, fmt.Sprintf("MAACH_ENV must be %q or %q, got %q", EnvDevelopment, EnvProduction, cfg.Env))
+		problems = append(problems, fmt.Sprintf("MAACH_ENV must be set to %q or %q, got %q", EnvDevelopment, EnvProduction, cfg.Env))
 	}
 	if cfg.DatabaseURL == "" {
 		problems = append(problems, "DATABASE_URL is required")
@@ -137,6 +152,15 @@ func Load() (Config, error) {
 			problems = append(problems, "TRUSTED_PROXY_HOPS must be a non-negative integer")
 		}
 		cfg.TrustedProxyHops = hops
+		cfg.trustedProxyHopsSet = true
+	}
+	cfg.OTPMaxSendsPerMinute = defaultOTPSendsPerMinute
+	if raw := os.Getenv("OTP_MAX_SENDS_PER_MINUTE"); raw != "" {
+		sends, err := strconv.Atoi(raw)
+		if err != nil || sends < 1 {
+			problems = append(problems, "OTP_MAX_SENDS_PER_MINUTE must be a positive integer")
+		}
+		cfg.OTPMaxSendsPerMinute = sends
 	}
 	if len(problems) > 0 {
 		return Config{}, errors.New("config: " + strings.Join(problems, "; "))
@@ -151,8 +175,12 @@ func (c Config) ValidateServe() error {
 	if c.RedisURL == "" {
 		problems = append(problems, "REDIS_URL is required")
 	}
-	if u, err := url.Parse(c.WebOrigin); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" {
-		problems = append(problems, "WEB_ORIGIN must be an origin such as https://app.example.com")
+	problems = append(problems, c.webOriginProblems()...)
+	// Behind a proxy that is not counted, every client looks like the proxy:
+	// they would all share one address's sign-in allowance, and one of them
+	// could use it up for everybody. Zero is a fine answer; no answer is not.
+	if c.Env == EnvProduction && !c.trustedProxyHopsSet {
+		problems = append(problems, "TRUSTED_PROXY_HOPS must be set in production (0 if nothing of ours sits in front of the API)")
 	}
 	if len(c.AuthSecret) < MinAuthSecretLen {
 		problems = append(problems, fmt.Sprintf("AUTH_SECRET must be at least %d characters", MinAuthSecretLen))
@@ -173,6 +201,10 @@ func (c Config) ValidateServe() error {
 		if c.MSG91AuthKey == "" || c.MSG91OTPTemplateID == "" {
 			problems = append(problems, "MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID are required when SMS_PROVIDER=msg91")
 		}
+		// The auth key and every sign-in code travel to this address.
+		if u, err := url.Parse(c.MSG91BaseURL); err != nil || u.Host == "" || (u.Scheme != "https" && c.Env == EnvProduction) {
+			problems = append(problems, "MSG91_BASE_URL must be an https URL")
+		}
 	case SMSProviderSMTP:
 		if c.Env == EnvProduction {
 			problems = append(problems, "SMS_PROVIDER=smtp is a local development transport and is not allowed in production")
@@ -185,6 +217,27 @@ func (c Config) ValidateServe() error {
 		return errors.New("config: " + strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// webOriginProblems checks WEB_ORIGIN, the one browser origin CORS answers
+// with credentials allowed. A pattern is refused outright: the CORS library
+// would treat "https://*.example.com" as a wildcard, and any page on any
+// matching host could then call the API as the person looking at it.
+func (c Config) webOriginProblems() []string {
+	u, err := url.Parse(c.WebOrigin)
+	switch {
+	case err != nil, u.Host == "", u.Path != "", u.RawQuery != "", u.Fragment != "", u.User != nil:
+		return []string{"WEB_ORIGIN must be an origin such as https://app.example.com"}
+	case strings.Contains(c.WebOrigin, "*"):
+		return []string{"WEB_ORIGIN must be one exact origin, not a pattern"}
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && c.Env != EnvProduction:
+		return nil
+	case u.Scheme == "http":
+		return []string{"WEB_ORIGIN must be https in production"}
+	}
+	return []string{"WEB_ORIGIN must be an origin such as https://app.example.com"}
 }
 
 // ValidateWorker checks the settings the background worker needs. It serves no

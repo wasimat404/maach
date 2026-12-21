@@ -14,8 +14,9 @@ import (
 )
 
 const createSession = `-- name: CreateSession :one
-INSERT INTO sessions (user_id, refresh_token_hash, user_agent, ip, expires_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO sessions (user_id, refresh_token_hash, user_agent, ip, expires_at, signed_in_at)
+VALUES ($1, $2, $3, $4, $5,
+        coalesce($6::timestamptz, now()))
 RETURNING id
 `
 
@@ -25,8 +26,11 @@ type CreateSessionParams struct {
 	UserAgent        *string
 	Ip               *netip.Addr
 	ExpiresAt        time.Time
+	SignedInAt       *time.Time
 }
 
+// signed_in_at is null for a session that starts with a sign-in code, and the
+// previous session's value for one that continues it.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, createSession,
 		arg.UserID,
@@ -34,18 +38,39 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (u
 		arg.UserAgent,
 		arg.Ip,
 		arg.ExpiresAt,
+		arg.SignedInAt,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
 }
 
-const deleteSessionByTokenHash = `-- name: DeleteSessionByTokenHash :execrows
-DELETE FROM sessions WHERE refresh_token_hash = $1
+const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
+DELETE FROM sessions
+ WHERE id IN (SELECT s.id FROM sessions s WHERE s.expires_at < now() LIMIT $1)
 `
 
-func (q *Queries) DeleteSessionByTokenHash(ctx context.Context, refreshTokenHash string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSessionByTokenHash, refreshTokenHash)
+// A session past its expiry can no longer be refreshed, and the browser it was
+// given to has dropped the cookie, so nothing can refer to the row again.
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, batchSize int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSessions, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteLiveSessionByTokenHash = `-- name: DeleteLiveSessionByTokenHash :execrows
+DELETE FROM sessions
+ WHERE refresh_token_hash = $1
+   AND revoked_at IS NULL
+`
+
+// Signing out. A token that was already rotated is left where it is: its row
+// is how a later replay of it is recognised as theft, and whoever holds a
+// copied token must not be able to erase that by signing out with it.
+func (q *Queries) DeleteLiveSessionByTokenHash(ctx context.Context, refreshTokenHash string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLiveSessionByTokenHash, refreshTokenHash)
 	if err != nil {
 		return 0, err
 	}
@@ -102,18 +127,27 @@ UPDATE sessions
  WHERE refresh_token_hash = $1
    AND revoked_at IS NULL
    AND expires_at > now()
-RETURNING id, user_id
+   AND signed_in_at > now() - make_interval(secs => $2::double precision)
+RETURNING id, user_id, signed_in_at
 `
 
+type RotateSessionParams struct {
+	RefreshTokenHash string
+	MaxAgeSeconds    float64
+}
+
 type RotateSessionRow struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	SignedInAt time.Time
 }
 
 // Consumes a live refresh token. Exactly one concurrent caller gets a row back.
-func (q *Queries) RotateSession(ctx context.Context, refreshTokenHash string) (RotateSessionRow, error) {
-	row := q.db.QueryRow(ctx, rotateSession, refreshTokenHash)
+// A sign-in older than max_age_seconds is not continued, however recently its
+// token was refreshed: the person signs in with a code again.
+func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) (RotateSessionRow, error) {
+	row := q.db.QueryRow(ctx, rotateSession, arg.RefreshTokenHash, arg.MaxAgeSeconds)
 	var i RotateSessionRow
-	err := row.Scan(&i.ID, &i.UserID)
+	err := row.Scan(&i.ID, &i.UserID, &i.SignedInAt)
 	return i, err
 }

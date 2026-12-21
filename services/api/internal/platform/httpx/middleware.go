@@ -115,6 +115,33 @@ func AccessLog(log *zap.Logger) func(http.Handler) http.Handler {
 	}
 }
 
+// SecureHeaders sets the response headers every answer from the API carries.
+//
+//   - nosniff: a browser must take a response for the type we say it is.
+//   - no-store, unless the handler says otherwise: most of what the API
+//     returns is one person's own data and must not be kept by a shared cache
+//     or shown by the back button after they sign out. The public catalogue
+//     endpoints set their own Cache-Control and so replace it.
+//   - the content policy and frame options make any response that a browser
+//     is somehow brought to render as a page inert, and unframeable.
+//   - HSTS, when hsts is set, which is wherever the API is served over HTTPS.
+func SecureHeaders(hsts bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Cache-Control", "no-store")
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "no-referrer")
+			if hsts {
+				h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // Recover turns a handler panic into a logged 500 with the standard envelope.
 func Recover(log *zap.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

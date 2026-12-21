@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -92,20 +94,119 @@ func TestReadyz(t *testing.T) {
 		}
 	})
 
-	t.Run("checks see the request's cancellation", func(t *testing.T) {
+	t.Run("a burst of probes checks the dependencies once", func(t *testing.T) {
+		log, _ := observedLogger()
+		var pings atomic.Int32
+		counted := func(context.Context) error { pings.Add(1); return nil }
+		probe := httpx.Readyz(log, map[string]httpx.Check{"postgres": counted})
+
+		var wg sync.WaitGroup
+		for range 50 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				rec := httptest.NewRecorder()
+				probe.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+				if rec.Code != http.StatusOK {
+					t.Errorf("status = %d, want 200", rec.Code)
+				}
+			}()
+		}
+		wg.Wait()
+		// The probe is public. Fifty requests in the same instant must not
+		// become fifty pings of the database.
+		if got := pings.Load(); got != 1 {
+			t.Fatalf("the check ran %d times for one burst, want 1", got)
+		}
+	})
+
+	t.Run("one caller going away does not fail the answer the others share", func(t *testing.T) {
 		log, _ := observedLogger()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		waits := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		heeds := func(ctx context.Context) error { return ctx.Err() }
 
 		rec := httptest.NewRecorder()
-		httpx.Readyz(log, map[string]httpx.Check{"postgres": waits}).
+		httpx.Readyz(log, map[string]httpx.Check{"postgres": heeds}).
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(ctx))
-
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status = %d, want 503", rec.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: the check must not inherit the caller's cancellation", rec.Code)
 		}
 	})
+}
+
+func TestSecureHeaders(t *testing.T) {
+	answer := func(hsts bool, handler http.HandlerFunc) http.Header {
+		rec := httptest.NewRecorder()
+		httpx.SecureHeaders(hsts)(handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/me/addresses", nil))
+		return rec.Header()
+	}
+	plain := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+
+	h := answer(false, plain)
+	for header, want := range map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"Cache-Control":           "no-store",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+	} {
+		if got := h.Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+	if got := h.Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("HSTS sent over plain http: %q", got)
+	}
+	if got := answer(true, plain).Get("Strict-Transport-Security"); !strings.HasPrefix(got, "max-age=") {
+		t.Errorf("Strict-Transport-Security = %q, want a max-age", got)
+	}
+
+	// A public endpoint says how long it may be cached, and that stands.
+	public := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.WriteHeader(http.StatusOK)
+	}
+	if got := answer(false, public).Get("Cache-Control"); got != "public, max-age=60" {
+		t.Errorf("Cache-Control = %q, want the handler's own", got)
+	}
+}
+
+func TestCleanQuery(t *testing.T) {
+	served := false
+	h := httpx.CleanQuery(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		served = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	tests := []struct {
+		name, query string
+		want        int
+	}{
+		{"no query", "", http.StatusNoContent},
+		{"ordinary text", "q=rui&limit=20", http.StatusNoContent},
+		{"bengali", "q=%E0%A6%87%E0%A6%B2%E0%A6%BF%E0%A6%B6", http.StatusNoContent},
+		{"a NUL in a value", "q=ro%00hu", http.StatusBadRequest},
+		{"a NUL in a name", "q%00=rohu", http.StatusBadRequest},
+		{"bytes that are not UTF-8", "q=%ff%fe", http.StatusBadRequest},
+		{"a broken escape", "q=%zz", http.StatusBadRequest},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			served = false
+			r := httptest.NewRequest(http.MethodGet, "/v1/search", nil)
+			r.URL.RawQuery = tc.query
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			if rec.Code != tc.want || served != (tc.want == http.StatusNoContent) {
+				t.Fatalf("status %d, served %v; want %d", rec.Code, served, tc.want)
+			}
+			if tc.want == http.StatusBadRequest {
+				if body := decode[httpx.ErrorBody](t, rec); body.Error.Code != "invalid_query" {
+					t.Errorf("error code = %q", body.Error.Code)
+				}
+			}
+		})
+	}
 }
 
 func TestRequestID(t *testing.T) {

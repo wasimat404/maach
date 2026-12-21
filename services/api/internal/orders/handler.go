@@ -35,9 +35,15 @@ func NewHandler(svc *Service, hub *Hub, log *zap.Logger) *Handler {
 }
 
 // CustomerRoutes mounts a customer's orders. The caller is authenticated.
-func (h *Handler) CustomerRoutes(r chi.Router) {
+// placing, when not nil, is a ceiling on how fast one account may place
+// orders, on top of whatever covers the routes as a whole.
+func (h *Handler) CustomerRoutes(r chi.Router, placing func(http.Handler) http.Handler) {
 	r.Get("/", h.listMine)
-	r.Post("/", h.place)
+	if placing != nil {
+		r.With(placing).Post("/", h.place)
+	} else {
+		r.Post("/", h.place)
+	}
 	r.Get("/{id}", h.get(customer))
 	r.Get("/{id}/events", h.stream)
 	r.Post("/{id}/cancel", h.move(customer, StatusCancelled, false))
@@ -173,6 +179,8 @@ type orderBody struct {
 	Items         []lineBody `json:"items" validate:"required,min=1,max=30,dive"`
 	PaymentMethod string     `json:"payment_method" validate:"required,oneof=cod razorpay"`
 	CustomerNote  *string    `json:"customer_note" validate:"omitempty,max=500"`
+	// ExpectedTotalPaise is the total the customer saw; see NewOrder.
+	ExpectedTotalPaise *int64 `json:"expected_total_paise" validate:"omitempty,min=1"`
 }
 
 func (b orderBody) cart() Cart {
@@ -205,6 +213,7 @@ func (h *Handler) place(w http.ResponseWriter, r *http.Request) {
 
 	order, created, err := h.svc.Place(r.Context(), who.UserID, NewOrder{
 		Cart: body.cart(), PaymentMethod: body.PaymentMethod, Note: body.CustomerNote, IdempotencyKey: key,
+		ExpectedTotalPaise: body.ExpectedTotalPaise,
 	})
 	if err != nil {
 		h.fail(w, r, "place order", err)
@@ -468,8 +477,22 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, query func(f Filt
 // fail writes the response for an error from the service. Every outcome a
 // client can do something about has its own code.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, op string, err error) {
-	var cart *CartError
+	var (
+		cart  *CartError
+		price *PriceChangedError
+	)
 	switch {
+	case errors.As(err, &price):
+		httpx.WriteError(w, r, http.StatusConflict, "price_changed",
+			"the store changed a price while you were ordering; check the new total and order again")
+	case errors.Is(err, ErrOwnStore):
+		httpx.WriteError(w, r, http.StatusForbidden, "own_store", "you cannot order from your own store")
+	case errors.Is(err, ErrTooManyOpenOrders):
+		httpx.WriteError(w, r, http.StatusConflict, "too_many_open_orders",
+			"you already have "+strconv.Itoa(MaxOpenOrders)+" orders on the way; order again once one has arrived")
+	case errors.Is(err, ErrOrderingPaused):
+		httpx.WriteError(w, r, http.StatusTooManyRequests, "ordering_paused",
+			"several of your recent orders were cancelled or declined; you can order again tomorrow")
 	case errors.As(err, &cart):
 		fields := make(map[string]string, len(cart.Lines))
 		for i, problem := range cart.Lines {

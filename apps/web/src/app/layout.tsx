@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { DM_Sans, Noto_Sans_Bengali } from "next/font/google";
+import { headers } from "next/headers";
 
 import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
@@ -37,14 +38,19 @@ export const viewport: Viewport = {
   themeColor: "#145DEB",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // The page's policy lets a script run only if it carries this request's
+  // nonce (see src/middleware.ts). Reading it here is also what makes every
+  // page be rendered per request, which a nonce needs: a page built once
+  // would carry one nonce for ever.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // The script below sets data-theme on <html> before React is on the page,
     // which is exactly the difference React is told not to mind here.
     <html lang="en" className={`${dmSans.variable} ${bengali.variable}`} suppressHydrationWarning>
       <body>
         {/* First in the body, so the theme is chosen before anything is painted. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         {children}
         <PushKeeper />
         <PressFeedback />

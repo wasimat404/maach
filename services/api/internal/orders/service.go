@@ -28,7 +28,39 @@ var (
 	ErrPaymentMethodUnavailable = errors.New("orders: that payment method cannot be used for this order")
 	ErrKeyReused                = errors.New("orders: the idempotency key was already used for a different order")
 	ErrInvalidTransition        = errors.New("orders: the order cannot move to that status from where it is")
+	ErrTooManyOpenOrders        = errors.New("orders: the customer already has as many unfinished orders as one person may")
+	ErrOrderingPaused           = errors.New("orders: too many of the customer's recent orders came to nothing")
 )
+
+// An order placed for cash costs the customer nothing until the fish is at
+// the door, yet from the moment it is placed it holds the fish: nobody else
+// can buy it, and an item it empties leaves the shop's page. These limits are
+// what keep that from being a way to shut a shop for the day. They are set
+// where no real customer meets them.
+const (
+	// MaxOpenOrders is how many unfinished orders one customer may have.
+	MaxOpenOrders = 3
+	// MaxFellThroughPerDay is how many of a customer's orders may be cancelled
+	// or declined within a day before they are asked to wait. A store that
+	// never answers counts too: without that, placing an order every ten
+	// minutes at a shop that is not looking would hold its stock all day.
+	MaxFellThroughPerDay = 5
+	fellThroughWindow    = 24 * time.Hour
+)
+
+// PriceChangedError means the order would have cost something other than
+// what the customer was shown, so it was not placed.
+type PriceChangedError struct {
+	ExpectedPaise, NowPaise int64
+}
+
+func (e *PriceChangedError) Error() string {
+	return fmt.Sprintf("orders: the total is %d paise, not the %d the customer agreed to", e.NowPaise, e.ExpectedPaise)
+}
+
+// errPlacedAlready is how Place's transaction says that the order it was
+// about to make exists: a copy of the same request got there first.
+var errPlacedAlready = errors.New("orders: this request has already made its order")
 
 // VendorTimeout is how long a store has to answer a new order before the
 // platform declines it on the store's behalf, and ReasonVendorTimeout is the
@@ -85,6 +117,11 @@ type NewOrder struct {
 	// IdempotencyKey is the client's name for this attempt. Sending the same
 	// order twice under one key creates it once.
 	IdempotencyKey string
+	// ExpectedTotalPaise is the total the customer was shown when they
+	// confirmed. When it is set and the cart now comes to something else,
+	// because the store changed a price in between, the order is refused
+	// instead of being placed at a total nobody agreed to.
+	ExpectedTotalPaise *int64
 }
 
 // fingerprint is a hash of everything the customer asked for, in a canonical
@@ -119,6 +156,10 @@ func (o NewOrder) fingerprint() []byte {
 // checked, the stock is taken, and the order, its lines and its first event
 // are written. Either all of it happens or none of it does, so a failed order
 // never holds stock and two customers can never both buy the last fish.
+//
+// The transaction begins by locking the customer's own row. One customer's
+// orders are thereby placed one at a time, which is what makes the count of
+// their unfinished orders, taken next, a number that cannot be raced past.
 func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) (Detail, bool, error) {
 	hash := in.fingerprint()
 	if existing, found, err := s.replay(ctx, customerID, in.IdempotencyKey, hash); err != nil || found {
@@ -134,9 +175,39 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 		q := s.q.WithTx(tx)
 		now := s.now()
 
+		if _, err := q.LockUser(ctx, customerID); err != nil {
+			return fmt.Errorf("orders: lock customer: %w", err)
+		}
+		// A copy of this request may have held the lock just now and made the
+		// order. That has to be noticed before the limits are applied, or the
+		// retry would be refused on account of the very order it is asking for.
+		switch _, err := q.GetOrderByIdempotencyKey(ctx, dbgen.GetOrderByIdempotencyKeyParams{
+			CustomerID: customerID, IdempotencyKey: in.IdempotencyKey,
+		}); {
+		case err == nil:
+			return errPlacedAlready
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("orders: look up idempotency key: %w", err)
+		}
+		inHand, err := q.CountOrdersInHand(ctx, dbgen.CountOrdersInHandParams{
+			CustomerID: customerID, Since: now.Add(-fellThroughWindow),
+		})
+		if err != nil {
+			return fmt.Errorf("orders: count orders in hand: %w", err)
+		}
+		switch {
+		case inHand.FellThrough >= MaxFellThroughPerDay:
+			return ErrOrderingPaused
+		case inHand.Unfinished >= MaxOpenOrders:
+			return ErrTooManyOpenOrders
+		}
+
 		quoted, err := quote(ctx, q, customerID, in.Cart, now, true)
 		if err != nil {
 			return err
+		}
+		if want := in.ExpectedTotalPaise; want != nil && *want != quoted.Totals.TotalPaise {
+			return &PriceChangedError{ExpectedPaise: *want, NowPaise: quoted.Totals.TotalPaise}
 		}
 		switch {
 		case in.PaymentMethod != PaymentCOD || !quoted.Store.CodEnabled:
@@ -187,7 +258,7 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 	})
 
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.ConstraintName == "orders_idempotency_key_per_customer" {
+	if errors.Is(err, errPlacedAlready) || (errors.As(err, &pgErr) && pgErr.ConstraintName == "orders_idempotency_key_per_customer") {
 		// The same request arrived twice at once and the other copy won. Its
 		// order is the answer to this one too; nothing of ours was kept.
 		existing, found, err := s.replay(ctx, customerID, in.IdempotencyKey, hash)
@@ -233,11 +304,15 @@ func (s *Service) replay(ctx context.Context, customerID uuid.UUID, key string, 
 // isOurs reports whether err is one of this package's own outcomes, which
 // callers match on, as opposed to something that went wrong underneath.
 func isOurs(err error) bool {
-	var cart *CartError
-	if errors.As(err, &cart) {
+	var (
+		cart  *CartError
+		price *PriceChangedError
+	)
+	if errors.As(err, &cart) || errors.As(err, &price) {
 		return true
 	}
 	for _, known := range []error{
+		ErrTooManyOpenOrders, ErrOrderingPaused, ErrOwnStore,
 		ErrStoreNotFound, ErrAddressNotFound, ErrOutsideDeliveryArea, ErrOrderTooLarge,
 		ErrStoreClosed, ErrBelowMinimum, ErrPaymentMethodUnavailable, ErrKeyReused,
 		ErrNotFound, ErrInvalidTransition, ErrNotDelivered, ErrAlreadyReviewed,
@@ -423,6 +498,12 @@ func paymentAfter(o dbgen.Order, to string) string {
 // VendorTimeout, up to batch of them, and returns how many it declined. It is
 // safe to run from several workers at once: each order is decided under its
 // own lock, and one that was answered in the meantime is skipped.
+//
+// An order that cannot be declined does not stop the ones after it. Orders
+// come oldest first, so if the first failure ended the sweep, one order that
+// keeps failing would head every sweep from then on and nothing on the
+// platform would time out again. The first failure is returned once the rest
+// have had their turn.
 func (s *Service) DeclineUnanswered(ctx context.Context, batch int32) (int, error) {
 	ids, err := s.q.ListOrdersAwaitingVendor(ctx, dbgen.ListOrdersAwaitingVendorParams{
 		Cutoff: timePtr(s.now().Add(-VendorTimeout)), Batch: batch,
@@ -431,7 +512,10 @@ func (s *Service) DeclineUnanswered(ctx context.Context, batch int32) (int, erro
 		return 0, fmt.Errorf("orders: list unanswered: %w", err)
 	}
 	reason := ReasonVendorTimeout
-	declined := 0
+	var (
+		declined int
+		failed   error
+	)
 	for _, id := range ids {
 		_, err := s.Transition(ctx, id, StatusDeclined, System, &reason)
 		switch {
@@ -439,11 +523,16 @@ func (s *Service) DeclineUnanswered(ctx context.Context, batch int32) (int, erro
 			declined++
 		case errors.Is(err, ErrInvalidTransition):
 			// Answered or cancelled between the list and the lock. Nothing to do.
-		default:
+		case ctx.Err() != nil:
 			return declined, err
+		default:
+			s.log.Error("could not decline an unanswered order", zap.String("order_id", id.String()), zap.Error(err))
+			if failed == nil {
+				failed = err
+			}
 		}
 	}
-	return declined, nil
+	return declined, failed
 }
 
 func timePtr(t time.Time) *time.Time { return &t }

@@ -64,15 +64,23 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Unsubscribe answers DELETE /v1/me/push-subscriptions?endpoint=...
+type unsubscribeBody struct {
+	Endpoint string `json:"endpoint" validate:"required,max=2048"`
+}
+
+// Unsubscribe answers DELETE /v1/me/push-subscriptions.
+//
+// The endpoint comes in the body, not the query string. Whoever knows a
+// subscription's endpoint can try to send to it, which is why it is never
+// logged here; a URL, though, is written down by every proxy and load
+// balancer it passes through.
 func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request) {
 	principal, _ := auth.PrincipalFrom(r.Context())
-	endpoint := r.URL.Query().Get("endpoint")
-	if endpoint == "" || len(endpoint) > 2048 {
-		httpx.WriteError(w, r, http.StatusUnprocessableEntity, "validation_failed", "endpoint is required")
+	var body unsubscribeBody
+	if !httpx.Bind(w, r, &body) {
 		return
 	}
-	if err := h.subs.Remove(r.Context(), principal.UserID, endpoint); err != nil {
+	if err := h.subs.Remove(r.Context(), principal.UserID, body.Endpoint); err != nil {
 		httpx.WriteInternal(w, r, h.log, "unsubscribe from push", err)
 		return
 	}

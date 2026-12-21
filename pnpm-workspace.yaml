@@ -1,3 +1,9 @@
 packages:
   - apps/*
   - packages/*
+
+# Next pins an old postcss for itself. The advisories against it are about
+# source maps of CSS an attacker supplies, which this app never processes, but
+# a dependency with known holes is one less thing to reason about if replaced.
+overrides:
+  "postcss@<8.5.23": "^8.5.34"

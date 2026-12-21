@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,18 +14,29 @@ import (
 
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/notify"
+	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
 )
 
-// OTP request limits from handoff section 6.
+// OTP request limits. The hourly two are from handoff section 6.
 const (
 	otpRequestsPerPhone = 5
 	otpRequestsPerIP    = 20
 	otpRequestWindow    = time.Hour
 
+	// otpRequestsPerPhonePerDay stops the hourly allowance from simply being
+	// used again every hour: each code is three guesses at a six-digit number,
+	// and a text message the number's owner did not ask for.
+	otpRequestsPerPhonePerDay = 10
+
 	// refreshReuseGrace separates two tabs refreshing at the same moment (benign)
 	// from a stolen token being replayed later (revoke everything).
 	refreshReuseGrace = 10 * time.Second
+
+	// MaxSessionAge is how long a sign-in can be kept alive by refreshing.
+	// Every refresh issues a token good for RefreshTTL, so without this a
+	// session in use, or a copied one, would never end.
+	MaxSessionAge = 90 * 24 * time.Hour
 )
 
 var (
@@ -69,50 +81,82 @@ type Service struct {
 	sms     notify.OTPSender
 	tokens  *Tokens
 	log     *zap.Logger
+	// sendsPerMinute caps the codes sent to all numbers together.
+	sendsPerMinute int
 }
 
-// NewService wires the sign-in flows to their dependencies.
-func NewService(pool *pgxpool.Pool, otp *OTPStore, limiter *redis.Limiter, sms notify.OTPSender, tokens *Tokens, log *zap.Logger) *Service {
+// NewService wires the sign-in flows to their dependencies. sendsPerMinute is
+// the most codes the installation sends in a minute, to everyone together.
+func NewService(
+	pool *pgxpool.Pool, otp *OTPStore, limiter *redis.Limiter, sms notify.OTPSender,
+	tokens *Tokens, sendsPerMinute int, log *zap.Logger,
+) *Service {
 	return &Service{
-		pool:    pool,
-		queries: dbgen.New(pool),
-		otp:     otp,
-		limiter: limiter,
-		sms:     sms,
-		tokens:  tokens,
-		log:     log,
+		pool:           pool,
+		queries:        dbgen.New(pool),
+		otp:            otp,
+		limiter:        limiter,
+		sms:            sms,
+		tokens:         tokens,
+		log:            log,
+		sendsPerMinute: sendsPerMinute,
 	}
 }
 
-// RequestOTP sends a sign-in code to phone. It behaves identically whether or
-// not the number already has an account.
-func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr) error {
+// RequestOTP sends a sign-in code to phone and returns the challenge that must
+// come back with the code. It behaves identically whether or not the number
+// already has an account.
+//
+// Four limits apply, the narrowest first so that a request one of them refuses
+// is not counted against the wider ones:
+//
+//   - per client address, so one machine cannot work through a list of numbers;
+//   - per number and hour, and per number and day, which bound both the guesses
+//     anyone gets at a number's codes and the messages its owner is sent;
+//   - for the whole installation per minute. Addresses are cheap to come by,
+//     and every message costs money, so the first two can be spread thin
+//     across many addresses and many numbers. The ceiling is what keeps such a
+//     run from becoming an unbounded SMS bill, at the price of sign-in being
+//     refused for everyone while it is being hit; it is logged loudly for
+//     that reason.
+func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr) (challenge string, err error) {
 	if ip.IsValid() {
-		if err := s.allow(ctx, "otp:ip:"+ip.String(), otpRequestsPerIP); err != nil {
-			return err
+		if err := s.allow(ctx, "otp:ip:"+httpx.RateKey(ip), otpRequestsPerIP, otpRequestWindow); err != nil {
+			return "", err
 		}
 	}
-	if err := s.allow(ctx, "otp:phone:"+phone, otpRequestsPerPhone); err != nil {
-		return err
+	if err := s.allow(ctx, "otp:phone:"+phone, otpRequestsPerPhone, otpRequestWindow); err != nil {
+		return "", err
+	}
+	if err := s.allow(ctx, "otp:phone-day:"+phone, otpRequestsPerPhonePerDay, 24*time.Hour); err != nil {
+		return "", err
+	}
+	if err := s.allow(ctx, "otp:all", s.sendsPerMinute, time.Minute); err != nil {
+		var limited *RateLimitedError
+		if errors.As(err, &limited) {
+			s.log.Error("sign-in codes are being requested faster than OTP_MAX_SENDS_PER_MINUTE allows; refusing until the minute ends",
+				zap.Int("limit", s.sendsPerMinute))
+		}
+		return "", err
 	}
 
-	code, err := s.otp.Issue(ctx, phone)
+	code, challenge, err := s.otp.Issue(ctx, phone)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := s.sms.SendOTP(ctx, phone, code); err != nil {
 		// Neither the phone number nor the code goes to the log.
 		s.log.Error("otp delivery failed", zap.Error(err))
-		if discardErr := s.otp.Discard(ctx, phone); discardErr != nil {
+		if discardErr := s.otp.Discard(ctx, phone, challenge); discardErr != nil {
 			s.log.Error("otp discard failed", zap.Error(discardErr))
 		}
-		return ErrDeliveryFailed
+		return "", ErrDeliveryFailed
 	}
-	return nil
+	return challenge, nil
 }
 
-func (s *Service) allow(ctx context.Context, key string, limit int) error {
-	decision, err := s.limiter.Allow(ctx, key, limit, otpRequestWindow)
+func (s *Service) allow(ctx context.Context, key string, limit int, window time.Duration) error {
+	decision, err := s.limiter.Allow(ctx, key, limit, window)
 	if err != nil {
 		return err
 	}
@@ -123,13 +167,14 @@ func (s *Service) allow(ctx context.Context, key string, limit int) error {
 }
 
 // VerifyOTP completes a phone sign-in, creating the user on first login.
-// role is RoleCustomer or RoleVendor; it sets the role of a new user and upgrades
-// an existing customer who signs in through the vendor app.
-func (s *Service) VerifyOTP(ctx context.Context, phone, code, role string, meta SessionMeta) (Login, error) {
+// challenge is what RequestOTP returned for this code. role is RoleCustomer or
+// RoleVendor; it sets the role of a new user and upgrades an existing customer
+// who signs in through the vendor app.
+func (s *Service) VerifyOTP(ctx context.Context, phone, challenge, code, role string, meta SessionMeta) (Login, error) {
 	if role != RoleCustomer && role != RoleVendor {
 		return Login{}, fmt.Errorf("auth: role %q cannot be self-assigned", role)
 	}
-	if err := s.otp.Verify(ctx, phone, code); err != nil {
+	if err := s.otp.Verify(ctx, phone, challenge, code); err != nil {
 		return Login{}, err
 	}
 
@@ -143,7 +188,7 @@ func (s *Service) VerifyOTP(ctx context.Context, phone, code, role string, meta 
 		if user.Status != "active" {
 			return ErrAccountSuspended
 		}
-		login, err = s.startSession(ctx, q, user, meta)
+		login, err = s.startSession(ctx, q, user, meta, nil)
 		return err
 	})
 	if err != nil {
@@ -155,7 +200,9 @@ func (s *Service) VerifyOTP(ctx context.Context, phone, code, role string, meta 
 // Refresh exchanges a refresh token for a new access token and a new refresh
 // token. The old token stops working immediately.
 func (s *Service) Refresh(ctx context.Context, refreshToken string, meta SessionMeta) (Login, error) {
-	if refreshToken == "" {
+	// Anything that is not shaped like one of our tokens is turned away before
+	// it costs a transaction: this endpoint can be called by anyone.
+	if !wellFormedRefreshToken(refreshToken) {
 		return Login{}, ErrInvalidRefreshToken
 	}
 	hash := hashRefreshToken(refreshToken)
@@ -166,7 +213,10 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, meta Session
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		old, err := q.RotateSession(ctx, hash)
+		old, err := q.RotateSession(ctx, dbgen.RotateSessionParams{
+			RefreshTokenHash: hash,
+			MaxAgeSeconds:    MaxSessionAge.Seconds(),
+		})
 		if err != nil {
 			return err
 		}
@@ -179,7 +229,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, meta Session
 			suspended = true
 			return nil
 		}
-		login, err = s.startSession(ctx, q, user, meta)
+		login, err = s.startSession(ctx, q, user, meta, &old.SignedInAt)
 		return err
 	})
 	switch {
@@ -220,20 +270,26 @@ func (s *Service) rejectRefresh(ctx context.Context, hash string) error {
 	return ErrInvalidRefreshToken
 }
 
-// Logout ends the session that owns refreshToken. Unknown tokens are ignored.
+// Logout ends the session that owns refreshToken. Unknown tokens are ignored,
+// and so are ones already rotated: see DeleteLiveSessionByTokenHash.
 // Access tokens already issued for the session stay valid until they expire
 // (at most AccessTTL); that is the cost of not hitting the database per request.
 func (s *Service) Logout(ctx context.Context, refreshToken string) error {
-	if refreshToken == "" {
+	if !wellFormedRefreshToken(refreshToken) {
 		return nil
 	}
-	if _, err := s.queries.DeleteSessionByTokenHash(ctx, hashRefreshToken(refreshToken)); err != nil {
+	if _, err := s.queries.DeleteLiveSessionByTokenHash(ctx, hashRefreshToken(refreshToken)); err != nil {
 		return fmt.Errorf("auth: logout: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) startSession(ctx context.Context, q *dbgen.Queries, user dbgen.User, meta SessionMeta) (Login, error) {
+// startSession opens a session for user. signedInAt is nil when the person has
+// just entered a code, and the time they last did when a refresh continues
+// their sign-in.
+func (s *Service) startSession(
+	ctx context.Context, q *dbgen.Queries, user dbgen.User, meta SessionMeta, signedInAt *time.Time,
+) (Login, error) {
 	refreshToken, hash, err := newRefreshToken()
 	if err != nil {
 		return Login{}, err
@@ -244,8 +300,9 @@ func (s *Service) startSession(ctx context.Context, q *dbgen.Queries, user dbgen
 		UserID:           user.ID,
 		RefreshTokenHash: hash,
 		ExpiresAt:        expiresAt,
+		SignedInAt:       signedInAt,
 	}
-	if ua := truncate(meta.UserAgent, 255); ua != "" {
+	if ua := clip(meta.UserAgent, 255); ua != "" {
 		params.UserAgent = &ua
 	}
 	if meta.IP.IsValid() {
@@ -269,9 +326,12 @@ func (s *Service) startSession(ctx context.Context, q *dbgen.Queries, user dbgen
 	}, nil
 }
 
-func truncate(s string, limit int) string {
-	if len(s) <= limit {
-		return s
+// clip makes a header value safe to store: valid UTF-8, since Go accepts
+// header bytes that Postgres would refuse as text, and at most limit characters.
+func clip(s string, limit int) string {
+	s = strings.ToValidUTF8(strings.TrimSpace(s), "")
+	if r := []rune(s); len(r) > limit {
+		return string(r[:limit])
 	}
-	return s[:limit]
+	return s
 }

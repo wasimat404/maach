@@ -52,7 +52,7 @@ export function followOrder(orderId: string, afterId: number, onEvent: (event: O
   let finished = false;
 
   const readOnce = async () => {
-    const response = await openStream(`/v1/orders/${orderId}/events?after=${lastId}`, abort.signal);
+    const response = await openStream(`/v1/orders/${encodeURIComponent(orderId)}/events?after=${lastId}`, abort.signal);
     if (!response.ok || !response.body) {
       // 404 and 401 will not get better by asking again; anything else might.
       if (response.status === 404 || response.status === 401) {

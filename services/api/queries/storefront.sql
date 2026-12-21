@@ -39,16 +39,6 @@ SELECT sqlc.embed(i), sqlc.embed(f)
    AND i.deleted_at IS NULL
    AND i.status <> 'hidden';
 
--- name: ListItemsOnSale :many
--- Search: which of these stores have any of these fish to sell right now.
-SELECT sqlc.embed(i), sqlc.embed(f)
-  FROM vendor_items i
-  JOIN fish f ON f.id = i.fish_id
- WHERE i.fish_id = ANY (@fish_ids::uuid[])
-   AND i.vendor_id = ANY (@vendor_ids::uuid[])
-   AND i.status = 'in_stock'
-   AND i.deleted_at IS NULL;
-
 -- name: ListEverythingOnSale :many
 -- Browsing: all that these stores have to sell right now, of one category when
 -- one is given. A fish the catalogue has retired is left out, as it is from

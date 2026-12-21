@@ -3,6 +3,7 @@ package httpx_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ type bindTarget struct {
 func bind(t *testing.T, body string) (*httptest.ResponseRecorder, bindTarget, bool) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	var dst bindTarget
 	ok := httpx.Bind(rec, req, &dst)
@@ -105,6 +107,103 @@ func TestBind(t *testing.T) {
 	}
 }
 
+// A page on another website can make a browser POST to us without asking,
+// but only with one of the three content types a form can have. Bind takes
+// none of them, however well the body parses.
+func TestBindTakesOnlyJSON(t *testing.T) {
+	const body = `{"phone":"+919830012345"}`
+	tests := []struct {
+		contentType string
+		ok          bool
+	}{
+		{"application/json", true},
+		{"application/json; charset=utf-8", true},
+		{"Application/JSON", true},
+		{"", false},
+		{"text/plain", false},
+		{"text/plain;charset=UTF-8", false},
+		{"application/x-www-form-urlencoded", false},
+		{"multipart/form-data; boundary=x", false},
+		{"application/json; charset", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.contentType, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			rec := httptest.NewRecorder()
+			var dst bindTarget
+			ok := httpx.Bind(rec, req, &dst)
+			if ok != tc.ok {
+				t.Fatalf("Bind = %v, want %v (%d %s)", ok, tc.ok, rec.Code, rec.Body)
+			}
+			if !ok {
+				if rec.Code != http.StatusUnsupportedMediaType {
+					t.Fatalf("status = %d, want 415", rec.Code)
+				}
+				if got := decode[httpx.ErrorBody](t, rec); got.Error.Code != "unsupported_media_type" {
+					t.Errorf("error code = %q", got.Error.Code)
+				}
+				if dst.Phone != "" {
+					t.Error("the body was read although it was refused")
+				}
+			}
+		})
+	}
+}
+
+// JSON can spell a NUL; Postgres cannot store one in text. Wherever in the
+// body it hides, it is the caller's mistake and is answered as one.
+func TestBindRefusesNUL(t *testing.T) {
+	type nested struct {
+		Name  string            `json:"name"`
+		Note  *string           `json:"note"`
+		Tags  []string          `json:"tags"`
+		Names map[string]string `json:"names"`
+		Lines []struct {
+			Cut string `json:"cut"`
+		} `json:"lines"`
+	}
+	for name, body := range map[string]string{
+		"a field":          `{"name":"ro\u0000hu"}`,
+		"behind a pointer": `{"note":"\u0000"}`,
+		"in a list":        `{"tags":["fresh","\u0000"]}`,
+		"a map's value":    `{"names":{"en":"a\u0000"}}`,
+		"a map's key":      `{"names":{"e\u0000n":"a"}}`,
+		"a nested object":  `{"lines":[{"cut":"whole"},{"cut":"\u0000"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			var dst nested
+			if httpx.Bind(rec, req, &dst) || rec.Code != http.StatusBadRequest {
+				t.Fatalf("Bind accepted a NUL: %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"রুই","tags":["a"],"names":{"en":"Rohu"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	var dst nested
+	if rec := httptest.NewRecorder(); !httpx.Bind(rec, req, &dst) {
+		t.Fatalf("Bind refused ordinary text: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRateKey(t *testing.T) {
+	for addr, want := range map[string]string{
+		"203.0.113.7":                   "203.0.113.7",
+		"2001:db8:12:34:aaaa:bbbb:cc:1": "2001:db8:12:34::/64",
+		"2001:db8:12:34::":              "2001:db8:12:34::/64",
+		"::1":                           "::/64",
+	} {
+		if got := httpx.RateKey(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("RateKey(%s) = %q, want %q", addr, got, want)
+		}
+	}
+}
+
 func TestClientIP(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -167,6 +266,7 @@ type patchTarget struct {
 func bindPatch(t *testing.T, body string) (*httptest.ResponseRecorder, patchTarget, bool) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	var dst patchTarget
 	ok := httpx.Bind(rec, req, &dst)

@@ -11,15 +11,16 @@ func clearEnv(t *testing.T) {
 	for _, key := range []string{
 		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "DATABASE_READ_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
-		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT",
+		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "OTP_MAX_SENDS_PER_MINUTE",
 	} {
 		t.Setenv(key, "")
 	}
 }
 
 func TestLoad(t *testing.T) {
-	t.Run("defaults apply when only the database is set", func(t *testing.T) {
+	t.Run("defaults apply when only the environment and the database are set", func(t *testing.T) {
 		clearEnv(t)
+		t.Setenv("MAACH_ENV", EnvDevelopment)
 		t.Setenv("DATABASE_URL", "postgres://u:p@localhost/db")
 
 		cfg, err := Load()
@@ -37,6 +38,8 @@ func TestLoad(t *testing.T) {
 			MSG91BaseURL:    "https://control.msg91.com",
 			SMTPAddr:        "localhost:1025",
 			AWSRegion:       "ap-south-1",
+
+			OTPMaxSendsPerMinute: 300,
 		}
 		if cfg != want {
 			t.Fatalf("got  %+v\nwant %+v", cfg, want)
@@ -71,6 +74,32 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
+	// Development switches off things production depends on, so it is never
+	// what a process falls back to when nobody said.
+	t.Run("the environment has no default", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("DATABASE_URL", "postgres://u:p@localhost/db")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MAACH_ENV must be set") {
+			t.Fatalf("err = %v, want MAACH_ENV to be required", err)
+		}
+	})
+
+	t.Run("the ceiling on sign-in codes can be set", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("MAACH_ENV", EnvDevelopment)
+		t.Setenv("DATABASE_URL", "postgres://x")
+		t.Setenv("OTP_MAX_SENDS_PER_MINUTE", "40")
+		if cfg, err := Load(); err != nil || cfg.OTPMaxSendsPerMinute != 40 {
+			t.Fatalf("got %d, %v", cfg.OTPMaxSendsPerMinute, err)
+		}
+		for _, bad := range []string{"0", "-5", "many"} {
+			t.Setenv("OTP_MAX_SENDS_PER_MINUTE", bad)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OTP_MAX_SENDS_PER_MINUTE") {
+				t.Errorf("%q: err = %v", bad, err)
+			}
+		}
+	})
+
 	t.Run("every problem is reported at once", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("MAACH_ENV", "staging")
@@ -95,9 +124,12 @@ func TestValidateServe(t *testing.T) {
 		WebOrigin:          "https://app.maach.example",
 		AuthSecret:         strings.Repeat("k", MinAuthSecretLen),
 		SMSProvider:        SMSProviderMSG91,
+		MSG91BaseURL:       "https://control.msg91.com",
 		MSG91AuthKey:       "key",
 		MSG91OTPTemplateID: "tmpl",
 		KYCBucket:          "maach-kyc",
+
+		trustedProxyHopsSet: true,
 	}
 	if err := valid.ValidateServe(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -112,6 +144,12 @@ func TestValidateServe(t *testing.T) {
 		{"origin must not be empty", func(c *Config) { c.WebOrigin = "" }, "WEB_ORIGIN"},
 		{"origin must not carry a path", func(c *Config) { c.WebOrigin = "https://app.maach.example/app" }, "WEB_ORIGIN"},
 		{"origin must be http(s)", func(c *Config) { c.WebOrigin = "app.maach.example" }, "WEB_ORIGIN"},
+		{"origin must not be a pattern", func(c *Config) { c.WebOrigin = "https://*.maach.example" }, "not a pattern"},
+		{"origin must not be every origin", func(c *Config) { c.WebOrigin = "https://*" }, "not a pattern"},
+		{"origin must not carry credentials", func(c *Config) { c.WebOrigin = "https://user@app.maach.example" }, "WEB_ORIGIN"},
+		{"origin must be https in production", func(c *Config) { c.WebOrigin = "http://app.maach.example" }, "https in production"},
+		{"the proxies in front must be counted in production", func(c *Config) { c.trustedProxyHopsSet = false }, "TRUSTED_PROXY_HOPS"},
+		{"msg91 must be reached over https", func(c *Config) { c.MSG91BaseURL = "http://control.msg91.com" }, "MSG91_BASE_URL"},
 		{"short secret", func(c *Config) { c.AuthSecret = "too-short" }, "AUTH_SECRET"},
 		{"the public development secret is refused in production", func(c *Config) {
 			c.AuthSecret = "dev-only-secret-never-use-outside-local-development"
@@ -139,6 +177,16 @@ func TestValidateServe(t *testing.T) {
 		cfg.Env = EnvDevelopment
 		cfg.SMSProvider = SMSProviderSMTP
 		cfg.MSG91AuthKey, cfg.MSG91OTPTemplateID = "", ""
+		if err := cfg.ValidateServe(); err != nil {
+			t.Fatalf("rejected: %v", err)
+		}
+	})
+
+	t.Run("a developer's machine may use plain http and count no proxies", func(t *testing.T) {
+		cfg := valid
+		cfg.Env = EnvDevelopment
+		cfg.WebOrigin = "http://localhost:3000"
+		cfg.trustedProxyHopsSet = false
 		if err := cfg.ValidateServe(); err != nil {
 			t.Fatalf("rejected: %v", err)
 		}
@@ -190,6 +238,7 @@ func TestWebPushSettings(t *testing.T) {
 
 	t.Run("the server checks them too, and reads them from the environment", func(t *testing.T) {
 		clearEnv(t)
+		t.Setenv("MAACH_ENV", EnvDevelopment)
 		t.Setenv("DATABASE_URL", "postgres://x")
 		t.Setenv("VAPID_PRIVATE_KEY", "k")
 		t.Setenv("VAPID_SUBJECT", "ops@maach.example")

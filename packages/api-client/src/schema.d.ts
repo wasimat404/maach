@@ -49,8 +49,14 @@ export interface paths {
         put?: never;
         /**
          * Send a 6-digit sign-in code by SMS
-         * @description Limited to 5 requests per phone and 20 per client address per hour. The
-         *     response is the same whether or not the number has an account.
+         * @description Limited to 5 requests per phone per hour and 10 per day, and 20 per
+         *     client address per hour. The response is the same whether or not the
+         *     number has an account.
+         *
+         *     The response carries a `challenge`. Keep it and send it back with the
+         *     code: a code can only be verified by whoever asked for it. Asking
+         *     again does not cancel an earlier code; each stays good, under its own
+         *     challenge, until it expires.
          */
         post: operations["requestOtp"];
         delete?: never;
@@ -72,7 +78,8 @@ export interface paths {
          * Exchange a sign-in code for tokens
          * @description Creates the user on first sign-in. `role` sets the role of a new user;
          *     an existing customer who signs in with `role: vendor` becomes a vendor.
-         *     A code allows 3 attempts and works once.
+         *     A code allows 3 attempts and works once, and only together with the
+         *     `challenge` that was returned when it was requested.
          */
         post: operations["verifyOtp"];
         delete?: never;
@@ -203,6 +210,9 @@ export interface paths {
          * Record an uploaded KYC document
          * @description Replaces the store's current document of the same kind, if any, and puts
          *     it back in review. Safe to retry.
+         *
+         *     What is filed is a copy of the upload, taken at this moment. Nothing
+         *     sent to `upload_url` afterwards changes it.
          */
         post: operations["attachDocument"];
         delete?: never;
@@ -708,6 +718,9 @@ export interface paths {
          * Stop being notified on a browser
          * @description Forgets one of the caller's subscriptions. A subscription that is not
          *     there, or is someone else's, is left alone and the answer is the same.
+         *
+         *     The endpoint goes in the body. Whoever knows it can try to send to
+         *     the browser, and a URL is written to logs along its way.
          */
         delete: operations["unsubscribeFromPush"];
         options?: never;
@@ -763,6 +776,16 @@ export interface paths {
          *     again under the same key returns the order that the first one created,
          *     with 200 instead of 201, so a client that lost the response can simply
          *     retry. The same key with a different cart is refused.
+         *
+         *     Send `expected_total_paise`, the total the customer confirmed. If a
+         *     price changed in between and the cart now comes to something else,
+         *     the order is not placed.
+         *
+         *     An order paid in cash holds the store's fish while costing nothing
+         *     until it arrives, so an account may have 3 unfinished orders at a
+         *     time, and is asked to wait a day once 5 of its orders within 24 hours
+         *     were cancelled or declined. A store's owner cannot order from their
+         *     own store.
          */
         post: operations["placeOrder"];
         delete?: never;
@@ -1543,6 +1566,13 @@ export interface components {
         NewOrder: components["schemas"]["Cart"] & {
             payment_method: components["schemas"]["PaymentMethod"];
             customer_note?: string | null;
+            /**
+             * Format: int64
+             * @description The `total_paise` the customer was shown and confirmed. The
+             *     order is refused with `price_changed` if it would now cost
+             *     anything else.
+             */
+            expected_total_paise?: number;
         };
         OrderStore: {
             /** Format: uuid */
@@ -1957,6 +1987,19 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /**
+         * @description `documents_locked`: the store has been approved or suspended. Its
+         *     documents are what that decision was made on and can no longer be
+         *     replaced by its owner.
+         */
+        DocumentsLocked: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The access token is missing, invalid or expired. */
         Unauthorized: {
             headers: {
@@ -2139,6 +2182,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Send this back to `POST /v1/auth/otp/verify` with the code. */
+                        challenge: string;
                         /**
                          * @description Seconds until the code expires.
                          * @example 300
@@ -2149,7 +2194,10 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             422: components["responses"]["ValidationFailed"];
-            /** @description Too many requests for this phone or address. */
+            /**
+             * @description Too many requests for this phone or address, or sign-in codes are
+             *     being requested faster than the installation sends them.
+             */
             429: {
                 headers: {
                     /** @description Seconds until another request is allowed. */
@@ -2182,6 +2230,8 @@ export interface operations {
             content: {
                 "application/json": {
                     phone: components["schemas"]["Phone"];
+                    /** @description The `challenge` from `POST /v1/auth/otp/request`. */
+                    challenge: string;
                     code: string;
                     /**
                      * @default customer
@@ -2194,7 +2244,7 @@ export interface operations {
         responses: {
             200: components["responses"]["Login"];
             400: components["responses"]["BadRequest"];
-            /** @description `invalid_otp` (wrong, expired or used) or `otp_attempts_exceeded` (request a new code). */
+            /** @description `invalid_otp` (wrong, expired, used, or not the code for this challenge) or `otp_attempts_exceeded` (request a new code). */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2372,6 +2422,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StoreNotRegistered"];
+            409: components["responses"]["DocumentsLocked"];
             422: components["responses"]["ValidationFailed"];
             /** @description Too many upload requests for this store (`rate_limited`). */
             429: {
@@ -2416,6 +2467,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StoreNotRegistered"];
+            409: components["responses"]["DocumentsLocked"];
             /**
              * @description `validation_failed`. `fields.key` says whether the key belongs to
              *     another store or kind, nothing has been uploaded to it yet, or the
@@ -3263,15 +3315,19 @@ export interface operations {
     };
     unsubscribeFromPush: {
         parameters: {
-            query: {
-                /** @description The subscription's endpoint URL. */
-                endpoint: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's endpoint URL. */
+                    endpoint: string;
+                };
+            };
+        };
         responses: {
             /** @description The caller is no longer notified there. */
             204: {
@@ -3309,6 +3365,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            /** @description The store is the caller's own (`own_store`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description No approved store with that id (`store_not_found`). */
             404: {
                 headers: {
@@ -3401,6 +3466,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description The store is the caller's own (`own_store`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description No approved store with that id (`store_not_found`). */
             404: {
                 headers: {
@@ -3410,7 +3484,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The store is not taking orders right now (`store_closed`). */
+            /**
+             * @description `store_closed`: the store is not taking orders right now.
+             *     `price_changed`: the total is no longer `expected_total_paise`;
+             *     price the cart again and let the customer confirm.
+             *     `too_many_open_orders`: the caller already has 3 unfinished orders.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3426,6 +3505,19 @@ export interface operations {
              *     payment was asked for) and `idempotency_key_reused`.
              */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description `ordering_paused`: too many of the caller's recent orders were
+             *     cancelled or declined. `rate_limited`: orders are being sent
+             *     faster than a person places them.
+             */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

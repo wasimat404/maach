@@ -106,7 +106,12 @@ func TestReviewsThatAreRefused(t *testing.T) {
 	five := map[string]any{"rating": 5}
 
 	t.Run("an order that has not been delivered", func(t *testing.T) {
+		// These are other people's orders; the customer whose order was
+		// delivered is put back afterwards for the cases below.
+		reviewer, reviewersHome := m.customer, m.home
+		defer func() { m.customer, m.home = reviewer, reviewersHome }()
 		for _, status := range []string{"placed", "accepted", "out_for_delivery"} {
+			m.newcomer()
 			_, res := a.review(m.customer, m.orderIn(status).ID, five)
 			wantCode(t, res, http.StatusConflict, "order_not_delivered")
 		}

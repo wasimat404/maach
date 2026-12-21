@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -186,8 +188,10 @@ func TestReadyzAgainstRealDependencies(t *testing.T) {
 		t.Fatalf("ready: got %d %v", rec.Code, body)
 	}
 
-	// Losing Postgres flips readiness without affecting the Redis check.
+	// Losing Postgres flips readiness without affecting the Redis check, once
+	// the answer just given is too old to be given again.
 	pool.Close()
+	time.Sleep(1100 * time.Millisecond)
 	rec, body = get(t, h, http.MethodGet, "/readyz")
 	checks, _ := body["checks"].(map[string]any)
 	if rec.Code != http.StatusServiceUnavailable || checks["postgres"] != "unavailable" || checks["redis"] != "ok" {
@@ -231,9 +235,10 @@ func TestMigrateCommand(t *testing.T) {
 
 func setBaseEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"MAACH_ENV", "LOG_LEVEL", "REDIS_URL", "WEB_ORIGIN", "AUTH_SECRET", "SMS_PROVIDER", "TRUSTED_PROXY_HOPS"} {
+	for _, key := range []string{"LOG_LEVEL", "REDIS_URL", "WEB_ORIGIN", "AUTH_SECRET", "SMS_PROVIDER", "TRUSTED_PROXY_HOPS"} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("MAACH_ENV", config.EnvDevelopment)
 	t.Setenv("DATABASE_URL", "postgres://unused")
 }
 
@@ -276,30 +281,136 @@ func TestMigrateNeedsOnlyTheDatabase(t *testing.T) {
 	}
 }
 
-// The per-address ceiling belongs on public browsing and nowhere else: it must
-// not sit in front of sign-in, which has its own limits, or of the probes.
-func TestBrowseThrottleCoversThePublicReadEndpoints(t *testing.T) {
-	var throttled []string
-	deps := probeDeps(nil)
-	deps.browseThrottle = func(http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			throttled = append(throttled, r.URL.Path)
-			w.WriteHeader(http.StatusTooManyRequests)
-		})
+// Each ceiling on request rates covers its own routes and no others. The
+// probes are under none: an orchestrator that is told to slow down takes the
+// pod out of service.
+func TestThrottlesCoverTheirRoutes(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		seen []string
+	)
+	recording := func(name string) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen = append(seen, name+" "+r.Method+" "+r.URL.Path)
+				mu.Unlock()
+				next.ServeHTTP(w, r)
+			})
+		}
 	}
-	h := newRouter(deps)
+	a := newApp(t, func(d *routerDeps) {
+		d.throttles = throttles{
+			browse: recording("browse"), signIn: recording("signIn"),
+			account: recording("account"), ordering: recording("ordering"),
+		}
+	})
+	customer := a.signIn(dbtest.RandomPhone(t), "customer")
+	vendor := a.signIn(dbtest.RandomPhone(t), "vendor")
+	admin := a.adminToken()
+	seen = nil
 
-	paths := []string{
-		"/v1/fish", "/v1/cut-types", "/v1/vendors", "/v1/vendors/some-store", "/v1/search",
-		"/healthz", "/readyz", "/v1/vendor/profile", "/v1/me/addresses", "/v1/admin/vendors",
-	}
-	for _, path := range paths {
-		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
-	}
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/auth/otp/request", strings.NewReader("{}")))
+	a.call(http.MethodGet, "/healthz", "", nil)
+	a.call(http.MethodGet, "/readyz", "", nil)
+	a.call(http.MethodPost, "/v1/auth/refresh", "", nil)
+	a.call(http.MethodPost, "/v1/auth/logout", "", nil)
+	a.call(http.MethodGet, "/v1/fish", "", nil)
+	a.call(http.MethodGet, "/v1/search", "", nil)
+	a.call(http.MethodGet, "/v1/me/addresses", customer, nil)
+	a.call(http.MethodPost, "/v1/cart/price", customer, map[string]any{})
+	a.call(http.MethodGet, "/v1/orders", customer, nil)
+	a.call(http.MethodPost, "/v1/orders", customer, map[string]any{})
+	a.call(http.MethodGet, "/v1/vendor/profile", vendor, nil)
+	a.call(http.MethodGet, "/v1/admin/vendors", admin, nil)
+	// A request nobody is signed in for is refused before it is counted
+	// against anybody.
+	a.call(http.MethodGet, "/v1/me/addresses", "", nil)
 
-	want := []string{"/v1/fish", "/v1/cut-types", "/v1/vendors", "/v1/vendors/some-store", "/v1/search"}
-	if strings.Join(throttled, " ") != strings.Join(want, " ") {
-		t.Fatalf("throttled %v\nwant      %v", throttled, want)
+	want := []string{
+		"signIn POST /v1/auth/refresh",
+		"signIn POST /v1/auth/logout",
+		"browse GET /v1/fish",
+		"browse GET /v1/search",
+		"account GET /v1/me/addresses",
+		"account POST /v1/cart/price",
+		"account GET /v1/orders",
+		"account POST /v1/orders",
+		"ordering POST /v1/orders",
+		"account GET /v1/vendor/profile",
+		"account GET /v1/admin/vendors",
+	}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("throttled:\n  %s\nwant:\n  %s", strings.Join(seen, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// The ceilings count a signed-in caller by account, so that two people
+// behind one address do not share an allowance and one person cannot escape
+// theirs by changing address.
+func TestAccountThrottleCountsPerAccount(t *testing.T) {
+	var keys []string
+	a := newApp(t, func(d *routerDeps) {
+		d.throttles.account = httpx.Throttle("account", func(_ context.Context, key string) (bool, time.Duration, error) {
+			keys = append(keys, key)
+			return len(keys) <= 2, time.Minute, nil
+		}, auth.ByUser, zap.NewNop())
+	})
+	first := a.signIn(dbtest.RandomPhone(t), "customer")
+	second := a.signIn(dbtest.RandomPhone(t), "customer")
+
+	a.call(http.MethodGet, "/v1/me/addresses", first, nil)
+	a.call(http.MethodGet, "/v1/me/addresses", second, nil)
+	if len(keys) != 2 || keys[0] == keys[1] || !strings.HasPrefix(keys[0], "account:") {
+		t.Fatalf("counted against %v, want one key per account", keys)
+	}
+	res := a.call(http.MethodGet, "/v1/me/addresses", first, nil)
+	if res.status != http.StatusTooManyRequests || res.errorBody(t).Code != "rate_limited" || res.header.Get("Retry-After") != "60" {
+		t.Fatalf("over the ceiling: %d %s", res.status, res.raw)
+	}
+}
+
+// Every answer carries the headers that keep a browser from misusing it.
+func TestResponsesCarrySecurityHeaders(t *testing.T) {
+	a := newApp(t)
+	token := a.signIn(dbtest.RandomPhone(t), "customer")
+
+	private := a.call(http.MethodGet, "/v1/me/addresses", token, nil)
+	if private.status != http.StatusOK {
+		t.Fatalf("addresses: %d %s", private.status, private.raw)
+	}
+	if got := private.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("a person's own data: Cache-Control = %q, want no-store", got)
+	}
+	public := a.call(http.MethodGet, "/v1/fish", "", nil)
+	if got := public.header.Get("Cache-Control"); !strings.HasPrefix(got, "public") {
+		t.Errorf("the public catalogue: Cache-Control = %q, want it cacheable", got)
+	}
+	for name, res := range map[string]result{"private": private, "public": public, "an error": a.call(http.MethodGet, "/v1/nowhere", "", nil)} {
+		if got := res.header.Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q", name, got)
+		}
+		if got := res.header.Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s: X-Frame-Options = %q", name, got)
+		}
+	}
+}
+
+// Text that Postgres cannot hold is the caller's mistake, on every endpoint
+// that takes a query string, and never reaches a query.
+func TestUnstorableQueryTextIsABadRequest(t *testing.T) {
+	a := newApp(t)
+	token := a.signIn(dbtest.RandomPhone(t), "customer")
+	for _, path := range []string{
+		"/v1/fish?q=ro%00hu", "/v1/search?lat=22.5&lng=88.3&q=%ff%fe", "/v1/vendors/x?a=%00",
+	} {
+		if res := a.call(http.MethodGet, path, "", nil); res.status != http.StatusBadRequest || res.errorBody(t).Code != "invalid_query" {
+			t.Errorf("%s: %d %s", path, res.status, res.raw)
+		}
+	}
+	if res := a.call(http.MethodGet, "/v1/orders?q=%00", token, nil); res.status != http.StatusBadRequest {
+		t.Errorf("order search: %d %s", res.status, res.raw)
+	}
+	if errs := a.logs.FilterLevelExact(zap.ErrorLevel).Len(); errs != 0 {
+		t.Errorf("%d errors were logged for what were bad requests", errs)
 	}
 }

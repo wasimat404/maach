@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -34,6 +35,12 @@ var (
 // OTPStore issues and verifies one-time codes. Only an HMAC of each code is kept
 // in Redis, keyed by a server-side secret, so a Redis dump does not reveal codes
 // and cannot be brute-forced offline without that secret.
+//
+// A code is filed under the phone number and a challenge: a random value handed
+// to whoever asked for the code, and needed again to verify it. Without it,
+// anyone who knows a phone number could spend the three guesses on that
+// number's pending code and so keep its owner from ever signing in. With it,
+// a stranger can only guess at codes they asked for themselves.
 type OTPStore struct {
 	rdb *goredis.Client
 	key []byte
@@ -45,39 +52,67 @@ func NewOTPStore(rdb *goredis.Client, hmacKey []byte, ttl time.Duration) *OTPSto
 	return &OTPStore{rdb: rdb, key: hmacKey, ttl: ttl}
 }
 
-func otpKey(phone string) string { return "otp:" + phone }
+// ChallengeLength is the length of a challenge: 16 random bytes in unpadded
+// URL-safe base64.
+const ChallengeLength = 22
 
-func (s *OTPStore) digest(phone, code string) string {
+func newChallenge() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("auth: generate challenge: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// wellFormedChallenge keeps anything but our own challenges out of a Redis key.
+func wellFormedChallenge(challenge string) bool {
+	if len(challenge) != ChallengeLength {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(challenge)
+	return err == nil
+}
+
+func otpKey(phone, challenge string) string { return "otp:" + phone + ":" + challenge }
+
+func (s *OTPStore) digest(phone, challenge, code string) string {
 	mac := hmac.New(sha256.New, s.key)
-	mac.Write([]byte(phone))
-	mac.Write([]byte{0})
-	mac.Write([]byte(code))
+	for _, part := range []string{phone, challenge, code} {
+		mac.Write([]byte(part))
+		mac.Write([]byte{0})
+	}
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Issue generates a new code for phone, replacing any previous one, and returns
-// it for delivery. The caller must not log it.
-func (s *OTPStore) Issue(ctx context.Context, phone string) (string, error) {
+// Issue generates a new code for phone and returns it for delivery, with the
+// challenge the requester must present alongside it. The caller must not log
+// the code.
+//
+// An earlier code for the same number stays valid until it expires. How many
+// can be pending at once is bounded by how many may be requested.
+func (s *OTPStore) Issue(ctx context.Context, phone string) (code, challenge string, err error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
-		return "", fmt.Errorf("auth: generate otp: %w", err)
+		return "", "", fmt.Errorf("auth: generate otp: %w", err)
 	}
-	code := fmt.Sprintf("%0*d", OTPLength, n.Int64())
+	code = fmt.Sprintf("%0*d", OTPLength, n.Int64())
+	if challenge, err = newChallenge(); err != nil {
+		return "", "", err
+	}
 
-	key := otpKey(phone)
+	key := otpKey(phone, challenge)
 	pipe := s.rdb.TxPipeline()
-	pipe.Del(ctx, key)
-	pipe.HSet(ctx, key, "h", s.digest(phone, code), "a", 0)
+	pipe.HSet(ctx, key, "h", s.digest(phone, challenge, code), "a", 0)
 	pipe.PExpire(ctx, key, s.ttl)
 	if _, err := pipe.Exec(ctx); err != nil {
-		return "", fmt.Errorf("auth: store otp: %w", err)
+		return "", "", fmt.Errorf("auth: store otp: %w", err)
 	}
-	return code, nil
+	return code, challenge, nil
 }
 
-// Discard removes any pending code for phone, used when delivery fails.
-func (s *OTPStore) Discard(ctx context.Context, phone string) error {
-	if err := s.rdb.Del(ctx, otpKey(phone)).Err(); err != nil {
+// Discard removes a pending code, used when its delivery fails.
+func (s *OTPStore) Discard(ctx context.Context, phone, challenge string) error {
+	if err := s.rdb.Del(ctx, otpKey(phone, challenge)).Err(); err != nil {
 		return fmt.Errorf("auth: discard otp: %w", err)
 	}
 	return nil
@@ -99,10 +134,14 @@ end
 return {attempts, digest}
 `)
 
-// Verify checks code for phone. A correct code is consumed and cannot be reused.
-// The third wrong guess burns the code.
-func (s *OTPStore) Verify(ctx context.Context, phone, code string) error {
-	key := otpKey(phone)
+// Verify checks code against the one issued for phone under challenge. A
+// correct code is consumed and cannot be reused. The third wrong guess burns
+// the code. An unknown challenge is indistinguishable from a wrong code.
+func (s *OTPStore) Verify(ctx context.Context, phone, challenge, code string) error {
+	if !wellFormedChallenge(challenge) {
+		return ErrOTPInvalid
+	}
+	key := otpKey(phone, challenge)
 	res, err := attemptScript.Run(ctx, s.rdb, []string{key}, OTPMaxAttempts).Slice()
 	if err != nil {
 		return fmt.Errorf("auth: verify otp: %w", err)
@@ -119,7 +158,7 @@ func (s *OTPStore) Verify(ctx context.Context, phone, code string) error {
 		return ErrOTPAttemptsExceeded
 	}
 
-	if subtle.ConstantTimeCompare([]byte(stored), []byte(s.digest(phone, code))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(stored), []byte(s.digest(phone, challenge, code))) != 1 {
 		if attempts >= OTPMaxAttempts {
 			if err := s.rdb.Del(ctx, key).Err(); err != nil {
 				return fmt.Errorf("auth: burn otp: %w", err)
