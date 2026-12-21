@@ -537,3 +537,24 @@ Rebuilt from the 2x export `09 / My Orders — Multiple Orders`.
 - The order count beside "Recent orders" is shown once the last page is loaded, since the API gives no total.
 - The filter button inside the frame's search box is left out: nothing says what it opens, and the three views already narrow the list.
 - An order's picture is its first fish's, by the same rule as everywhere else (the fish's own photograph where there is one, otherwise one of its kind).
+
+## Fish by water, and arranging what is on sale (2026-12-21)
+
+Asked for: fish grouped the way a market groups them (sea fish, river fish, pond fish), and a listing that can be sorted by price and narrowed to a price range.
+
+**Habitat**
+
+- A fish now has a `habitat` beside its `category`: `pond`, `river`, `estuary` or `sea`. The category says what kind of thing it is (fish, prawn, crab, dried); the habitat says what water it came from. They are separate because they cross: a golda is a pond prawn and a bagda an estuary one.
+- `estuary` includes the brackish bheris, where bhetki, parshe and bagda are raised. It is the customer-facing "sweet water or salt" question's honest third answer.
+- Migration 15 classifies the 45 seeded fish by where each usually comes from for the Kolkata market. This is a judgement, species by species (rohu and katla as pond fish, ilish and pabda as river fish), and several could be argued; the admin's fish form can change any of them, and the client's fish people should read the list once.
+- A fish created without a habitat gets the usual one for its category, so an older client or a hurried editor still produces a complete entry.
+
+**Arranging**
+
+- `GET /v1/search` takes `habitat`, `cut`, `min_price_paise`, `max_price_paise`, `min_rating` and `sort` (`relevance`, `price_asc`, `price_desc`, `rating`, `distance`). Prices are per kilogram, the unit fish is priced in everywhere else.
+- Narrowing and ordering happen in the service after the cache, over the same cached list of what is on sale near the cell. No new cache entries, no new queries: the list for one neighbourhood is a few hundred rows at most.
+- Every order is total: offers that tie on price, rating or distance fall back to the default order, so paging is stable.
+- A cursor carries the order it was issued for and is refused with any other, instead of landing somewhere arbitrary.
+- `rating` is the store's rating, since reviews are of orders and stores. A store with no reviews sorts last and does not pass `min_rating`.
+- There is no "in stock only". What a store has run out of is not in this list to begin with, so the switch in the design's filter sheet would do nothing.
+- The cache key prefix moved from `sf1:` to `sf2:`: a cached fish now has a habitat, and an entry written by the old code does not.
