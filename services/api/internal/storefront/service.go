@@ -33,7 +33,7 @@ const (
 	// keyPrefix versions every cache key. Bump it when the shape of a cached
 	// document changes, so that during a rolling deploy the old and the new
 	// code do not read each other's entries.
-	keyPrefix = "sf1:"
+	keyPrefix = "sf2:"
 
 	// searchFishLimit is how many catalogue matches a search follows up on.
 	// "chingri" matches half a dozen prawns; nothing sensible matches more.
@@ -245,6 +245,96 @@ type Offer struct {
 	// Rank puts the fish in order: how well it matched the query when
 	// searching, its place in the alphabet when browsing. 0 comes first.
 	Rank int
+	// order and lead are set by Arrange when the customer asked for an
+	// arrangement of their own: which one, and the number it sorts by first.
+	order Order
+	lead  float64
+}
+
+// Order is how a customer asked for offers to be arranged.
+type Order string
+
+const (
+	// OrderRelevance is the arrangement Search and Browse return: the best
+	// match (or the alphabet), then open stores and nearer ones.
+	OrderRelevance Order = ""
+	OrderPriceLow  Order = "price_asc"
+	OrderPriceHigh Order = "price_desc"
+	// OrderRating puts the best-rated stores' fish first; a store nobody has
+	// reviewed comes after every store somebody has.
+	OrderRating  Order = "rating"
+	OrderNearest Order = "distance"
+)
+
+// ParseOrder reads the ?sort parameter. "relevance" and nothing at all are
+// the same.
+func ParseOrder(raw string) (Order, bool) {
+	switch order := Order(raw); order {
+	case OrderRelevance, OrderPriceLow, OrderPriceHigh, OrderRating, OrderNearest:
+		return order, true
+	}
+	if raw == "relevance" {
+		return OrderRelevance, true
+	}
+	return "", false
+}
+
+// Narrowing is what a customer asked to be shown only. A zero field narrows
+// nothing.
+type Narrowing struct {
+	// Habitat keeps the fish of one water: pond, river, estuary or sea.
+	Habitat string
+	// Cut keeps the items a store will prepare in this cut.
+	Cut string
+	// MinPricePaise and MaxPricePaise bound the price per kilogram, both
+	// included. A zero maximum is no maximum.
+	MinPricePaise, MaxPricePaise int32
+	// MinRating keeps the items of stores rated at least this; a store with no
+	// reviews has no rating and is left out.
+	MinRating float64
+}
+
+func (n Narrowing) keeps(o Offer) bool {
+	if n.Habitat != "" && o.Item.Fish.Habitat != n.Habitat {
+		return false
+	}
+	if n.Cut != "" && !slices.ContainsFunc(o.Item.Cuts, func(c Cut) bool { return c.Code == n.Cut }) {
+		return false
+	}
+	if o.Item.PricePerKgPaise < n.MinPricePaise || (n.MaxPricePaise > 0 && o.Item.PricePerKgPaise > n.MaxPricePaise) {
+		return false
+	}
+	return n.MinRating == 0 || (o.Shop.RatingAvg != nil && *o.Shop.RatingAvg >= n.MinRating)
+}
+
+// Arrange narrows offers and puts them in the order asked for. Offers that
+// tie on what an order sorts by fall back to the order Search and Browse gave
+// them, so every arrangement is total and can be paged.
+func Arrange(offers []Offer, n Narrowing, order Order) []Offer {
+	kept := make([]Offer, 0, len(offers))
+	for _, o := range offers {
+		if !n.keeps(o) {
+			continue
+		}
+		o.order = order
+		switch order {
+		case OrderPriceLow:
+			o.lead = float64(o.Item.PricePerKgPaise)
+		case OrderPriceHigh:
+			o.lead = -float64(o.Item.PricePerKgPaise)
+		case OrderRating:
+			// Ratings run from 1 to 5, so 1 sorts after the worst of them.
+			o.lead = 1
+			if o.Shop.RatingAvg != nil {
+				o.lead = -*o.Shop.RatingAvg
+			}
+		case OrderNearest:
+			o.lead = o.Shop.DistanceM
+		}
+		kept = append(kept, o)
+	}
+	slices.SortFunc(kept, func(a, b Offer) int { return a.key().compare(b.key()) })
+	return kept
 }
 
 // match is the cached form of a search result, before it is known which
@@ -458,19 +548,29 @@ func (a itemPosition) compare(b itemPosition) int {
 	return cmp.Or(compareBool(a.Unavailable, b.Unavailable), cmp.Compare(a.Name, b.Name), compareID(a.ID, b.ID))
 }
 
-// offerPosition orders search results: best match, then as the nearby list.
+// offerPosition orders offers. With no arrangement asked for: best match, then
+// as the nearby list. With one: by its lead number first (see Arrange), then
+// the same. Order rides along so that a cursor is only honoured for the
+// arrangement it was handed out in.
 type offerPosition struct {
+	Order  Order        `json:"o,omitempty"`
+	Lead   float64      `json:"l,omitempty"`
 	Rank   int          `json:"r"`
 	Shop   shopPosition `json:"s"`
 	ItemID uuid.UUID    `json:"i"`
 }
 
 func (o Offer) key() offerPosition {
-	return offerPosition{Rank: o.Rank, Shop: o.Shop.key(), ItemID: o.Item.ID}
+	return offerPosition{Order: o.order, Lead: o.lead, Rank: o.Rank, Shop: o.Shop.key(), ItemID: o.Item.ID}
 }
 
 func (a offerPosition) compare(b offerPosition) int {
-	return cmp.Or(cmp.Compare(a.Rank, b.Rank), a.Shop.compare(b.Shop), compareID(a.ItemID, b.ItemID))
+	return cmp.Or(
+		cmp.Compare(a.Lead, b.Lead),
+		cmp.Compare(a.Rank, b.Rank),
+		a.Shop.compare(b.Shop),
+		compareID(a.ItemID, b.ItemID),
+	)
 }
 
 func compareBool(a, b bool) int {

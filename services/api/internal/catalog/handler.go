@@ -143,6 +143,7 @@ type createFishBody struct {
 	Names    i18n.Names `json:"names" validate:"required"`
 	Aliases  []string   `json:"aliases"`
 	Category string     `json:"category" validate:"required,oneof=freshwater sea prawn crab dried"`
+	Habitat  string     `json:"habitat" validate:"omitempty,oneof=pond river estuary sea"`
 }
 
 func (h *Handler) createFish(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +167,7 @@ type updateFishBody struct {
 	Names    i18n.Names `json:"names"`
 	Aliases  *[]string  `json:"aliases"`
 	Category *string    `json:"category" validate:"omitempty,oneof=freshwater sea prawn crab dried"`
+	Habitat  *string    `json:"habitat" validate:"omitempty,oneof=pond river estuary sea"`
 	IsActive *bool      `json:"is_active"`
 }
 

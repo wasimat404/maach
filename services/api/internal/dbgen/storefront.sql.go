@@ -96,7 +96,7 @@ func (q *Queries) ListCutsWithNames(ctx context.Context, vendorItemIds []uuid.UU
 }
 
 const listEverythingOnSale = `-- name: ListEverythingOnSale :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = ANY ($1::uuid[])
@@ -157,6 +157,7 @@ func (q *Queries) ListEverythingOnSale(ctx context.Context, arg ListEverythingOn
 			&i.Fish.SearchText,
 			&i.Fish.CreatedAt,
 			&i.Fish.UpdatedAt,
+			&i.Fish.Habitat,
 		); err != nil {
 			return nil, err
 		}
@@ -202,7 +203,7 @@ func (q *Queries) ListHoursForVendors(ctx context.Context, vendorIds []uuid.UUID
 }
 
 const listItemsOnSale = `-- name: ListItemsOnSale :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.fish_id = ANY ($1::uuid[])
@@ -260,6 +261,7 @@ func (q *Queries) ListItemsOnSale(ctx context.Context, arg ListItemsOnSaleParams
 			&i.Fish.SearchText,
 			&i.Fish.CreatedAt,
 			&i.Fish.UpdatedAt,
+			&i.Fish.Habitat,
 		); err != nil {
 			return nil, err
 		}
@@ -272,7 +274,7 @@ func (q *Queries) ListItemsOnSale(ctx context.Context, arg ListItemsOnSaleParams
 }
 
 const listShopItems = `-- name: ListShopItems :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = $1
@@ -326,6 +328,7 @@ func (q *Queries) ListShopItems(ctx context.Context, vendorID uuid.UUID) ([]List
 			&i.Fish.SearchText,
 			&i.Fish.CreatedAt,
 			&i.Fish.UpdatedAt,
+			&i.Fish.Habitat,
 		); err != nil {
 			return nil, err
 		}

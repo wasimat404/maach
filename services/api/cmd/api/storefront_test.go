@@ -923,6 +923,151 @@ func TestBrowse(t *testing.T) {
 	})
 }
 
+// A customer narrows and reorders what is on sale: by water, cut, price and
+// the store's rating, cheapest or dearest first.
+func TestArrangingWhatIsOnSale(t *testing.T) {
+	a := newApp(t)
+	a.now = tuesdayMorning
+	at := at(gariahat)
+
+	priced := func(slug string, paise int) map[string]any {
+		return with(a.listing(slug), map[string]any{"price_per_kg_paise": paise})
+	}
+	alpha, _ := a.openShop("Alpha", gariahat, 3000)
+	a.addItem(alpha, priced("rohu", 32000))
+	a.addItem(alpha, priced("ilish", 180000))
+	a.addItem(alpha, with(priced("tiger-prawn", 95000), map[string]any{"cuts": []map[string]any{{"code": "cleaned"}}}))
+	a.addItem(alpha, priced("koi", 55000))
+	beta, _ := a.openShop("Beta", north(1000), 3000)
+	a.addItem(beta, priced("ilish", 170000))
+	a.addItem(beta, priced("bhetki", 85000))
+	// Only Beta has been reviewed.
+	if _, err := a.pool.Exec(context.Background(), `UPDATE vendors SET rating_avg = 4.6, rating_count = 12 WHERE slug = 'beta'`); err != nil {
+		t.Fatal(err)
+	}
+	a.clearStorefrontCache()
+
+	list := func(extra string) httpx.Page[storefront.OfferResponse] {
+		t.Helper()
+		res := a.call(http.MethodGet, "/v1/search?"+at+extra, "", nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("%q: %d %s", extra, res.status, res.raw)
+		}
+		var page httpx.Page[storefront.OfferResponse]
+		res.into(t, &page)
+		return page
+	}
+
+	t.Run("in the order asked for", func(t *testing.T) {
+		for sort, want := range map[string]string{
+			"":           "bhetki@Beta, ilish@Alpha, ilish@Beta, koi@Alpha, rohu@Alpha, tiger-prawn@Alpha",
+			"relevance":  "bhetki@Beta, ilish@Alpha, ilish@Beta, koi@Alpha, rohu@Alpha, tiger-prawn@Alpha",
+			"price_asc":  "rohu@Alpha, koi@Alpha, bhetki@Beta, tiger-prawn@Alpha, ilish@Beta, ilish@Alpha",
+			"price_desc": "ilish@Alpha, ilish@Beta, tiger-prawn@Alpha, bhetki@Beta, koi@Alpha, rohu@Alpha",
+			// Beta's, the only rated store's, then the rest in the usual order.
+			"rating": "bhetki@Beta, ilish@Beta, ilish@Alpha, koi@Alpha, rohu@Alpha, tiger-prawn@Alpha",
+			// Alpha is on the spot, Beta a kilometre off.
+			"distance": "ilish@Alpha, koi@Alpha, rohu@Alpha, tiger-prawn@Alpha, bhetki@Beta, ilish@Beta",
+		} {
+			if got := offers(list("&sort=" + sort).Items); got != want {
+				t.Errorf("sort=%s:\n   got %q\n  want %q", sort, got, want)
+			}
+		}
+	})
+
+	t.Run("narrowed", func(t *testing.T) {
+		for extra, want := range map[string]string{
+			"&habitat=pond":    "koi@Alpha, rohu@Alpha",
+			"&habitat=river":   "ilish@Alpha, ilish@Beta",
+			"&habitat=estuary": "bhetki@Beta, tiger-prawn@Alpha",
+			"&habitat=sea":     "",
+			"&min_price_paise=85000&max_price_paise=95000":      "bhetki@Beta, tiger-prawn@Alpha",
+			"&max_price_paise=55000":                            "koi@Alpha, rohu@Alpha",
+			"&min_price_paise=170001":                           "ilish@Alpha",
+			"&cut=cleaned":                                      "tiger-prawn@Alpha",
+			"&cut=bengali_cut&habitat=river":                    "ilish@Alpha, ilish@Beta",
+			"&cut=fillet":                                       "",
+			"&min_rating=4.5":                                   "bhetki@Beta, ilish@Beta",
+			"&min_rating=4.7":                                   "",
+			"&category=freshwater&habitat=river&sort=price_asc": "ilish@Beta, ilish@Alpha",
+			"&q=ilish&sort=price_desc&min_rating=4":             "ilish@Beta",
+		} {
+			if got := offers(list(extra).Items); got != want {
+				t.Errorf("%s:\n   got %q\n  want %q", extra, got, want)
+			}
+		}
+	})
+
+	t.Run("every fish says which water it is from", func(t *testing.T) {
+		for _, o := range list("&habitat=estuary").Items {
+			if o.Item.Fish.Habitat != "estuary" {
+				t.Errorf("%s: habitat %q", o.Item.Fish.Slug, o.Item.Fish.Habitat)
+			}
+		}
+	})
+
+	t.Run("an arrangement pages in its own order", func(t *testing.T) {
+		var seen []string
+		cursor := ""
+		for range 6 {
+			page := list("&sort=price_desc&limit=2" + cursor)
+			seen = append(seen, offers(page.Items))
+			if page.NextCursor == nil {
+				break
+			}
+			cursor = "&cursor=" + *page.NextCursor
+		}
+		if got := strings.Join(seen, " | "); got != "ilish@Alpha, ilish@Beta | tiger-prawn@Alpha, bhetki@Beta | koi@Alpha, rohu@Alpha" {
+			t.Fatalf("pages = %q", got)
+		}
+	})
+
+	t.Run("a cursor is only good for the order it came from", func(t *testing.T) {
+		cursor := *list("&sort=price_asc&limit=2").NextCursor
+		for _, other := range []string{"", "&sort=price_desc", "&sort=rating"} {
+			res := a.call(http.MethodGet, "/v1/search?"+at+other+"&limit=2&cursor="+cursor, "", nil)
+			if res.status != http.StatusBadRequest || res.errorBody(t).Code != "invalid_page" {
+				t.Errorf("%q with a price_asc cursor: %d %s", other, res.status, res.raw)
+			}
+		}
+		plain := *list("&limit=2").NextCursor
+		res := a.call(http.MethodGet, "/v1/search?"+at+"&sort=price_asc&limit=2&cursor="+plain, "", nil)
+		if res.status != http.StatusBadRequest || res.errorBody(t).Code != "invalid_page" {
+			t.Errorf("price_asc with a plain cursor: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("what is not a narrowing is refused", func(t *testing.T) {
+		for extra, code := range map[string]string{
+			"&habitat=lake":         "invalid_habitat",
+			"&cut=diced":            "invalid_cut",
+			"&min_price_paise=-1":   "invalid_price",
+			"&max_price_paise=12.5": "invalid_price",
+			"&min_price_paise=90000&max_price_paise=100": "invalid_price",
+			"&max_price_paise=99999999999":               "invalid_price",
+			"&min_rating=0":                              "invalid_rating",
+			"&min_rating=6":                              "invalid_rating",
+			"&min_rating=NaN":                            "invalid_rating",
+			"&sort=cheapest":                             "invalid_sort",
+		} {
+			res := a.call(http.MethodGet, "/v1/search?"+at+extra, "", nil)
+			if res.status != http.StatusBadRequest || res.errorBody(t).Code != code {
+				t.Errorf("%s: %d %s, want 400 %s", extra, res.status, res.raw, code)
+			}
+		}
+	})
+
+	t.Run("narrowing shares the cache with the plain list", func(t *testing.T) {
+		a.clearStorefrontCache()
+		list("")
+		list("&sort=price_asc&habitat=river&min_rating=4")
+		list("&cut=whole&max_price_paise=90000")
+		if keys := a.cacheKeys("*browse:*"); len(keys) != 1 {
+			t.Fatalf("browse cache keys = %v, want the one entry", keys)
+		}
+	})
+}
+
 // Search results are cached for a whole cell too, and must be narrowed to the
 // stores that deliver to the exact point just as the store list is.
 func TestSearchIsExactWithinOneCacheCell(t *testing.T) {
