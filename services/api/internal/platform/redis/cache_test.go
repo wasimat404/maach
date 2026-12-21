@@ -3,6 +3,8 @@ package redis_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -230,6 +232,73 @@ func TestFetchStillAnswersWhenRedisIsDown(t *testing.T) {
 	}
 	if logs.FilterMessage("cache read failed, loading instead").Len() != 1 || logs.FilterMessage("cache write failed").Len() != 1 {
 		t.Fatalf("expected one read warning and one write warning, got %v", logs.All())
+	}
+}
+
+// A storefront key ends in what somebody searched for and the cell they are
+// in. When a cache command fails, the log says what kind of key it was and no
+// more.
+func TestCacheFailuresDoNotLogTheWholeKey(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client, err := redis.Open(ctx, dbtest.RedisURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, logs := observer.New(zap.WarnLevel)
+	cache := redis.NewCache(client, "", zap.New(core))
+	_ = client.Close()
+
+	const key = "sf2:browse:tun9xk:someone's private search"
+	if _, err := redis.Fetch(ctx, cache, key, time.Minute, func(context.Context) (int, error) { return 1, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if logs.Len() == 0 {
+		t.Fatal("nothing was logged")
+	}
+	for _, entry := range logs.All() {
+		line := entry.Message
+		for name, value := range entry.ContextMap() {
+			line += fmt.Sprintf(" %s=%v", name, value)
+		}
+		if strings.Contains(line, "tun9xk") || strings.Contains(line, "private search") {
+			t.Errorf("the log carries the key: %s", line)
+		}
+		if entry.ContextMap()["kind"] != "sf2:browse" {
+			t.Errorf("kind = %v, want sf2:browse", entry.ContextMap()["kind"])
+		}
+	}
+}
+
+// A value the caller does not want kept is returned and not stored, so the
+// next request loads again.
+func TestFetchIfStoresOnlyWhatIsWorthKeeping(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client := dbtest.NewRedis(t)
+	cache := redis.NewCache(client, "", zap.NewNop())
+	found := func(n int) bool { return n > 0 }
+
+	missing, loads := uniqueKey(t), 0
+	for range 3 {
+		got, err := redis.FetchIf(ctx, cache, missing, time.Minute, func(context.Context) (int, error) { loads++; return 0, nil }, found)
+		if err != nil || got != 0 {
+			t.Fatalf("got (%d, %v)", got, err)
+		}
+	}
+	if n, err := client.Exists(ctx, missing).Result(); err != nil || n != 0 || loads != 3 {
+		t.Fatalf("an unwanted value was stored: exists=%d loads=%d (%v)", n, loads, err)
+	}
+
+	present, loads := uniqueKey(t), 0
+	for range 3 {
+		got, err := redis.FetchIf(ctx, cache, present, time.Minute, func(context.Context) (int, error) { loads++; return 7, nil }, found)
+		if err != nil || got != 7 {
+			t.Fatalf("got (%d, %v)", got, err)
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("a wanted value was loaded %d times, want once", loads)
 	}
 }
 

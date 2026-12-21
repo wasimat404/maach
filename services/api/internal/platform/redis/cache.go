@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -48,10 +49,21 @@ const loadTimeout = 6 * time.Second
 // The cache is an optimisation, never a dependency: if Redis cannot be read or
 // written, the failure is logged and the caller still gets a loaded value.
 func Fetch[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, load func(context.Context) (T, error)) (T, error) {
+	return FetchIf(ctx, c, key, ttl, load, func(T) bool { return true })
+}
+
+// FetchIf is Fetch, except that a loaded value is only stored when keep says
+// so. It is for keys an outsider chooses: storing an answer for every key
+// that names nothing would let anyone fill the cache with as many entries as
+// they can think of names.
+func FetchIf[T any](
+	ctx context.Context, c *Cache, key string, ttl time.Duration,
+	load func(context.Context) (T, error), keep func(T) bool,
+) (T, error) {
 	var cached T
 	found, err := c.Get(ctx, key, &cached)
 	if err != nil {
-		c.log.Warn("cache read failed, loading instead", zap.String("key", key), zap.Error(err))
+		c.log.Warn("cache read failed, loading instead", zap.String("kind", kind(key)), zap.Error(err))
 	} else if found {
 		return cached, nil
 	}
@@ -66,8 +78,11 @@ func Fetch[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, 
 		if err != nil {
 			return nil, err
 		}
+		if !keep(loaded) {
+			return loaded, nil
+		}
 		if err := c.Set(loadCtx, key, loaded, ttl); err != nil {
-			c.log.Warn("cache write failed", zap.String("key", key), zap.Error(err))
+			c.log.Warn("cache write failed", zap.String("kind", kind(key)), zap.Error(err))
 		}
 		return loaded, nil
 	})
@@ -78,6 +93,20 @@ func Fetch[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, 
 	return v.(T), nil
 }
 
+// kind is the part of a key that says what sort of thing it holds, which is
+// all of it that may be logged. The rest of a storefront key is what somebody
+// searched for and roughly where they are.
+func kind(key string) string {
+	first := strings.IndexByte(key, ':')
+	if first < 0 {
+		return key
+	}
+	if second := strings.IndexByte(key[first+1:], ':'); second >= 0 {
+		return key[:first+1+second]
+	}
+	return key[:first]
+}
+
 // Get reads the document at key into dst. It reports false, with no error,
 // when the key is absent or has expired.
 func (c *Cache) Get(ctx context.Context, key string, dst any) (bool, error) {
@@ -86,10 +115,10 @@ func (c *Cache) Get(ctx context.Context, key string, dst any) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("cache: get %s: %w", key, err)
+		return false, fmt.Errorf("cache: get %s: %w", kind(key), err)
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return false, fmt.Errorf("cache: decode %s: %w", key, err)
+		return false, fmt.Errorf("cache: decode %s: %w", kind(key), err)
 	}
 	return true, nil
 }
@@ -102,11 +131,11 @@ func (c *Cache) Get(ctx context.Context, key string, dst any) (bool, error) {
 func (c *Cache) Set(ctx context.Context, key string, v any, ttl time.Duration) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("cache: encode %s: %w", key, err)
+		return fmt.Errorf("cache: encode %s: %w", kind(key), err)
 	}
 	ttl -= time.Duration(rand.Int64N(int64(ttl)/10 + 1)) //nolint:gosec // spreading expiries, not keeping a secret
 	if err := c.client.Set(ctx, c.namespace+key, raw, ttl).Err(); err != nil {
-		return fmt.Errorf("cache: set %s: %w", key, err)
+		return fmt.Errorf("cache: set %s: %w", kind(key), err)
 	}
 	return nil
 }

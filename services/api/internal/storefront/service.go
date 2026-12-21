@@ -39,6 +39,11 @@ const (
 	// "chingri" matches half a dozen prawns; nothing sensible matches more.
 	searchFishLimit = 10
 
+	// rememberedQueries is how many searches' meanings one process keeps. A
+	// few hundred cover what people actually type, prefixes included; the
+	// rest is room, and at about half a kilobyte each it is a megabyte.
+	rememberedQueries = 2048
+
 	// maxSlugLength is a little over the longest slug a store name can make.
 	maxSlugLength = 100
 )
@@ -53,13 +58,18 @@ type Service struct {
 	queries *dbgen.Queries
 	catalog *catalog.Service
 	cache   *redis.Cache
-	log     *zap.Logger
+	// meanings remembers which fish recent searches turned out to mean.
+	meanings *meanings
+	log      *zap.Logger
 }
 
 // NewService returns the storefront service. browse is the read-only pool, and
 // cat must be a catalogue service on that same pool.
 func NewService(browse *pgxpool.Pool, cat *catalog.Service, cache *redis.Cache, log *zap.Logger) *Service {
-	return &Service{queries: dbgen.New(browse), catalog: cat, cache: cache, log: log}
+	return &Service{
+		queries: dbgen.New(browse), catalog: cat, cache: cache,
+		meanings: newMeanings(rememberedQueries, cacheTTL, time.Now), log: log,
+	}
 }
 
 // NearbyShop is a store that delivers to the point asked about.
@@ -139,8 +149,10 @@ func (s *Service) hoursByVendor(ctx context.Context, ids []uuid.UUID) (map[uuid.
 	return byVendor, nil
 }
 
-// shopPage is the cached form of a store's page. A slug that names no store is
-// cached too, with Found false, so that asking for it again costs nothing.
+// shopPage is the cached form of a store's page. Found is false for a slug
+// that names no store; such a page is never stored, because there is no end to
+// the slugs that name no store and each would be an entry of somebody else's
+// choosing. Asking for one costs a single lookup on an index.
 type shopPage struct {
 	Found bool   `json:"found"`
 	Shop  Shop   `json:"shop"`
@@ -156,7 +168,7 @@ func (s *Service) Shop(ctx context.Context, slug string) (Shop, []Item, error) {
 		return Shop{}, nil, ErrShopNotFound
 	}
 
-	page, err := redis.Fetch(ctx, s.cache, shopKey(slug), cacheTTL, func(ctx context.Context) (shopPage, error) {
+	page, err := redis.FetchIf(ctx, s.cache, shopKey(slug), cacheTTL, func(ctx context.Context) (shopPage, error) {
 		vendor, err := s.queries.GetApprovedShopBySlug(ctx, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return shopPage{}, nil
@@ -182,7 +194,7 @@ func (s *Service) Shop(ctx context.Context, slug string) (Shop, []Item, error) {
 		}
 		slices.SortFunc(items, func(a, b Item) int { return a.key().compare(b.key()) })
 		return shopPage{Found: true, Shop: newShop(vendor, hours[vendor.ID]), Items: items}, nil
-	})
+	}, func(page shopPage) bool { return page.Found })
 	if err != nil {
 		return Shop{}, nil, err
 	}
@@ -366,21 +378,56 @@ func (s *Service) Search(ctx context.Context, query, category string, at geo.Poi
 		return []Offer{}, nil
 	}
 
-	// Like the store list, matches are cached for the whole cell and narrowed
-	// to the point afterwards.
-	matches, err := redis.Fetch(ctx, s.cache, keyPrefix+"search:"+cell.Hash+":"+query, cacheTTL, func(ctx context.Context) ([]match, error) {
-		return s.matchesNearCell(ctx, query, candidates)
-	})
+	// A search is answered from two things, neither of which is keyed by
+	// what was typed and where together. Which fish the words mean is the
+	// same everywhere, and is remembered in this process, in a memory of
+	// fixed size. What is on sale near here is the entry browsing already
+	// keeps per cell. Keying a shared cache on the typed text instead would
+	// let anybody add an entry to it for every string they could think of.
+	fish, err := s.fishMeant(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	if len(fish) == 0 {
+		return []Offer{}, nil
+	}
+	onSale, err := s.onSaleInCell(ctx, cell, category, candidates)
 	if err != nil {
 		return nil, err
 	}
 
-	// The cache holds a query's matches in every category; a search within
-	// one category is the same entry, narrowed here.
-	if category != "" {
-		matches = slices.DeleteFunc(matches, func(m match) bool { return m.Item.Fish.Category != category })
+	// onSale is shared with every other request reading that entry, so the
+	// matches are picked out into a slice of our own and ranked there.
+	rank := make(map[uuid.UUID]int, len(fish))
+	for i, id := range fish {
+		rank[id] = i
+	}
+	matches := make([]match, 0, len(onSale))
+	for _, m := range onSale {
+		if r, wanted := rank[m.Item.Fish.ID]; wanted {
+			m.Rank = r
+			matches = append(matches, m)
+		}
 	}
 	return offersFrom(matches, shops), nil
+}
+
+// fishMeant returns the catalogue's best matches for a normalised query, best
+// first, as ids.
+func (s *Service) fishMeant(ctx context.Context, query string) ([]uuid.UUID, error) {
+	if ids, known := s.meanings.get(query); known {
+		return ids, nil
+	}
+	found, err := s.catalog.Fish(ctx, catalog.FishFilter{Query: query, Limit: searchFishLimit})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(found))
+	for i, f := range found {
+		ids[i] = f.ID
+	}
+	s.meanings.put(query, ids)
+	return ids, nil
 }
 
 // Browse lists everything on sale at stores that deliver to at, of one
@@ -398,16 +445,24 @@ func (s *Service) Browse(ctx context.Context, category string, at geo.Point, now
 		return []Offer{}, nil
 	}
 
-	// Cached for the whole cell and narrowed to the point afterwards, like
-	// search. Each category has its own entry: one category is a fraction of
-	// everything, and it is what most requests ask for.
-	matches, err := redis.Fetch(ctx, s.cache, keyPrefix+"browse:"+cell.Hash+":"+category, cacheTTL, func(ctx context.Context) ([]match, error) {
-		return s.onSaleNearCell(ctx, category, candidates)
-	})
+	matches, err := s.onSaleInCell(ctx, cell, category, candidates)
 	if err != nil {
 		return nil, err
 	}
 	return offersFrom(matches, shops), nil
+}
+
+// onSaleInCell returns everything on sale at the stores near a cell, of one
+// category when category is not empty. It is cached for the whole cell and
+// narrowed to the point afterwards, by offersFrom. Each category has its own
+// entry: one category is a fraction of everything, and it is what most
+// requests ask for.
+//
+// The result is shared between requests. Callers must not modify it.
+func (s *Service) onSaleInCell(ctx context.Context, cell geo.Cell, category string, candidates []Shop) ([]match, error) {
+	return redis.Fetch(ctx, s.cache, keyPrefix+"browse:"+cell.Hash+":"+category, cacheTTL, func(ctx context.Context) ([]match, error) {
+		return s.onSaleNearCell(ctx, category, candidates)
+	})
 }
 
 // offersFrom keeps the matches sold by one of shops, the stores that deliver
@@ -462,43 +517,6 @@ func (s *Service) onSaleNearCell(ctx context.Context, category string, shops []S
 		rank[f.ID] = i
 	}
 
-	listed := make([]listedItem, len(rows))
-	for i, row := range rows {
-		listed[i] = listedItem{item: row.VendorItem, fish: row.Fish}
-	}
-	items, err := s.withCuts(ctx, listed)
-	if err != nil {
-		return nil, err
-	}
-	matches := make([]match, len(items))
-	for i, item := range items {
-		matches[i] = match{VendorID: rows[i].VendorItem.VendorID, Rank: rank[rows[i].Fish.ID], Item: item}
-	}
-	return matches, nil
-}
-
-func (s *Service) matchesNearCell(ctx context.Context, query string, shops []Shop) ([]match, error) {
-	fish, err := s.catalog.Fish(ctx, catalog.FishFilter{Query: query, Limit: searchFishLimit})
-	if err != nil {
-		return nil, err
-	}
-	if len(fish) == 0 || len(shops) == 0 {
-		return []match{}, nil
-	}
-	rank := make(map[uuid.UUID]int, len(fish))
-	fishIDs := make([]uuid.UUID, len(fish))
-	for i, f := range fish {
-		rank[f.ID], fishIDs[i] = i, f.ID
-	}
-	vendorIDs := make([]uuid.UUID, len(shops))
-	for i, shop := range shops {
-		vendorIDs[i] = shop.ID
-	}
-
-	rows, err := s.queries.ListItemsOnSale(ctx, dbgen.ListItemsOnSaleParams{FishIds: fishIDs, VendorIds: vendorIDs})
-	if err != nil {
-		return nil, fmt.Errorf("storefront: list items on sale: %w", err)
-	}
 	listed := make([]listedItem, len(rows))
 	for i, row := range rows {
 		listed[i] = listedItem{item: row.VendorItem, fish: row.Fish}

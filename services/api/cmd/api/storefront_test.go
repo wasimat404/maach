@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -577,9 +578,10 @@ func TestShopPageExistsOnlyForApprovedStores(t *testing.T) {
 			t.Errorf("%q: %d, want 404", slug, res.status)
 		}
 	}
-	// Only the first of those could be a slug; only it may have cost a lookup.
-	if keys := a.cacheKeys("*shop:*"); len(keys) != 1 || !strings.HasSuffix(keys[0], "shop:no-such-store") {
-		t.Fatalf("cache keys = %v, want only the entry remembering that no-such-store does not exist", keys)
+	// None of them leaves anything behind. There is no end to the names that
+	// name no store, and whoever asks for them chooses what would be stored.
+	if keys := a.cacheKeys("*shop:*"); len(keys) != 0 {
+		t.Fatalf("cache keys = %v, want nothing kept for stores that do not exist", keys)
 	}
 
 	owner := a.signIn(dbtest.RandomPhone(t), "vendor")
@@ -769,13 +771,37 @@ func TestSearch(t *testing.T) {
 		}
 	})
 
-	t.Run("spelling variants share one cache entry", func(t *testing.T) {
+	// What is typed never becomes a key in the shared cache: a search reads
+	// the entry browsing keeps for the place, whatever the words were.
+	t.Run("no search adds an entry of its own to the cache", func(t *testing.T) {
 		a.clearStorefrontCache()
-		for _, q := range []string{"ilish", "ILISH", "  Ilish  "} {
+		queries := []string{"ilish", "ILISH", "  Ilish  ", "rohu", "chingri", "no such fish", "zzzz", "ilis", "hils"}
+		for _, q := range queries {
 			a.search(q, gariahat, "")
 		}
-		if keys := a.cacheKeys("*search:*"); len(keys) != 1 || !strings.HasSuffix(keys[0], ":ilish") {
-			t.Fatalf("search cache keys = %v, want one entry for ilish", keys)
+		if keys := a.cacheKeys("*search:*"); len(keys) != 0 {
+			t.Fatalf("search cache keys = %v, want none", keys)
+		}
+		if keys := a.cacheKeys("*browse:*"); len(keys) != 1 {
+			t.Fatalf("after %d searches in one place the cache holds %v, want the place's one entry", len(queries), keys)
+		}
+	})
+
+	// Requests for one place share one slice of what is on sale there. A
+	// search narrows it for itself and must leave it as it found it.
+	t.Run("searching within a category leaves the shared entry whole", func(t *testing.T) {
+		a.clearStorefrontCache()
+		whole := offers(a.search("ilish", gariahat, "").Items)
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Add(3)
+			go func() { defer wg.Done(); a.search("ilish", gariahat, "&category=sea") }()
+			go func() { defer wg.Done(); a.search("bhetki", gariahat, "&category=sea") }()
+			go func() { defer wg.Done(); a.search("rohu", gariahat, "") }()
+		}
+		wg.Wait()
+		if got := offers(a.search("ilish", gariahat, "").Items); got != whole || whole == "" {
+			t.Fatalf("after narrowed searches, ilish finds %q; before them it found %q", got, whole)
 		}
 	})
 
@@ -1088,8 +1114,8 @@ func TestSearchIsExactWithinOneCacheCell(t *testing.T) {
 	if got := offers(a.search("ilish", far, "").Items); got != "ilish@Wide" {
 		t.Fatalf("%.0f m from a stall that delivers 500 m: got %q, want only Wide", geo.DistanceMeters(gariahat, far), got)
 	}
-	if keys := a.cacheKeys("*search:*"); len(keys) != 1 {
-		t.Fatalf("search cache keys = %v, want the two requests to have shared one entry", keys)
+	if keys := a.cacheKeys("*browse:*"); len(keys) != 1 {
+		t.Fatalf("cache keys = %v, want the two requests to have shared the cell's one entry", keys)
 	}
 }
 
