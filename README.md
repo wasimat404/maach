@@ -10,7 +10,7 @@ app with route groups for customers, vendors and admins.
 
 ## Prerequisites
 
-Go 1.23, Node 22, pnpm, and Docker (or podman with a compose provider). `k6` is
+Go 1.26, Node 22, pnpm, and Docker (or podman with a compose provider). `k6` is
 needed only for `make smoke`; `golangci-lint` v2 and `sqlc` only for `make lint`
 and `make sqlc`.
 
@@ -103,7 +103,7 @@ curl 'localhost:8080/v1/search?q=hilsha&lat=22.5177&lng=88.3653'
 
 The API reads its configuration from the environment. `make` exports local
 defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
-`api seed-demo` need only `DATABASE_URL`.
+`api seed-demo` need only `MAACH_ENV` and `DATABASE_URL`.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
@@ -121,9 +121,10 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 | `S3_ENDPOINT` | no | | S3 endpoint override for LocalStack (`http://localhost:4566`); unset means AWS |
 | `VAPID_PRIVATE_KEY` | no | | This installation's Web Push key, from `api vapid-keys`. Without it there is no push. The API and the worker need the same one |
 | `VAPID_SUBJECT` | with the key | | Whom a push service may contact about what is sent: a `mailto:` address or an `https` URL |
-| `TRUSTED_PROXY_HOPS` | no | `0` | Reverse proxies in front of the API (1 behind an AWS load balancer) |
-| `HTTP_ADDR` | no | `:8080` | Listen address |
-| `MAACH_ENV` | no | `development` | `development` or `production` (JSON logs, Secure cookies) |
+| `TRUSTED_PROXY_HOPS` | in production | `0` | Reverse proxies in front of the API (1 behind an AWS load balancer). Production will not start without it: rate limits count clients by address |
+| `HTTP_ADDR` | no | `:8080` | Listen address (`make dev` uses `127.0.0.1:8080`) |
+| `MAACH_ENV` | yes | | `development` or `production` (JSON logs, Secure cookies, HSTS). No default: a deployment that forgot it must not run as development |
+| `OTP_MAX_SENDS_PER_MINUTE` | no | `300` | The most sign-in codes sent in a minute to all numbers together |
 | `LOG_LEVEL` | no | `info` | zap level |
 
 The web app reads `NEXT_PUBLIC_API_URL` (see `apps/web/.env.example`). It is
