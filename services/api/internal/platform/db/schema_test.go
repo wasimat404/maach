@@ -14,6 +14,7 @@ import (
 const (
 	checkViolation    = "23514"
 	uniqueViolation   = "23505"
+	notNullViolation  = "23502"
 	fkViolation       = "23503"
 	restrictViolation = "23001"
 )
@@ -420,10 +421,11 @@ func TestCatalogueConstraints(t *testing.T) {
 	pool := openMigrated(t)
 	ctx := context.Background()
 
-	insert := func(slug, names, category string) error {
-		_, err := pool.Exec(ctx, `INSERT INTO fish (slug, names, category) VALUES ($1, $2::jsonb, $3)`, slug, names, category)
+	insertFrom := func(slug, names, category string, habitat any) error {
+		_, err := pool.Exec(ctx, `INSERT INTO fish (slug, names, category, habitat) VALUES ($1, $2::jsonb, $3, $4)`, slug, names, category, habitat)
 		return err
 	}
+	insert := func(slug, names, category string) error { return insertFrom(slug, names, category, "sea") }
 	if err := insert("test-fish", `{"en": "Test Fish", "bn": "পরীক্ষা"}`, "sea"); err != nil {
 		t.Fatalf("a valid fish was rejected: %v", err)
 	}
@@ -434,6 +436,8 @@ func TestCatalogueConstraints(t *testing.T) {
 	wantPgError(t, insert("array-names", `["Rohu"]`, "sea"), checkViolation, "names that are not an object")
 	wantPgError(t, insert("null-names", `null`, "sea"), checkViolation, "JSON null names")
 	wantPgError(t, insert("whale", `{"en": "Whale"}`, "mammal"), checkViolation, "unknown category")
+	wantPgError(t, insertFrom("lake-fish", `{"en": "Lake Fish"}`, "freshwater", "lake"), checkViolation, "unknown habitat")
+	wantPgError(t, insertFrom("nowhere-fish", `{"en": "Nowhere Fish"}`, "freshwater", nil), notNullViolation, "no habitat")
 
 	t.Run("search text follows names and aliases", func(t *testing.T) {
 		var text string

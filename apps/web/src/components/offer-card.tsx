@@ -3,7 +3,7 @@
 import * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Check, Plus, Star } from "lucide-react";
+import { BadgeIndianRupee, Check, Plus, Star } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { Button } from "@/components/ui/button";
@@ -164,9 +164,11 @@ function OfferTile({ offer }: { offer: Offer }) {
 
 /**
  * The same fish as a row in Explore's list: a larger picture on the left and
- * room for the shop's rating.
+ * room for the shop's rating and the price per kilogram, which is what the
+ * list is sorted and filtered by. `bestPrice` marks the cheapest of a fish
+ * that more than one shop is selling.
  */
-function OfferRow({ offer }: { offer: Offer }) {
+function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: boolean }) {
   const { item, shop } = offer;
   const pack = starterPack(item);
   const photo = photoFor(item.fish);
@@ -188,9 +190,18 @@ function OfferRow({ offer }: { offer: Offer }) {
           className="size-32 shrink-0 rounded-[14px] object-cover"
         />
         <span className="flex min-w-0 flex-1 flex-col items-start py-0.5">
-          <Tag offer={offer} className="mb-1.5" />
+          {bestPrice ? (
+            <span className="mb-1.5 inline-flex items-center gap-1 rounded-chip bg-success-soft px-2.5 py-1 text-2xs font-heading uppercase tracking-wide text-success">
+              <BadgeIndianRupee className="size-3.5" aria-hidden="true" />
+              Best price
+            </span>
+          ) : (
+            <Tag offer={offer} className="mb-1.5" />
+          )}
           <span className="block w-full truncate text-lg font-heading text-text">{item.names.en}</span>
-          <span className="mt-0.5 block w-full truncate text-xs text-text-secondary">{packLabel(pack)}</span>
+          <span className="tabular mt-0.5 block w-full truncate text-xs text-text-secondary">
+            {packLabel(pack)} · {rupees(item.price_per_kg_paise)}/kg
+          </span>
           <span className="mt-1.5 flex w-full items-center gap-1.5 text-xs text-text-secondary">
             {shop.rating_avg !== null && shop.rating_count > 0 ? (
               <>

@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-import { CATEGORIES, CATEGORY_LABEL, type Category } from "./categories";
+import { CATEGORIES, CATEGORY_LABEL, HABITAT_LABEL, type Category } from "./categories";
 import { FishForm } from "./fish-form";
 
 type Fish = Schemas["AdminFish"];
@@ -210,7 +210,10 @@ function FishCatalogue() {
                     ) : null}
                   </div>
                 </TableCell>
-                <TableCell>{CATEGORY_LABEL[f.category]}</TableCell>
+                <TableCell>
+                  {CATEGORY_LABEL[f.category]}
+                  <span className="block text-sm text-text-secondary">{HABITAT_LABEL[f.habitat]}</span>
+                </TableCell>
                 <TableCell className="max-w-72 text-text-secondary">
                   {f.aliases.length > 0 ? f.aliases.join(", ") : "—"}
                 </TableCell>

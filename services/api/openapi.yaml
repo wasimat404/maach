@@ -735,6 +735,9 @@ paths:
                 names: { $ref: "#/components/schemas/Names" }
                 aliases: { $ref: "#/components/schemas/Aliases" }
                 category: { $ref: "#/components/schemas/FishCategory" }
+                habitat:
+                  allOf: [{ $ref: "#/components/schemas/FishHabitat" }]
+                  description: Left out, the fish gets the usual habitat for its category.
       responses:
         "201": { $ref: "#/components/responses/AdminFish" }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -767,6 +770,7 @@ paths:
                 names: { $ref: "#/components/schemas/Names" }
                 aliases: { $ref: "#/components/schemas/Aliases" }
                 category: { $ref: "#/components/schemas/FishCategory" }
+                habitat: { $ref: "#/components/schemas/FishHabitat" }
                 is_active: { type: boolean }
       responses:
         "200": { $ref: "#/components/responses/AdminFish" }
@@ -890,6 +894,36 @@ paths:
           in: query
           description: Only fish of this category.
           schema: { $ref: "#/components/schemas/FishCategory" }
+        - name: habitat
+          in: query
+          description: Only fish of this water.
+          schema: { $ref: "#/components/schemas/FishHabitat" }
+        - name: cut
+          in: query
+          description: Only items the store will prepare in this cut.
+          schema: { $ref: "#/components/schemas/CutCode" }
+        - name: min_price_paise
+          in: query
+          description: Only items at this price per kilogram or more.
+          schema: { type: integer, minimum: 0, maximum: 10000000 }
+        - name: max_price_paise
+          in: query
+          description: Only items at this price per kilogram or less. Zero is no maximum.
+          schema: { type: integer, minimum: 0, maximum: 10000000 }
+        - name: min_rating
+          in: query
+          description: Only items from stores rated at least this. A store nobody has reviewed is left out.
+          schema: { type: number, minimum: 1, maximum: 5 }
+        - name: sort
+          in: query
+          description: |
+            How the results are ordered. `relevance`, the default, is the order
+            described above. `price_asc` and `price_desc` are by price per
+            kilogram. `rating` puts the best-rated stores' fish first and
+            stores without reviews last. `distance` is nearest store first.
+            Ties fall back to the default order. A `cursor` is only good for
+            the `sort` it was handed out with.
+          schema: { type: string, enum: [relevance, price_asc, price_desc, rating, distance], default: relevance }
         - $ref: "#/components/parameters/Lat"
         - $ref: "#/components/parameters/Lng"
         - $ref: "#/components/parameters/Limit"
@@ -913,9 +947,10 @@ paths:
         "400":
           description: |
             `lat` or `lng` is missing or malformed (`invalid_location`), `q` is
-            sent but shorter than 2 characters (`query_too_short`), `category`
-            is not a category (`invalid_category`), or `limit` or `cursor` is
-            invalid (`invalid_page`).
+            sent but shorter than 2 characters (`query_too_short`), one of the
+            narrowing parameters is not what it should be (`invalid_category`,
+            `invalid_habitat`, `invalid_cut`, `invalid_price`, `invalid_rating`,
+            `invalid_sort`), or `limit` or `cursor` is invalid (`invalid_page`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2080,14 +2115,23 @@ components:
       type: string
       enum: [freshwater, sea, prawn, crab, dried]
 
+    FishHabitat:
+      type: string
+      description: |
+        The water a fish comes from, which is how a market sorts its counter.
+        Independent of the category: a prawn has a habitat too. `estuary`
+        covers the brackish bheris as well.
+      enum: [pond, river, estuary, sea]
+
     Fish:
       type: object
-      required: [id, slug, names, category]
+      required: [id, slug, names, category, habitat]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
         names: { $ref: "#/components/schemas/Names" }
         category: { $ref: "#/components/schemas/FishCategory" }
+        habitat: { $ref: "#/components/schemas/FishHabitat" }
 
     AdminFish:
       allOf:

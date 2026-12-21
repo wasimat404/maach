@@ -548,3 +548,50 @@ The approved design is light only. A dark theme was asked for alongside it, with
 - The choice is kept in this browser (`maach.theme`), not on the account: a phone and a laptop can differ, and it has to apply before sign-in. "System" stores nothing.
 - An inline script, first in the body, sets the theme before anything is painted, so there is no white flash. `ThemeKeeper` then keeps a "system" choice following the device while the app is open, and picks up a choice made in another tab.
 - The control is "Appearance" on the account screen. Someone not signed in gets their device's setting, which is "System".
+
+## Fish by water, and arranging what is on sale (2026-12-21)
+
+Asked for: fish grouped the way a market groups them (sea fish, river fish, pond fish), and a listing that can be sorted by price and narrowed to a price range.
+
+**Habitat**
+
+- A fish now has a `habitat` beside its `category`: `pond`, `river`, `estuary` or `sea`. The category says what kind of thing it is (fish, prawn, crab, dried); the habitat says what water it came from. They are separate because they cross: a golda is a pond prawn and a bagda an estuary one.
+- `estuary` includes the brackish bheris, where bhetki, parshe and bagda are raised. It is the customer-facing "sweet water or salt" question's honest third answer.
+- Migration 15 classifies the 45 seeded fish by where each usually comes from for the Kolkata market. This is a judgement, species by species (rohu and katla as pond fish, ilish and pabda as river fish), and several could be argued; the admin's fish form can change any of them, and the client's fish people should read the list once.
+- A fish created without a habitat gets the usual one for its category, so an older client or a hurried editor still produces a complete entry.
+
+**Arranging**
+
+- `GET /v1/search` takes `habitat`, `cut`, `min_price_paise`, `max_price_paise`, `min_rating` and `sort` (`relevance`, `price_asc`, `price_desc`, `rating`, `distance`). Prices are per kilogram, the unit fish is priced in everywhere else.
+- Narrowing and ordering happen in the service after the cache, over the same cached list of what is on sale near the cell. No new cache entries, no new queries: the list for one neighbourhood is a few hundred rows at most.
+- Every order is total: offers that tie on price, rating or distance fall back to the default order, so paging is stable.
+- A cursor carries the order it was issued for and is refused with any other, instead of landing somewhere arbitrary.
+- `rating` is the store's rating, since reviews are of orders and stores. A store with no reviews sorts last and does not pass `min_rating`.
+- There is no "in stock only". What a store has run out of is not in this list to begin with, so the switch in the design's filter sheet would do nothing.
+- The cache key prefix moved from `sf1:` to `sf2:`: a cached fish now has a habitat, and an entry written by the old code does not.
+
+## Fish by water on Home, and Explore's filters (2026-12-21)
+
+Built on the habitat and the arranging parameters of the section above.
+
+**Home**
+
+- "Shop by category" is seven groups in one sideways-scrolling row: the four waters (pond, river, estuary, sea) and the three things on the counter that are not plain fish (prawns, crab, dry fish). A water links to Explore by `habitat`, the others by `kind`.
+- Under "Fresh picks", the counter is laid out water by water: a row of fish for each, with "See all". A water nobody nearby is selling from has no row.
+- One request feeds the picks and every row: the first hundred offers near the customer, grouped in the browser. Asking once per row would be five requests for the same cached list.
+- Each row and the picks show a fish once, from the nearest open shop that has it.
+
+**Explore**
+
+- The chip row under the search box is the waters. The design's row mixed waters with "Dry Fish"; kinds moved into the sheet so that a water and a kind can be combined (pond prawns).
+- The filter sheet is the design's, with what the API can answer: water, kind, price per kilogram, the shop's rating, cut and sort. Choices are made on a draft and applied with the button, which says how many fish they leave (up to "100+", one page of the API).
+- The design's "Available in stock only" switch is left out: nothing sold out is listed.
+- The price slider is two native range inputs over one track, so keyboard, touch and screen readers work as for any slider. Its ends, ₹100 and ₹3,000 a kilogram, mean "no limit this side"; the top reads "and above".
+- Everything chosen is in the address bar (`habitat`, `kind`, `cut`, `min`, `max`, `rating`, `sort`, `q`). A value that is not one of the choices is ignored, so a stale link shows more, never an error.
+- What is narrowing the list is shown as chips that can be taken off one by one, with "Clear all". Clearing keeps the sort: it is an order, not a filter.
+- A row shows the price per kilogram beside the pack, since that is what the list is sorted and filtered by.
+- "Best price" marks the cheapest of a fish that more than one shop sells, and only once every page is loaded: with part of the list in hand, the cheapest seen is not known to be the cheapest.
+
+**Admin**
+
+- The fish form has "Where it comes from", and the catalogue table shows it under the category.

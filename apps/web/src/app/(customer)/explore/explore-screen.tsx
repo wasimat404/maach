@@ -3,33 +3,54 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, Search } from "lucide-react";
+import { ChevronLeft, Search, SlidersHorizontal, X } from "lucide-react";
+import type { Schemas } from "@maach/api-client";
 
+import { FilterSheet } from "@/components/filter-sheet";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { OfferRow } from "@/components/offer-card";
 import { PlaceBar } from "@/components/place-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { arrangementFrom, narrowings, NOTHING, SORTS, toOfferFilter, toParams, type Arrangement } from "@/lib/arrangement";
 import { stagger } from "@/lib/motion";
 import type { Place } from "@/lib/place";
 import { MIN_QUERY_LENGTH, useOffers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
 import { cn } from "@/lib/utils";
-import { CATEGORIES, type Category } from "@/photos";
+import { WATERS } from "@/photos";
+
+type Offer = Schemas["Offer"];
 
 // Long enough that typing "ilish" is one request, short enough to feel live.
 const SEARCH_DELAY_MS = 250;
 
-/** The category named in the address bar, if it is one. */
-function categoryFrom(raw: string | null): Category | undefined {
-  return CATEGORIES.find((category) => category.value === raw)?.value;
+/**
+ * The items that are the cheapest per kilogram of a fish more than one shop
+ * sells. A price that only one shop asks is not a "best" anything.
+ */
+function cheapest(offers: Offer[]): Set<string> {
+  const byFish = new Map<string, Offer[]>();
+  for (const offer of offers) {
+    byFish.set(offer.item.fish.id, [...(byFish.get(offer.item.fish.id) ?? []), offer]);
+  }
+  const best = new Set<string>();
+  for (const selling of byFish.values()) {
+    const lowest = Math.min(...selling.map((offer) => offer.item.price_per_kg_paise));
+    const atLowest = selling.filter((offer) => offer.item.price_per_kg_paise === lowest);
+    if (selling.length > 1 && atLowest.length === 1) {
+      best.add(atLowest[0]!.item.id);
+    }
+  }
+  return best;
 }
 
 /**
- * Explore, laid out as the approved design: a search field, the kinds of fish
- * as chips, and what is on sale as a list. The kind and the search live in the
- * address bar, so a link from the home screen's categories opens on that kind
- * and going back returns to what was being looked at.
+ * Explore, laid out as the approved design: a search field, the waters as
+ * chips, and what is on sale as a list, with the design's filter sheet behind
+ * the button beside the count. Everything chosen lives in the address bar, so
+ * a link from the home screen opens on that water and going back returns to
+ * what was being looked at.
  */
 function ExploreScreen() {
   const place = usePlace();
@@ -65,38 +86,39 @@ function ExploreScreen() {
 function Catalogue({ place }: { place: Place }) {
   const router = useRouter();
   const params = useSearchParams();
-  const category = categoryFrom(params.get("category"));
+  // The address bar is the one record of what is chosen; this reads it.
+  const arrangement = React.useMemo(() => arrangementFrom(params), [params]);
+  const [filtering, setFiltering] = React.useState(false);
 
   // The box shows every keystroke; the list follows a moment behind.
   const [typed, setTyped] = React.useState(params.get("q") ?? "");
-  const [query, setQuery] = React.useState(typed);
+  const [query, setQuery] = React.useState(typed.trim());
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(typed.trim()), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [typed]);
+  const searching = [...query].length >= MIN_QUERY_LENGTH;
 
-  // Keeps the address bar in step with what is on screen, without adding a
-  // history entry for every chip pressed or letter typed.
+  // Puts a choice in the address bar without adding a history entry for every
+  // chip pressed or letter typed.
   const show = React.useCallback(
-    (next: { category?: Category; q: string }) => {
-      const search = new URLSearchParams();
-      if (next.category) {
-        search.set("category", next.category);
-      }
-      if ([...next.q].length >= MIN_QUERY_LENGTH) {
-        search.set("q", next.q);
-      }
-      const suffix = search.toString();
+    (next: Arrangement, q: string) => {
+      const suffix = toParams(next, [...q].length >= MIN_QUERY_LENGTH ? q : "").toString();
       router.replace(suffix ? `/explore?${suffix}` : "/explore", { scroll: false });
     },
     [router],
   );
   React.useEffect(() => {
-    show({ category, q: query });
-  }, [show, category, query]);
+    show(arrangement, query);
+  }, [show, arrangement, query]);
 
-  const { state, retry, more } = useOffers(place, { query, category });
-  const searching = [...query].length >= MIN_QUERY_LENGTH;
+  const filter = React.useMemo(() => toOfferFilter(arrangement, query), [arrangement, query]);
+  const { state, retry, more } = useOffers(place, filter);
+
+  const chips = narrowings(arrangement);
+  const sort = SORTS.find((option) => option.value === arrangement.sort) ?? SORTS[0]!;
+  // Only once every page is in can a price be called the best of its fish.
+  const best = state.status === "ready" && !state.nextCursor ? cheapest(state.offers) : new Set<string>();
 
   return (
     <>
@@ -122,26 +144,26 @@ function Catalogue({ place }: { place: Place }) {
         <PlaceBar place={place} />
       </div>
 
-      <section aria-labelledby="kinds-heading" className="mt-6">
-        <h2 id="kinds-heading" className="text-lg text-text">
+      <section aria-labelledby="waters-heading" className="mt-6">
+        <h2 id="waters-heading" className="text-lg text-text">
           Shop categories
         </h2>
         {/* The row scrolls sideways on a narrow phone; the gutter is bled so chips reach the edge. */}
         <div
           role="radiogroup"
-          aria-labelledby="kinds-heading"
+          aria-labelledby="waters-heading"
           className="-mx-gutter mt-3 flex gap-2 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {[{ value: undefined, label: "All fish" }, ...CATEGORIES].map((kind) => {
-            const selected = kind.value === category;
+          {[{ value: undefined, label: "All fish" }, ...WATERS].map((water) => {
+            const selected = water.value === arrangement.habitat;
             return (
               <button
-                key={kind.label}
+                key={water.label}
                 type="button"
                 role="radio"
                 aria-checked={selected}
                 data-ripple=""
-                onClick={() => show({ category: kind.value, q: query })}
+                onClick={() => show({ ...arrangement, habitat: water.value }, query)}
                 className={cn(
                   "relative h-10 shrink-0 rounded-card border px-4 text-sm transition-[transform,background-color,border-color,color] duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                   selected
@@ -149,21 +171,67 @@ function Catalogue({ place }: { place: Place }) {
                     : "border-border bg-surface font-medium text-text hover:border-primary/40",
                 )}
               >
-                {kind.label}
+                {water.label}
               </button>
             );
           })}
         </div>
       </section>
 
+      {chips.length > 0 ? (
+        <section aria-labelledby="active-heading" className="mt-5 animate-fade">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 id="active-heading" className="text-sm text-text-secondary">
+              Active filters
+            </h2>
+            <button
+              type="button"
+              onClick={() => show({ ...NOTHING, sort: arrangement.sort }, query)}
+              className="rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Clear all
+            </button>
+          </div>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {chips.map((chip) => (
+              <li key={chip.label}>
+                <button
+                  type="button"
+                  data-ripple=""
+                  aria-label={`Remove ${chip.label}`}
+                  onClick={() => show(chip.without, query)}
+                  className="tabular relative inline-flex h-8 animate-pop items-center gap-2 rounded-button bg-primary-soft pl-3 pr-2 text-xs font-heading text-primary transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {chip.label}
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <section aria-labelledby="choices-heading" className="mt-6">
-        <h2 id="choices-heading" className="text-lg text-text" aria-live="polite">
-          {state.status === "ready"
-            ? // The API pages its answer and gives no total, so a count is only
-              // exact once the last page is in.
-              `${state.offers.length}${state.nextCursor ? "+" : ""} fresh ${state.offers.length === 1 ? "choice" : "choices"}`
-            : "Fresh choices"}
-        </h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="choices-heading" className="text-lg text-text" aria-live="polite">
+            {state.status === "ready"
+              ? // The API pages its answer and gives no total, so a count is only
+                // exact once the last page is in.
+                `${state.offers.length}${state.nextCursor ? "+" : ""} fresh ${state.offers.length === 1 ? "choice" : "choices"}`
+              : "Fresh choices"}
+          </h2>
+          <button
+            type="button"
+            data-ripple=""
+            onClick={() => setFiltering(true)}
+            className="relative inline-flex h-10 shrink-0 items-center gap-2 rounded-card bg-primary-soft px-4 text-sm font-heading text-primary transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <SlidersHorizontal className="size-4" aria-hidden="true" />
+            {/* Says the order in force, as the design's does, once one is chosen. */}
+            {arrangement.sort === "relevance" ? "Filter" : sort.short}
+            <span className="sr-only">: open filters and sorting</span>
+          </button>
+        </div>
 
         <div className="mt-4">
           {state.status === "loading" ? <ListSkeleton label="Finding what is on sale…" /> : null}
@@ -186,11 +254,18 @@ function Catalogue({ place }: { place: Place }) {
           ) : null}
 
           {state.status === "ready" && state.offers.length === 0 ? (
-            <p className="text-sm text-text-secondary">
-              {searching
-                ? `No shop delivering to ${place.label} has “${query}” today.`
-                : `No shop delivering to ${place.label} has any of these today.`}
-            </p>
+            <div>
+              <p className="text-sm text-text-secondary">
+                {searching
+                  ? `No shop delivering to ${place.label} has “${query}” today.`
+                  : `No shop delivering to ${place.label} has any of these today.`}
+              </p>
+              {chips.length > 0 ? (
+                <Button variant="secondary" className="mt-4" onClick={() => show({ ...NOTHING, sort: arrangement.sort }, query)}>
+                  Clear the filters
+                </Button>
+              ) : null}
+            </div>
           ) : null}
 
           {state.status === "ready" && state.offers.length > 0 ? (
@@ -198,7 +273,7 @@ function Catalogue({ place }: { place: Place }) {
               <ul className="grid grid-cols-1 gap-3">
                 {state.offers.map((offer, index) => (
                   <li key={offer.item.id} className="animate-rise" style={stagger(index)}>
-                    <OfferRow offer={offer} />
+                    <OfferRow offer={offer} bestPrice={best.has(offer.item.id)} />
                   </li>
                 ))}
               </ul>
@@ -211,6 +286,15 @@ function Catalogue({ place }: { place: Place }) {
           ) : null}
         </div>
       </section>
+
+      <FilterSheet
+        open={filtering}
+        onOpenChange={setFiltering}
+        place={place}
+        query={searching ? query : ""}
+        arrangement={arrangement}
+        onApply={(next) => show(next, query)}
+      />
     </>
   );
 }

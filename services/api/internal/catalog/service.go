@@ -156,6 +156,9 @@ type NewFish struct {
 	Names    i18n.Names
 	Aliases  []string
 	Category string
+	// Habitat is optional; a fish created without one gets the usual habitat
+	// for its category.
+	Habitat string
 }
 
 // Create adds a catalogue entry.
@@ -176,8 +179,13 @@ func (s *Service) Create(ctx context.Context, in NewFish) (dbgen.Fish, error) {
 		return dbgen.Fish{}, ErrSlugRequired
 	}
 
+	habitat := in.Habitat
+	if habitat == "" {
+		habitat = usualHabitat(in.Category)
+	}
+
 	fish, err := s.queries.CreateFish(ctx, dbgen.CreateFishParams{
-		Slug: slug, Names: names, Aliases: aliases, Category: in.Category,
+		Slug: slug, Names: names, Aliases: aliases, Category: in.Category, Habitat: habitat,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "fish_slug_key" {
@@ -194,12 +202,13 @@ type FishPatch struct {
 	Names    i18n.Names
 	Aliases  *[]string
 	Category *string
+	Habitat  *string
 	IsActive *bool
 }
 
 // Update applies a patch to a catalogue entry.
 func (s *Service) Update(ctx context.Context, id uuid.UUID, patch FishPatch) (dbgen.Fish, error) {
-	params := dbgen.UpdateFishParams{ID: id, Category: patch.Category, IsActive: patch.IsActive}
+	params := dbgen.UpdateFishParams{ID: id, Category: patch.Category, Habitat: patch.Habitat, IsActive: patch.IsActive}
 	if patch.Names != nil {
 		names, err := patch.Names.Normalise()
 		if err != nil {

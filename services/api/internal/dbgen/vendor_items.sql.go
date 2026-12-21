@@ -81,7 +81,7 @@ func (q *Queries) CreateVendorItem(ctx context.Context, arg CreateVendorItemPara
 }
 
 const getVendorItem = `-- name: GetVendorItem :one
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = $1
@@ -131,6 +131,7 @@ func (q *Queries) GetVendorItem(ctx context.Context, arg GetVendorItemParams) (G
 		&i.Fish.SearchText,
 		&i.Fish.CreatedAt,
 		&i.Fish.UpdatedAt,
+		&i.Fish.Habitat,
 	)
 	return i, err
 }
@@ -240,7 +241,7 @@ func (q *Queries) ListLowStockItems(ctx context.Context, arg ListLowStockItemsPa
 }
 
 const listVendorItems = `-- name: ListVendorItems :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = $1
@@ -310,6 +311,7 @@ func (q *Queries) ListVendorItems(ctx context.Context, arg ListVendorItemsParams
 			&i.Fish.SearchText,
 			&i.Fish.CreatedAt,
 			&i.Fish.UpdatedAt,
+			&i.Fish.Habitat,
 		); err != nil {
 			return nil, err
 		}

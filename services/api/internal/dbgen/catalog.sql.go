@@ -13,9 +13,9 @@ import (
 )
 
 const createFish = `-- name: CreateFish :one
-INSERT INTO fish (slug, names, aliases, category)
-VALUES ($1, $2, $3, $4)
-RETURNING id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at
+INSERT INTO fish (slug, names, aliases, category, habitat)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at, habitat
 `
 
 type CreateFishParams struct {
@@ -23,6 +23,7 @@ type CreateFishParams struct {
 	Names    i18n.Names
 	Aliases  []string
 	Category string
+	Habitat  string
 }
 
 func (q *Queries) CreateFish(ctx context.Context, arg CreateFishParams) (Fish, error) {
@@ -31,6 +32,7 @@ func (q *Queries) CreateFish(ctx context.Context, arg CreateFishParams) (Fish, e
 		arg.Names,
 		arg.Aliases,
 		arg.Category,
+		arg.Habitat,
 	)
 	var i Fish
 	err := row.Scan(
@@ -44,12 +46,13 @@ func (q *Queries) CreateFish(ctx context.Context, arg CreateFishParams) (Fish, e
 		&i.SearchText,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Habitat,
 	)
 	return i, err
 }
 
 const getFish = `-- name: GetFish :one
-SELECT id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at FROM fish WHERE id = $1
+SELECT id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at, habitat FROM fish WHERE id = $1
 `
 
 func (q *Queries) GetFish(ctx context.Context, id uuid.UUID) (Fish, error) {
@@ -66,6 +69,7 @@ func (q *Queries) GetFish(ctx context.Context, id uuid.UUID) (Fish, error) {
 		&i.SearchText,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Habitat,
 	)
 	return i, err
 }
@@ -101,7 +105,7 @@ func (q *Queries) ListCutTypes(ctx context.Context) ([]CutType, error) {
 }
 
 const listFish = `-- name: ListFish :many
-SELECT id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at
+SELECT id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at, habitat
   FROM fish
  WHERE ($1::boolean OR is_active)
    AND ($2::text IS NULL OR category = $2::text)
@@ -143,6 +147,7 @@ func (q *Queries) ListFish(ctx context.Context, arg ListFishParams) ([]Fish, err
 			&i.SearchText,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Habitat,
 		); err != nil {
 			return nil, err
 		}
@@ -155,7 +160,7 @@ func (q *Queries) ListFish(ctx context.Context, arg ListFishParams) ([]Fish, err
 }
 
 const searchFish = `-- name: SearchFish :many
-SELECT id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at
+SELECT id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at, habitat
   FROM fish
  WHERE ($1::boolean OR is_active)
    AND ($2::text IS NULL OR category = $2::text)
@@ -228,6 +233,7 @@ func (q *Queries) SearchFish(ctx context.Context, arg SearchFishParams) ([]Fish,
 			&i.SearchText,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Habitat,
 		); err != nil {
 			return nil, err
 		}
@@ -244,15 +250,17 @@ UPDATE fish
    SET names     = coalesce($1, names),
        aliases   = coalesce($2::text[], aliases),
        category  = coalesce($3, category),
-       is_active = coalesce($4, is_active)
- WHERE id = $5
-RETURNING id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at
+       habitat   = coalesce($4, habitat),
+       is_active = coalesce($5, is_active)
+ WHERE id = $6
+RETURNING id, slug, names, aliases, category, default_image_key, is_active, search_text, created_at, updated_at, habitat
 `
 
 type UpdateFishParams struct {
 	Names    i18n.Names
 	Aliases  []string
 	Category *string
+	Habitat  *string
 	IsActive *bool
 	ID       uuid.UUID
 }
@@ -264,6 +272,7 @@ func (q *Queries) UpdateFish(ctx context.Context, arg UpdateFishParams) (Fish, e
 		arg.Names,
 		arg.Aliases,
 		arg.Category,
+		arg.Habitat,
 		arg.IsActive,
 		arg.ID,
 	)
@@ -279,6 +288,7 @@ func (q *Queries) UpdateFish(ctx context.Context, arg UpdateFishParams) (Fish, e
 		&i.SearchText,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Habitat,
 	)
 	return i, err
 }

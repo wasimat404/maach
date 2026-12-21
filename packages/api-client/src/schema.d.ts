@@ -1257,12 +1257,20 @@ export interface components {
         Aliases: string[];
         /** @enum {string} */
         FishCategory: "freshwater" | "sea" | "prawn" | "crab" | "dried";
+        /**
+         * @description The water a fish comes from, which is how a market sorts its counter.
+         *     Independent of the category: a prawn has a habitat too. `estuary`
+         *     covers the brackish bheris as well.
+         * @enum {string}
+         */
+        FishHabitat: "pond" | "river" | "estuary" | "sea";
         Fish: {
             /** Format: uuid */
             id: string;
             slug: string;
             names: components["schemas"]["Names"];
             category: components["schemas"]["FishCategory"];
+            habitat: components["schemas"]["FishHabitat"];
         };
         AdminFish: components["schemas"]["Fish"] & {
             aliases: components["schemas"]["Aliases"];
@@ -2819,6 +2827,8 @@ export interface operations {
                     names: components["schemas"]["Names"];
                     aliases?: components["schemas"]["Aliases"];
                     category: components["schemas"]["FishCategory"];
+                    /** @description Left out, the fish gets the usual habitat for its category. */
+                    habitat?: components["schemas"]["FishHabitat"];
                 };
             };
         };
@@ -2846,6 +2856,7 @@ export interface operations {
                     names?: components["schemas"]["Names"];
                     aliases?: components["schemas"]["Aliases"];
                     category?: components["schemas"]["FishCategory"];
+                    habitat?: components["schemas"]["FishHabitat"];
                     is_active?: boolean;
                 };
             };
@@ -2956,6 +2967,25 @@ export interface operations {
                 q?: string;
                 /** @description Only fish of this category. */
                 category?: components["schemas"]["FishCategory"];
+                /** @description Only fish of this water. */
+                habitat?: components["schemas"]["FishHabitat"];
+                /** @description Only items the store will prepare in this cut. */
+                cut?: components["schemas"]["CutCode"];
+                /** @description Only items at this price per kilogram or more. */
+                min_price_paise?: number;
+                /** @description Only items at this price per kilogram or less. Zero is no maximum. */
+                max_price_paise?: number;
+                /** @description Only items from stores rated at least this. A store nobody has reviewed is left out. */
+                min_rating?: number;
+                /**
+                 * @description How the results are ordered. `relevance`, the default, is the order
+                 *     described above. `price_asc` and `price_desc` are by price per
+                 *     kilogram. `rating` puts the best-rated stores' fish first and
+                 *     stores without reviews last. `distance` is nearest store first.
+                 *     Ties fall back to the default order. A `cursor` is only good for
+                 *     the `sort` it was handed out with.
+                 */
+                sort?: "relevance" | "price_asc" | "price_desc" | "rating" | "distance";
                 /**
                  * @description Latitude of the delivery point, in decimal degrees.
                  * @example 22.5177
@@ -2991,9 +3021,10 @@ export interface operations {
             };
             /**
              * @description `lat` or `lng` is missing or malformed (`invalid_location`), `q` is
-             *     sent but shorter than 2 characters (`query_too_short`), `category`
-             *     is not a category (`invalid_category`), or `limit` or `cursor` is
-             *     invalid (`invalid_page`).
+             *     sent but shorter than 2 characters (`query_too_short`), one of the
+             *     narrowing parameters is not what it should be (`invalid_category`,
+             *     `invalid_habitat`, `invalid_cut`, `invalid_price`, `invalid_rating`,
+             *     `invalid_sort`), or `limit` or `cursor` is invalid (`invalid_page`).
              */
             400: {
                 headers: {

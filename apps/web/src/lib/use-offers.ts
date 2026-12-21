@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import type { Schemas } from "@maach/api-client";
+import type { paths, Schemas } from "@maach/api-client";
 
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 import type { Place } from "@/lib/place";
@@ -15,10 +15,21 @@ type Offers =
   | { status: "failed"; message: string }
   | { status: "ready"; offers: Offer[]; nextCursor: string | null; loadingMore: boolean };
 
+type Sort = NonNullable<NonNullable<paths["/v1/search"]["get"]["parameters"]["query"]>["sort"]>;
+
+/** How a customer has asked for what is on sale to be narrowed and ordered. */
 interface OfferFilter {
   /** Search text. Shorter than the API accepts counts as none. */
   query?: string;
   category?: Schemas["FishCategory"];
+  habitat?: Schemas["FishHabitat"];
+  cut?: Schemas["CutCode"];
+  /** Bounds on the price per kilogram, in whole rupees. */
+  minPrice?: number;
+  maxPrice?: number;
+  /** The least a shop's rating may be. */
+  minRating?: number;
+  sort?: Sort;
   /** How many to ask for at a time. */
   limit?: number;
 }
@@ -31,10 +42,11 @@ const MIN_QUERY_LENGTH = 2;
  * matches a search, of one kind of fish or all. Asked again whenever the place
  * or the filter changes; only the latest answer is kept.
  */
-function useOffers(place: Place, { query = "", category, limit }: OfferFilter) {
+function useOffers(place: Place, filter: OfferFilter) {
   const [state, setState] = React.useState<Offers>({ status: "loading" });
   const latestRequest = React.useRef(0);
   const { lat, lng } = place;
+  const { query = "", category, habitat, cut, minPrice, maxPrice, minRating, sort, limit } = filter;
   const q = [...query.trim()].length >= MIN_QUERY_LENGTH ? query.trim() : undefined;
 
   const load = React.useCallback(
@@ -43,7 +55,23 @@ function useOffers(place: Place, { query = "", category, limit }: OfferFilter) {
       setState(cursor ? { status: "ready", offers: shown, nextCursor: cursor, loadingMore: true } : { status: "loading" });
       try {
         const { data, error, response } = await api.GET("/v1/search", {
-          params: { query: { lat, lng, q, category, limit, cursor: cursor ?? undefined } },
+          params: {
+            query: {
+              lat,
+              lng,
+              q,
+              category,
+              habitat,
+              cut,
+              // The API counts money in paise.
+              min_price_paise: minPrice === undefined ? undefined : minPrice * 100,
+              max_price_paise: maxPrice === undefined ? undefined : maxPrice * 100,
+              min_rating: minRating,
+              sort,
+              limit,
+              cursor: cursor ?? undefined,
+            },
+          },
         });
         if (request !== latestRequest.current) {
           return;
@@ -61,7 +89,7 @@ function useOffers(place: Place, { query = "", category, limit }: OfferFilter) {
         }
       }
     },
-    [lat, lng, q, category, limit],
+    [lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating, sort, limit],
   );
 
   React.useEffect(() => {
@@ -82,4 +110,4 @@ function useOffers(place: Place, { query = "", category, limit }: OfferFilter) {
 }
 
 export { MIN_QUERY_LENGTH, useOffers };
-export type { Offers };
+export type { OfferFilter, Offers, Sort };

@@ -30,13 +30,22 @@ const BY_CATEGORY: Record<Category, Photo> = {
   dried: { image: dried, alt: "Dried fish at a market stall" },
 };
 
+type Habitat = Fish["habitat"];
+
 /**
- * The kinds of fish as a customer is shown them, in the order they are
- * offered. The names are a shopper's ("River fish"), not the catalogue's.
+ * The waters fish come from, which is how a market sorts its counter and how
+ * the home screen and Explore sort theirs. `line` names a few of each, so the
+ * word "estuary" needs no explaining.
  */
-const CATEGORIES: readonly { value: Category; label: string; photo: Photo }[] = [
-  { value: "freshwater", label: "River fish", photo: BY_CATEGORY.freshwater },
-  { value: "sea", label: "Sea fish", photo: BY_CATEGORY.sea },
+const WATERS: readonly { value: Habitat; label: string; line: string; photo: Photo }[] = [
+  { value: "pond", label: "Pond fish", line: "Rui, katla, koi", photo: BY_CATEGORY.freshwater },
+  { value: "river", label: "River fish", line: "Ilish, pabda, tangra", photo: { image: ilishBasket, alt: "A basket of ilish" } },
+  { value: "estuary", label: "Estuary", line: "Bhetki, parshe, bagda", photo: { image: prawnsOnLeaf, alt: "Prawns on a banana leaf" } },
+  { value: "sea", label: "Sea fish", line: "Pomfret, surmai, mackerel", photo: BY_CATEGORY.sea },
+];
+
+/** What is on the counter besides fish, each a category of the catalogue. */
+const KINDS: readonly { value: Category; label: string; photo: Photo }[] = [
   { value: "prawn", label: "Prawns", photo: BY_CATEGORY.prawn },
   { value: "crab", label: "Crab", photo: BY_CATEGORY.crab },
   { value: "dried", label: "Dry fish", photo: BY_CATEGORY.dried },
@@ -58,5 +67,5 @@ function photoFor(fish: Pick<Fish, "slug" | "category">): Photo & { exact: boole
   return own ? { ...own, exact: true } : { ...BY_CATEGORY[fish.category], exact: false };
 }
 
-export { CATEGORIES, fisherman, ilishBasket, ilishOnIce, photoFor, prawnsOnLeaf };
-export type { Category, Photo };
+export { fisherman, ilishBasket, ilishOnIce, KINDS, photoFor, prawnsOnLeaf, WATERS };
+export type { Category, Habitat, Photo };

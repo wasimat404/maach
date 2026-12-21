@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -179,6 +180,21 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	narrowing, order, code, message := arrangementFrom(query)
+	if code != "" {
+		httpx.WriteError(w, r, http.StatusBadRequest, code, message)
+		return
+	}
+	// A cursor points into one arrangement. Used with another it would land
+	// somewhere arbitrary, so it is refused.
+	if raw := query.Get("cursor"); raw != "" {
+		var after offerPosition
+		if err := httpx.DecodeCursor(raw, &after); err != nil || after.Order != order {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_page", "limit must be 1 to 100 and cursor must come from next_cursor")
+			return
+		}
+	}
+
 	now := h.now()
 	var offers []Offer
 	var err error
@@ -198,6 +214,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteInternal(w, r, h.log, "search", err)
 		return
 	}
+	offers = Arrange(offers, narrowing, order)
 	offers, next, ok := pageOf(w, r, offers, Offer.key)
 	if !ok {
 		return
@@ -208,6 +225,62 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", cacheControl)
 	httpx.WriteJSON(w, http.StatusOK, httpx.Page[OfferResponse]{Items: items, NextCursor: next})
+}
+
+// maxPricePaise is far above any fish: a bound on what is accepted, so that
+// the arithmetic stays in range.
+const maxPricePaise = 10_000_000
+
+// arrangementFrom reads how the customer wants offers narrowed and ordered:
+//
+//   - habitat: pond, river, estuary or sea.
+//   - cut: a cut the store must offer the fish in.
+//   - min_price_paise, max_price_paise: the price per kilogram, both included.
+//   - min_rating: the least a store's rating may be, from 1 to 5.
+//   - sort: relevance (the default), price_asc, price_desc, rating or distance.
+//
+// There is no "in stock only": what a store has run out of is not listed here
+// in the first place.
+//
+// It returns the code and message of the 400 to answer with when one of them
+// is not what it should be.
+func arrangementFrom(query url.Values) (n Narrowing, order Order, code, message string) {
+	if n.Habitat = query.Get("habitat"); n.Habitat != "" && !catalog.ValidHabitat(n.Habitat) {
+		return n, order, "invalid_habitat", "habitat must be one of pond, river, estuary, sea"
+	}
+	if n.Cut = query.Get("cut"); n.Cut != "" && !catalog.ValidCut(n.Cut) {
+		return n, order, "invalid_cut", "cut must be the code of a cut, such as whole or curry_cut"
+	}
+
+	price := func(name string) (int32, bool) {
+		raw := query.Get(name)
+		if raw == "" {
+			return 0, true
+		}
+		paise, err := strconv.ParseInt(raw, 10, 32)
+		return int32(paise), err == nil && paise >= 0 && paise <= maxPricePaise //nolint:gosec // ParseInt was told 32 bits
+	}
+	var okMin, okMax bool
+	n.MinPricePaise, okMin = price("min_price_paise")
+	n.MaxPricePaise, okMax = price("max_price_paise")
+	if !okMin || !okMax || (n.MaxPricePaise > 0 && n.MaxPricePaise < n.MinPricePaise) {
+		return n, order, "invalid_price", "min_price_paise and max_price_paise must be whole numbers of paise, the maximum not below the minimum"
+	}
+
+	if raw := query.Get("min_rating"); raw != "" {
+		rating, err := strconv.ParseFloat(raw, 64)
+		// The comparison is written so that NaN, which ParseFloat accepts, fails it.
+		if err != nil || !(rating >= 1 && rating <= 5) {
+			return n, order, "invalid_rating", "min_rating must be a number from 1 to 5"
+		}
+		n.MinRating = rating
+	}
+
+	order, ok := ParseOrder(query.Get("sort"))
+	if !ok {
+		return n, order, "invalid_sort", "sort must be one of relevance, price_asc, price_desc, rating, distance"
+	}
+	return n, order, "", ""
 }
 
 // requiredPoint reads ?lat and ?lng for the endpoints that are about a place.

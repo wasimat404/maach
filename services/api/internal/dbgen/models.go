@@ -49,6 +49,7 @@ type Fish struct {
 	SearchText      string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	Habitat         string
 }
 
 type Notification struct {

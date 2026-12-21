@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { api, describeError, NETWORK_ERROR } from "@/lib/api";
 
-import { CATEGORIES, type Category } from "./categories";
+import { CATEGORIES, HABITATS, type Category, type Habitat } from "./categories";
 
 type Fish = Schemas["AdminFish"];
 
@@ -43,6 +43,7 @@ function FishForm({ fish, onSaved, onCancel }: FishFormProps) {
   const [english, setEnglish] = React.useState(fish?.names.en ?? "");
   const [bengali, setBengali] = React.useState(fish?.names.bn ?? "");
   const [category, setCategory] = React.useState<Category>(fish?.category ?? "freshwater");
+  const [habitat, setHabitat] = React.useState<Habitat>(fish?.habitat ?? "pond");
   const [aliasText, setAliasText] = React.useState(fish?.aliases.join(", ") ?? "");
   const [slug, setSlug] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -63,6 +64,7 @@ function FishForm({ fish, onSaved, onCancel }: FishFormProps) {
   const changeEnglish = editing(setEnglish);
   const changeBengali = editing(setBengali);
   const changeCategory = editing(setCategory);
+  const changeHabitat = editing(setHabitat);
   const changeAliases = editing(setAliasText);
   const changeSlug = editing(setSlug);
 
@@ -98,10 +100,10 @@ function FishForm({ fish, onSaved, onCancel }: FishFormProps) {
       const result = fish
         ? await api.PATCH("/v1/admin/fish/{id}", {
             params: { path: { id: fish.id } },
-            body: { names, aliases, category },
+            body: { names, aliases, category, habitat },
           })
         : await api.POST("/v1/admin/fish", {
-            body: { names, aliases, category, ...(slug ? { slug } : {}) },
+            body: { names, aliases, category, habitat, ...(slug ? { slug } : {}) },
           });
       if (!result.data) {
         const fields = result.error?.error.fields;
@@ -197,6 +199,33 @@ function FishForm({ fish, onSaved, onCancel }: FishFormProps) {
           {fieldErrors.category ? (
             <p role="alert" className="mt-2 text-sm text-danger">
               {fieldErrors.category}
+            </p>
+          ) : null}
+        </div>
+
+        <div>
+          <label htmlFor="fish-habitat" className="text-sm font-heading text-text">
+            Where it comes from
+          </label>
+          <Select
+            id="fish-habitat"
+            className="mt-2"
+            value={habitat}
+            onChange={(event) => changeHabitat(event.target.value as Habitat)}
+            aria-describedby="fish-habitat-hint"
+          >
+            {HABITATS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+          <p id="fish-habitat-hint" className="mt-2 text-sm text-text-secondary">
+            Customers browse by this: pond fish, river fish, estuary, sea fish.
+          </p>
+          {fieldErrors.habitat ? (
+            <p role="alert" className="mt-2 text-sm text-danger">
+              {fieldErrors.habitat}
             </p>
           ) : null}
         </div>

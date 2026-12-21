@@ -48,8 +48,8 @@ SELECT *
 SELECT * FROM fish WHERE id = @id;
 
 -- name: CreateFish :one
-INSERT INTO fish (slug, names, aliases, category)
-VALUES (@slug, @names, @aliases, @category)
+INSERT INTO fish (slug, names, aliases, category, habitat)
+VALUES (@slug, @names, @aliases, @category, @habitat)
 RETURNING *;
 
 -- name: UpdateFish :one
@@ -59,6 +59,7 @@ UPDATE fish
    SET names     = coalesce(sqlc.narg('names'), names),
        aliases   = coalesce(sqlc.narg('aliases')::text[], aliases),
        category  = coalesce(sqlc.narg('category'), category),
+       habitat   = coalesce(sqlc.narg('habitat'), habitat),
        is_active = coalesce(sqlc.narg('is_active'), is_active)
  WHERE id = @id
 RETURNING *;

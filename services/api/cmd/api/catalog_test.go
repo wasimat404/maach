@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -233,7 +234,8 @@ func TestAdminManagesTheCatalogue(t *testing.T) {
 	}
 	var created catalog.AdminFishResponse
 	res.into(t, &created)
-	if created.Slug != "lyata" || created.Names["en"] != "Lyata" || !created.IsActive {
+	// No habitat was given, so it gets the usual one for a freshwater fish.
+	if created.Slug != "lyata" || created.Names["en"] != "Lyata" || !created.IsActive || created.Habitat != "pond" {
 		t.Fatalf("created = %+v", created)
 	}
 	if !slices.Equal(created.Aliases, []string{"latha", "spotted snakehead"}) {
@@ -244,6 +246,55 @@ func TestAdminManagesTheCatalogue(t *testing.T) {
 	}
 
 	path := fmt.Sprintf("/v1/admin/fish/%s", created.ID)
+
+	t.Run("a fish's habitat can be given and changed", func(t *testing.T) {
+		res := a.call(http.MethodPost, "/v1/admin/fish", admin, map[string]any{
+			"names": map[string]string{"en": "Ayre"}, "category": "freshwater", "habitat": "river",
+		})
+		var ayre catalog.AdminFishResponse
+		res.into(t, &ayre)
+		if res.status != http.StatusCreated || ayre.Habitat != "river" {
+			t.Fatalf("create with a habitat: %d %+v", res.status, ayre)
+		}
+		res = a.call(http.MethodPatch, fmt.Sprintf("/v1/admin/fish/%s", ayre.ID), admin, map[string]any{"habitat": "estuary"})
+		res.into(t, &ayre)
+		if res.status != http.StatusOK || ayre.Habitat != "estuary" || ayre.Category != "freshwater" {
+			t.Fatalf("patch habitat: %d %+v", res.status, ayre)
+		}
+		res = a.call(http.MethodPatch, fmt.Sprintf("/v1/admin/fish/%s", ayre.ID), admin, map[string]any{"habitat": "lake"})
+		if res.status != http.StatusUnprocessableEntity {
+			t.Errorf("a habitat that is not one: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("every seeded fish has a habitat that suits its category", func(t *testing.T) {
+		rows, err := a.pool.Query(context.Background(), `SELECT slug, category, habitat FROM fish WHERE slug NOT IN ('lyata', 'ayre')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		count := 0
+		for rows.Next() {
+			var slug, category, habitat string
+			if err := rows.Scan(&slug, &category, &habitat); err != nil {
+				t.Fatal(err)
+			}
+			count++
+			// A sea fish is from the sea or the estuaries; nothing from the sea is a pond or river fish.
+			if category == "sea" && habitat != "sea" && habitat != "estuary" {
+				t.Errorf("%s is a sea fish from the %s", slug, habitat)
+			}
+		}
+		for slug, want := range map[string]string{"rohu": "pond", "ilish": "river", "bhetki": "estuary", "pomfret": "sea", "tiger-prawn": "estuary", "golda-chingri": "pond"} {
+			var got string
+			if err := a.pool.QueryRow(context.Background(), `SELECT habitat FROM fish WHERE slug = $1`, slug).Scan(&got); err != nil || got != want {
+				t.Errorf("%s: habitat %q (%v), want %q", slug, got, err, want)
+			}
+		}
+		if count < 40 {
+			t.Errorf("only %d seeded fish were checked", count)
+		}
+	})
 
 	t.Run("partial update keeps what was not sent", func(t *testing.T) {
 		res := a.call(http.MethodPatch, path, admin, map[string]any{"category": "sea"})
