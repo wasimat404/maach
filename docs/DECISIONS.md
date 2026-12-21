@@ -538,6 +538,17 @@ Rebuilt from the 2x export `09 / My Orders — Multiple Orders`.
 - The filter button inside the frame's search box is left out: nothing says what it opens, and the three views already narrow the list.
 - An order's picture is its first fish's, by the same rule as everywhere else (the fish's own photograph where there is one, otherwise one of its kind).
 
+## Light, dark and system themes (2026-12-21)
+
+The approved design is light only. A dark theme was asked for alongside it, with a choice of light, dark or "match the device".
+
+- The dark values live in `tokens.json` under `dark` and are generated into `theme.css` as overrides on `[data-theme="dark"]`: the same token names with other values. Nothing in the app names a dark colour; a screen built with the tokens is themed without being touched.
+- Two tokens were added that are the same in both themes: `on-primary`, the white that sits on the brand blue, and `ink`, the navy at the deep end of the blue header. They used to be borrowed from `surface` and `text`, which stop being white and navy in the dark.
+- The dark palette is ours, not the client's: navy page and cards, the brand blue lightened to `#3D7BF7` so that it reads as a link on a dark card and still carries white text as a button. It needs the client's eye before launch.
+- The choice is kept in this browser (`maach.theme`), not on the account: a phone and a laptop can differ, and it has to apply before sign-in. "System" stores nothing.
+- An inline script, first in the body, sets the theme before anything is painted, so there is no white flash. `ThemeKeeper` then keeps a "system" choice following the device while the app is open, and picks up a choice made in another tab.
+- The control is "Appearance" on the account screen. Someone not signed in gets their device's setting, which is "System".
+
 ## Fish by water, and arranging what is on sale (2026-12-21)
 
 Asked for: fish grouped the way a market groups them (sea fish, river fish, pond fish), and a listing that can be sorted by price and narrowed to a price range.

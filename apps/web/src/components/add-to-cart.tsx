@@ -87,7 +87,7 @@ function AddToCart({ store, item }: AddToCartProps) {
               className={cn(
                 "relative h-9 rounded-chip border px-4 text-sm transition-[transform,background-color,border-color,color] duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                 selected
-                  ? "border-primary bg-primary font-heading text-primary-foreground [--ripple:var(--color-surface)]"
+                  ? "border-primary bg-primary font-heading text-primary-foreground [--ripple:var(--color-on-primary)]"
                   : "border-border bg-surface text-text hover:border-primary/40",
               )}
             >

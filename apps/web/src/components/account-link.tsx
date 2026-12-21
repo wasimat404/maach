@@ -48,7 +48,7 @@ function UnreadBadge({ count, onWater = false }: { count: number; onWater?: bool
     <span
       className={cn(
         "tabular animate-pop rounded-chip px-2 py-0.5 text-xs font-heading",
-        onWater ? "bg-surface text-primary" : "bg-primary text-primary-foreground",
+        onWater ? "bg-on-primary text-primary" : "bg-primary text-primary-foreground",
       )}
     >
       {count > 99 ? "99+" : count}
@@ -69,7 +69,7 @@ function AccountLink({ onWater = false }: { onWater?: boolean }) {
   const pill = cn(
     "relative inline-flex h-10 shrink-0 items-center gap-2 rounded-chip px-4 text-sm font-heading transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2",
     onWater
-      ? "border border-surface/25 bg-surface/15 text-surface [--ripple:var(--color-surface)] focus-visible:ring-surface"
+      ? "border border-on-primary/25 bg-on-primary/15 text-on-primary [--ripple:var(--color-on-primary)] focus-visible:ring-on-primary"
       : "bg-primary-soft text-primary focus-visible:ring-ring",
   );
   if (session.status === "signed-out") {

@@ -68,7 +68,7 @@ function Home() {
         {place.status === "none" ? (
           <div className="animate-rise">
             <h1 className="mt-8 max-w-[16ch] text-2xl leading-tight">Fresh fish from shops near you</h1>
-            <p className="mt-3 max-w-[34ch] text-sm text-surface/80">
+            <p className="mt-3 max-w-[34ch] text-sm text-on-primary/80">
               Tell us where to deliver and we will show the fish shops that reach you.
             </p>
             {/* What is on the counters this morning. */}
@@ -174,11 +174,11 @@ function Storefront({ place }: { place: Place }) {
           />
           <p className="text-2xs font-heading uppercase tracking-wide">Today&apos;s fresh catch</p>
           <p className="mt-2 text-2xl font-heading leading-[1.15] tracking-[-0.015em]">From coast to kitchen.</p>
-          <p className="mt-2 text-xs text-surface/85">Cleaned, packed &amp; chilled</p>
+          <p className="mt-2 text-xs text-on-primary/85">Cleaned, packed &amp; chilled</p>
           <Link
             href="/explore"
             data-ripple=""
-            className="relative mt-4 inline-flex h-9 items-center gap-2 rounded-chip bg-surface pl-3.5 pr-1.5 text-xs font-heading text-primary shadow-raised transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface focus-visible:ring-offset-2 focus-visible:ring-offset-primary"
+            className="relative mt-4 inline-flex h-9 items-center gap-2 rounded-chip bg-on-primary pl-3.5 pr-1.5 text-xs font-heading text-primary shadow-raised transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-on-primary focus-visible:ring-offset-2 focus-visible:ring-offset-primary"
           >
             Shop today
             <span className="flex size-6 items-center justify-center rounded-chip bg-primary text-primary-foreground">
