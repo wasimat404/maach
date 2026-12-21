@@ -144,6 +144,11 @@ export function clearCart() {
   write(null);
 }
 
+/** Makes the cart exactly these lines from this store, in place of whatever it held. */
+export function replaceCart(store: Cart["store"], lines: CartLine[]) {
+  write(lines.length > 0 ? { store, lines } : null);
+}
+
 /** The cart as the API wants it. */
 export function cartLines(c: Cart): Schemas["CartLine"][] {
   return c.lines.map((l) => ({

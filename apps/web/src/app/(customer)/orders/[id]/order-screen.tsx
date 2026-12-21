@@ -7,6 +7,7 @@ import type { Schemas } from "@maach/api-client";
 
 import { InfoBanner } from "@/components/info-banner";
 import { ListSkeleton } from "@/components/list-skeleton";
+import { OrderAgain } from "@/components/order-again";
 import { OrderPlaced } from "@/components/order-placed";
 import { OrderReview } from "@/components/order-review";
 import { statusLabel, statusTone } from "@/components/order-status";
@@ -380,6 +381,8 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
           Cancel order
         </Button>
       ) : null}
+      {/* A finished order can be had again; one still on its way cannot be doubled by a slip of the thumb. */}
+      {isFinal(order.status) ? <OrderAgain order={order} /> : null}
     </>
   );
 }

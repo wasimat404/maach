@@ -595,3 +595,14 @@ Built on the habitat and the arranging parameters of the section above.
 **Admin**
 
 - The fish form has "Where it comes from", and the catalogue table shows it under the category.
+
+## Order again (2026-12-21)
+
+The approved order screen has "Reorder" on a delivered order.
+
+- "Order again" is on every finished order (delivered, declined or cancelled), not only delivered ones: someone whose order was declined wants the same basket more than anyone. An order still on its way has no such button, so it cannot be doubled by a slip of the thumb.
+- It rebuilds the cart from the shop's listings as they are today, not from the order: today's names, today's weights on sale. Prices were never in the cart; the server prices it as always.
+- A line keeps its old weight where the shop has that much, and takes the most it can otherwise, on the listing's own grid of minimum and steps. Two cuts of one fish share that fish's stock. A fish that is gone, sold out, or no longer cut that way is left out and named.
+- It replaces the cart rather than adding to it: "again" means that basket. A cart that already holds anything, from any shop, is only replaced after asking.
+- With an empty cart and every line available there is nothing to ask or tell, and it goes straight to the cart.
+- The shop's listing is fetched past the browser's cache for this. The storefront may be half a minute old while browsing; a cart should not be built on that.
