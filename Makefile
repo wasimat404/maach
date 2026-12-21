@@ -13,7 +13,11 @@ endif
 
 # Local development defaults. These match docker-compose.yml and are not secrets.
 export MAACH_ENV ?= development
-export HTTP_ADDR ?= :8080
+# The API listens on this machine only. Its signing secret below is in this
+# file for everyone to read, so anyone who can reach the port can sign
+# themselves in as anybody. To try the app from a phone on the same network,
+# start it with HTTP_ADDR=:8080 on a network you trust.
+export HTTP_ADDR ?= 127.0.0.1:8080
 export DATABASE_URL ?= postgres://maach:maach@localhost:5432/maach?sslmode=disable
 export REDIS_URL ?= redis://localhost:6379/0
 export WEB_ORIGIN ?= http://localhost:3000

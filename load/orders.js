@@ -17,7 +17,13 @@
 // It signs in CUSTOMERS new customers, gives each an address in Gariahat, and
 // has them order rohu from the demo store at RATE orders a second until the
 // stock runs out and beyond. Run it against a scratch database: it leaves
-// thousands of orders behind.
+// orders behind.
+//
+// One account may have only so many orders under way and may place only so
+// many in ten minutes, and this test sends far more than that from each. So
+// it holds a second line as well: when it ends, no customer has more
+// unfinished orders than one person is allowed, however many they sent at
+// once.
 import http from "k6/http";
 import { check, fail, sleep } from "k6";
 import { Counter } from "k6/metrics";
@@ -28,9 +34,12 @@ const STORE_SLUG = __ENV.STORE_SLUG || "gariahat-fish-centre";
 const VENDOR_PHONE = __ENV.VENDOR_PHONE || "+919000000002";
 const CUSTOMERS = Number(__ENV.CUSTOMERS || 40);
 const GRAMS = 1000;
+// orders.MaxOpenOrders in the API.
+const MAX_OPEN_ORDERS = 3;
 
 const placed = new Counter("orders_placed");
 const soldOut = new Counter("orders_refused_sold_out");
+const overLimit = new Counter("orders_refused_account_limit");
 
 export const options = {
   scenarios: {
@@ -44,7 +53,8 @@ export const options = {
     },
   },
   thresholds: {
-    // "Sold out" is a correct answer, not a failure; see expectedStatuses below.
+    // "Sold out" and "you have enough orders already" are correct answers,
+    // not failures; see expectedStatuses below.
     http_req_failed: ["rate==0"],
     "http_req_duration{name:POST /v1/orders}": ["p(95)<500"],
     checks: ["rate==1"],
@@ -69,7 +79,8 @@ function signIn(phone, role, ip) {
     if (list && list.length > 0) {
       const text = http.get(`${MAIL}/api/v1/message/${list[0].ID}`).json("Text");
       const code = /\b(\d{6})\b/.exec(text)[1];
-      const res = http.post(`${API}/v1/auth/otp/verify`, JSON.stringify({ phone, code, role }), { headers });
+      const challenge = asked.json("challenge");
+      const res = http.post(`${API}/v1/auth/otp/verify`, JSON.stringify({ phone, challenge, code, role }), { headers });
       if (res.status !== 200) {
         fail(`otp verify for ${phone}: ${res.status} ${res.body}`);
       }
@@ -131,17 +142,21 @@ export default function (data) {
   const res = http.post(`${API}/v1/orders`, body, {
     headers: Object.assign({ Authorization: `Bearer ${who.token}`, "Idempotency-Key": `${__VU}-${__ITER}-${Date.now()}` }, json),
     tags: { name: "POST /v1/orders" },
-    // 422 cart_invalid is the store saying "none left", which is what most
-    // of this test's requests should hear.
-    responseCallback: http.expectedStatuses(201, 422),
+    // 422 cart_invalid is the store saying "none left". 409 and 429 are the
+    // account's own limits, which is what most of this test's requests hear.
+    responseCallback: http.expectedStatuses(201, 409, 422, 429),
   });
+  const code = res.status === 201 ? "" : res.json("error.code");
   if (res.status === 201) {
     placed.add(1);
-  } else {
+  } else if (code === "cart_invalid") {
     soldOut.add(1);
+  } else {
+    overLimit.add(1);
   }
   check(res, {
-    "created, or refused for stock": (r) => r.status === 201 || (r.status === 422 && r.json("error.code") === "cart_invalid"),
+    "created, or refused for stock or for the account's limit": (r) =>
+      r.status === 201 || ["cart_invalid", "too_many_open_orders", "rate_limited"].includes(code),
   });
 }
 
@@ -154,11 +169,13 @@ export function teardown(data) {
   // database that starts with none.
   let grams = 0;
   let orders = 0;
+  const perCustomer = {};
   let cursor = "";
   do {
     const res = http.get(`${API}/v1/vendor/orders?status=placed&limit=100${cursor ? `&cursor=${cursor}` : ""}`, auth);
     for (const order of res.json("items")) {
       orders++;
+      perCustomer[order.customer_phone] = (perCustomer[order.customer_phone] || 0) + 1;
       for (const item of order.items) {
         if (item.vendor_item_id === data.itemId) {
           grams += item.quantity_grams;
@@ -175,4 +192,10 @@ export function teardown(data) {
     fail(`OVERSOLD OR LOST STOCK: stock fell by ${fell} g but orders hold ${grams} g`);
   }
   console.log("no oversell: the stock fell by exactly what was ordered");
+
+  const most = Math.max(0, ...Object.values(perCustomer));
+  console.log(`most orders one customer has under way: ${most}`);
+  if (most > MAX_OPEN_ORDERS) {
+    fail(`A CUSTOMER HOLDS ${most} ORDERS: the limit of ${MAX_OPEN_ORDERS} was raced past`);
+  }
 }
