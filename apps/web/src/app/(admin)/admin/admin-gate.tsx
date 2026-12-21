@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SIGN_OUT_FAILED } from "@/lib/api";
 import { signOut } from "@/lib/sign-out";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
@@ -27,9 +28,20 @@ function AdminGate({ children }: Readonly<{ children: React.ReactNode }>) {
   // Sign-in returns the admin to the screen they asked for, not always the first one.
   React.useEffect(() => {
     if (session.status === "signed-out") {
-      router.replace(`/login?next=${pathname}`);
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     }
   }, [session.status, router, pathname]);
+
+  // An admin's session must not be shown as ended when the API never heard.
+  const [signOutError, setSignOutError] = React.useState<string | null>(null);
+  const leave = async () => {
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch {
+      setSignOutError(SIGN_OUT_FAILED);
+    }
+  };
 
   if (session.status !== "signed-in") {
     return (
@@ -66,7 +78,12 @@ function AdminGate({ children }: Readonly<{ children: React.ReactNode }>) {
       </div>
       <div className="flex items-center gap-4">
         <span className="text-sm text-text-secondary">{session.user.phone ?? session.user.email}</span>
-        <Button variant="secondary" size="sm" onClick={() => void signOut()}>
+        {signOutError ? (
+          <span role="alert" className="text-sm text-danger">
+            {signOutError}
+          </span>
+        ) : null}
+        <Button variant="secondary" size="sm" onClick={() => void leave()}>
           Sign out
         </Button>
       </div>

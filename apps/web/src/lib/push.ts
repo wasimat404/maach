@@ -128,7 +128,7 @@ export async function disablePush(): Promise<void> {
     return;
   }
   try {
-    await api.DELETE("/v1/me/push-subscriptions", { params: { query: { endpoint: subscription.endpoint } } });
+    await api.DELETE("/v1/me/push-subscriptions", { body: { endpoint: subscription.endpoint } });
   } catch {
     // Offline, or the session has gone. Unsubscribing below is what stops
     // the notifications: the push service then tells the API the browser

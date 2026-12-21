@@ -7,18 +7,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SignInForm } from "@/components/sign-in-form";
 import { Card } from "@/components/ui/card";
 import { Water } from "@/components/water";
+import { safeNext } from "@/lib/safe-next";
 import { useSession } from "@/lib/use-session";
-
-/**
- * Where to go after signing in. Only a path on this site is accepted, so a
- * crafted link cannot bounce a freshly signed-in user to another origin.
- */
-function safeNext(raw: string | null): string {
-  if (raw && raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\")) {
-    return raw;
-  }
-  return "/";
-}
 
 function LoginScreen() {
   const router = useRouter();

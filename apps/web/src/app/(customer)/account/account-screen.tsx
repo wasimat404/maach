@@ -12,6 +12,7 @@ import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { CardLink } from "@/components/ui/card";
 import { stagger } from "@/lib/motion";
+import { SIGN_OUT_FAILED } from "@/lib/api";
 import { signOut } from "@/lib/sign-out";
 import { useSession } from "@/lib/use-session";
 
@@ -44,9 +45,23 @@ function AccountScreen() {
     }
   }, [session.status, router, pathname]);
 
-  const leave = () => {
+  const [signingOut, setSigningOut] = React.useState(false);
+  const [signOutError, setSignOutError] = React.useState<string | null>(null);
+
+  const leave = async () => {
     leaving.current = true;
-    void signOut();
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch {
+      // The API was not told, so the session is still alive. Saying otherwise
+      // would leave it open for whoever picks this phone up next.
+      leaving.current = false;
+      setSignOutError(SIGN_OUT_FAILED);
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   return (
@@ -83,9 +98,14 @@ function AccountScreen() {
             </ul>
             <PushSetting />
             <ThemeSetting />
-            <Button variant="secondary" fullWidth className="mt-6" onClick={leave}>
-              Sign out
+            <Button variant="secondary" fullWidth className="mt-6" disabled={signingOut} onClick={() => void leave()}>
+              {signingOut ? "Signing out…" : "Sign out"}
             </Button>
+            {signOutError ? (
+              <p role="alert" className="mt-3 text-center text-sm text-danger">
+                {signOutError}
+              </p>
+            ) : null}
           </>
         ) : (
           <ListSkeleton label="Loading…" />

@@ -47,10 +47,16 @@ function isCart(value: unknown): value is Cart {
         Number.isInteger(l.grams) &&
         Number.isInteger(l.minGrams) &&
         Number.isInteger(l.stepGrams) &&
-        typeof l.names === "object" &&
-        typeof l.cutNames === "object",
+        hasEnglishName(l.names) &&
+        hasEnglishName(l.cutNames),
     )
   );
+}
+
+// Names are shown on every screen the cart appears on, so a stored cart whose
+// names are missing or null is not a cart: reading one would break them all.
+function hasEnglishName(names: unknown): boolean {
+  return typeof names === "object" && names !== null && typeof (names as { en?: unknown }).en === "string";
 }
 
 function read(): Cart | null {

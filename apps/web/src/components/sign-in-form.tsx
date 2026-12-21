@@ -21,6 +21,9 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
   const [step, setStep] = React.useState<"phone" | "code">("phone");
   const [national, setNational] = React.useState("");
   const [code, setCode] = React.useState("");
+  // What the API handed back when the code was asked for. A code is only
+  // good together with it, so nobody but this browser can use the code up.
+  const [challenge, setChallenge] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [resendIn, setResendIn] = React.useState(0);
@@ -40,11 +43,12 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
     setBusy(true);
     setError(null);
     try {
-      const { error: apiError, response } = await api.POST("/v1/auth/otp/request", { body: { phone } });
-      if (apiError) {
+      const { data, error: apiError, response } = await api.POST("/v1/auth/otp/request", { body: { phone } });
+      if (!data) {
         setError(describeError(apiError, response));
         return;
       }
+      setChallenge(data.challenge);
       setCode("");
       setStep("code");
       setResendIn(RESEND_AFTER_SECONDS);
@@ -60,7 +64,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
     setError(null);
     try {
       const { data, error: apiError, response } = await api.POST("/v1/auth/otp/verify", {
-        body: { phone, code: entered, role },
+        body: { phone, challenge, code: entered, role },
       });
       if (!data) {
         setCode("");

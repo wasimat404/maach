@@ -26,4 +26,13 @@ function takeJustPlaced(orderId: string): boolean {
   }
 }
 
-export { markJustPlaced, takeJustPlaced };
+/** Drops the note, for when whoever placed the order signs out. */
+function forgetJustPlaced(): void {
+  try {
+    window.sessionStorage.removeItem(KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
+export { forgetJustPlaced, markJustPlaced, takeJustPlaced };

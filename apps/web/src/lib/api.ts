@@ -7,6 +7,10 @@
 // access token by calling /v1/auth/refresh.
 import { createApiClient, type ApiError, type Schemas } from "@maach/api-client";
 
+import { clearCart } from "@/lib/cart";
+import { forgetJustPlaced } from "@/lib/just-placed";
+import { choosePlace, getPlace } from "@/lib/place";
+
 export type User = Schemas["User"];
 
 export type SessionState =
@@ -16,13 +20,20 @@ export type SessionState =
 
 function apiUrl(): string {
   const url = process.env.NEXT_PUBLIC_API_URL;
-  if (url) {
-    return url.replace(/\/+$/, "");
+  if (!url) {
+    if (process.env.NODE_ENV !== "production") {
+      return "http://localhost:8080";
+    }
+    throw new Error("NEXT_PUBLIC_API_URL must be set when building for production");
   }
-  if (process.env.NODE_ENV !== "production") {
-    return "http://localhost:8080";
+  // Every request carries the access token. Over plain http anyone on the
+  // way could read it, so a production build takes that only for this machine.
+  const { protocol, hostname } = new URL(url);
+  const local = hostname === "localhost" || hostname === "127.0.0.1";
+  if (process.env.NODE_ENV === "production" && protocol !== "https:" && !local) {
+    throw new Error("NEXT_PUBLIC_API_URL must be an https URL when building for production");
   }
-  throw new Error("NEXT_PUBLIC_API_URL must be set when building for production");
+  return url.replace(/\/+$/, "");
 }
 
 export const api = createApiClient(apiUrl());
@@ -43,38 +54,136 @@ function setState(next: SessionState) {
   }
 }
 
+// Set while somebody is signed in on this browser, so that a visit which
+// finds their session gone still knows there is something of theirs to clear
+// away. It says only that; who it was is not kept.
+const SIGNED_IN_KEY = "maach.signed-in";
+
+function markSignedIn(signedIn: boolean) {
+  try {
+    if (signedIn) {
+      window.localStorage.setItem(SIGNED_IN_KEY, "1");
+    } else {
+      window.localStorage.removeItem(SIGNED_IN_KEY);
+    }
+  } catch {
+    // Without storage there is no cart or place kept either.
+  }
+}
+
+function someoneWasSignedIn(): boolean {
+  try {
+    return window.localStorage.getItem(SIGNED_IN_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+// The other tabs of this browser share the refresh cookie but not this
+// module's memory. They are told when a session starts or ends, so that
+// signing out in one tab signs out all of them at once and not whenever each
+// one's token happens to run out.
+const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("maach.session");
+
+if (tabs) {
+  tabs.onmessage = (event: MessageEvent<unknown>) => {
+    if (event.data === "ended") {
+      access = null;
+      if (state.status !== "signed-out") {
+        setState({ status: "signed-out" });
+      }
+    } else if (event.data === "started" && state.status !== "signed-in") {
+      void refreshSession();
+    }
+  };
+}
+
 /** Stores the result of a successful sign-in or refresh. */
 export function acceptLogin(login: Schemas["Login"]) {
+  const arriving = state.status !== "signed-in";
   access = { token: login.access, expiresAt: Date.now() + login.expires_in * 1000 };
+  markSignedIn(true);
   setState({ status: "signed-in", user: login.user });
+  if (arriving) {
+    tabs?.postMessage("started");
+  }
+}
+
+/**
+ * Removes from this browser what belonged to whoever was signed in: their
+ * cart, the saved address they were browsing from (its label and the exact
+ * spot of their home), the order they had just placed, and this browser's
+ * place among the devices that are sent their order news. The next person to
+ * pick up the phone must find none of it. A place that is only a
+ * neighbourhood, or a theme, says nothing about anyone and stays.
+ */
+function forgetThePerson() {
+  clearCart();
+  const place = getPlace();
+  if (place.status === "chosen" && place.place.addressId) {
+    choosePlace(null);
+  }
+  forgetJustPlaced();
+  markSignedIn(false);
+  if ("serviceWorker" in navigator) {
+    // Best effort, and only here: the API cannot be told once the session is gone.
+    void navigator.serviceWorker
+      .getRegistration("/sw.js")
+      .then((registration) => registration?.pushManager.getSubscription())
+      .then((subscription) => subscription?.unsubscribe())
+      .catch(() => undefined);
+  }
 }
 
 function clearSession() {
   access = null;
+  if (state.status === "signed-in" || someoneWasSignedIn()) {
+    forgetThePerson();
+    tabs?.postMessage("ended");
+  }
   setState({ status: "signed-out" });
+}
+
+/**
+ * Runs task while no other tab of this browser is running one. A refresh
+ * rotates the cookie all tabs share; two at once would each be using a token
+ * the other had just retired, and the loser's answer signs the person out.
+ * Browsers without the Locks API run it straight away, as before.
+ */
+function oneTabAtATime<T>(task: () => Promise<T>): Promise<T> {
+  if (typeof navigator === "undefined" || !navigator.locks) {
+    return task();
+  }
+  // The lock resolves to whatever the task does; its own typing loses that.
+  return navigator.locks.request("maach.refresh", task) as Promise<T>;
 }
 
 let refreshing: Promise<void> | null = null;
 
 /**
- * Exchanges the refresh cookie for a new access token. Concurrent callers share
- * one request: the API rotates the cookie on every refresh, so two requests in
- * parallel would invalidate each other.
+ * Exchanges the refresh cookie for a new access token. Concurrent callers
+ * share one request, in this tab and across tabs: the API rotates the cookie
+ * on every refresh, so two requests in parallel would invalidate each other.
  */
 export function refreshSession(): Promise<void> {
   refreshing ??= (async () => {
     try {
-      const { data } = await api.POST("/v1/auth/refresh");
+      const { data, response } = await oneTabAtATime(() => api.POST("/v1/auth/refresh"));
       if (data) {
         acceptLogin(data);
-      } else {
+      } else if (response.status === 401 || response.status === 403) {
+        // The API has said this session is over.
         clearSession();
+      } else if (state.status === "loading") {
+        // The API is having trouble, which says nothing about the session.
+        // There is none to show for now; the next visit asks again.
+        setState({ status: "signed-out" });
       }
     } catch {
       // The API could not be reached. Keep an existing session (its requests
       // will fail and say so); otherwise there is nothing to restore.
       if (state.status === "loading") {
-        clearSession();
+        setState({ status: "signed-out" });
       }
     } finally {
       refreshing = null;
@@ -84,15 +193,20 @@ export function refreshSession(): Promise<void> {
 }
 
 /**
- * Ends the session on the server and in this tab. Screens call signOut in
- * lib/sign-out, which first does what needs the session to still be alive.
+ * Ends the session on the server and then in this browser. Screens call
+ * signOut in lib/sign-out, which first does what needs the session to still
+ * be alive.
+ *
+ * It throws when the API did not confirm. Showing "signed out" over a session
+ * the server still honours would be a lie that the next person to open the
+ * app could walk through: a reload would sign them in as the one who left.
  */
 export async function endSession(): Promise<void> {
-  try {
-    await api.POST("/v1/auth/logout");
-  } finally {
-    clearSession();
+  const { response } = await api.POST("/v1/auth/logout");
+  if (!response.ok && response.status !== 401) {
+    throw new Error(`sign-out was not confirmed: ${response.status}`);
   }
+  clearSession();
 }
 
 api.use({
@@ -186,6 +300,16 @@ export function describeError(error: ApiError | undefined, response: Response | 
       return "You have saved the most addresses an account can hold. Remove one to add another.";
     case "store_closed":
       return "This shop is not taking orders right now.";
+    case "price_changed":
+      return "The shop changed a price while you were ordering. Check the new total and order again.";
+    case "too_many_open_orders":
+      return "You already have three orders on the way. You can order again once one arrives.";
+    case "ordering_paused":
+      return "Several of your recent orders were cancelled or declined, so ordering is paused until tomorrow.";
+    case "own_store":
+      return "This is your own shop. Sign in with another number to order as a customer.";
+    case "documents_locked":
+      return "This shop has been reviewed. Contact support to change its documents.";
     case "below_minimum_order":
       return "Your cart is below this shop's minimum order.";
     case "outside_delivery_area":
@@ -212,3 +336,5 @@ export function describeError(error: ApiError | undefined, response: Response | 
 }
 
 export const NETWORK_ERROR = "Could not reach MAACH. Check your connection and try again.";
+
+export const SIGN_OUT_FAILED = "Could not sign you out. Check your connection and try again.";

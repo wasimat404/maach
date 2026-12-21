@@ -143,6 +143,10 @@ function CartScreen() {
       items: cartLines(cart),
       payment_method: "cod" as const,
       customer_note: note.trim() || null,
+      // The total on the button being pressed. If the shop has changed a
+      // price since it was worked out, the order is refused, not placed at a
+      // total nobody saw.
+      ...(pricing.status === "priced" ? { expected_total_paise: pricing.quote.total_paise } : {}),
     };
     const of = JSON.stringify(body);
     if (attempt.current?.of !== of) {
@@ -165,6 +169,10 @@ function CartScreen() {
       if (failure?.error.code === "cart_invalid") {
         // Something sold while the customer was deciding; show which.
         setPricing({ status: "lines", problems: lineProblems(failure.error.fields) });
+      }
+      if (failure?.error.code === "price_changed") {
+        // Show the new total under the message, so the next press agrees to it.
+        void price(cart, addressId);
       }
       haptic("warning");
       setError(describeError(failure, response));
