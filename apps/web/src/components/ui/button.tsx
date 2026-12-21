@@ -15,9 +15,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "lit bg-primary text-primary-foreground [--ripple:var(--color-surface)] hover:brightness-110",
+        primary: "lit bg-primary text-primary-foreground [--ripple:var(--color-on-primary)] hover:brightness-110",
         secondary: "border border-primary/30 bg-surface text-primary shadow-card hover:border-primary hover:bg-primary-soft",
-        destructive: "bg-danger text-destructive-foreground [--ripple:var(--color-surface)] hover:brightness-110",
+        destructive: "bg-danger text-destructive-foreground [--ripple:var(--color-on-primary)] hover:brightness-110",
         ghost: "text-primary hover:bg-primary-soft",
       },
       size: {

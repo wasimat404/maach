@@ -37,13 +37,13 @@ function LoginScreen() {
       <Water className="rounded-b-sheet px-gutter pb-20 pt-5">
         <Link
           href="/"
-          className="inline-flex min-h-11 items-center rounded-button text-xl font-heading tracking-[0.18em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface"
+          className="inline-flex min-h-11 items-center rounded-button text-xl font-heading tracking-[0.18em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-on-primary"
         >
           MAACH
         </Link>
         <div className="animate-rise">
           <h1 className="mt-10 text-2xl leading-tight">Sign in</h1>
-          <p className="mt-3 max-w-[32ch] text-sm text-surface/80">
+          <p className="mt-3 max-w-[32ch] text-sm text-on-primary/80">
             Enter your mobile number and we will text you a 6-digit code.
           </p>
         </div>

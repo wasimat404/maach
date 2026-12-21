@@ -299,7 +299,7 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
                   <span
                     className={cn(
                       "relative flex size-6 shrink-0 items-center justify-center rounded-chip border transition-colors duration-500",
-                      done ? "border-success bg-success text-surface" : "border-border bg-surface",
+                      done ? "border-success bg-success text-on-primary" : "border-border bg-surface",
                     )}
                     aria-hidden="true"
                   >

@@ -92,7 +92,7 @@ function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; classN
         disabled={!canAdd}
         onClick={() => (belongsToAnotherStore(shop.id) ? setConfirming(true) : add())}
         className={cn(
-          "lit relative flex size-9 items-center justify-center rounded-button bg-primary text-primary-foreground transition-transform duration-200 ease-soft [--ripple:var(--color-surface)] active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:bg-text-muted disabled:shadow-none",
+          "lit relative flex size-9 items-center justify-center rounded-button bg-primary text-primary-foreground transition-transform duration-200 ease-soft [--ripple:var(--color-on-primary)] active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:bg-text-muted disabled:shadow-none",
           className,
         )}
       >
