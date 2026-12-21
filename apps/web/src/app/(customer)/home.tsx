@@ -4,6 +4,7 @@ import * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, Bell, Search } from "lucide-react";
+import type { Schemas } from "@maach/api-client";
 
 import { AccountLink, useUnreadCount } from "@/components/account-link";
 import { BrandMark } from "@/components/brand-mark";
@@ -20,7 +21,7 @@ import { choosePlace, placeFromAddress, type Place } from "@/lib/place";
 import { useOffers, type Offers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
 import { useSession } from "@/lib/use-session";
-import { CATEGORIES, fisherman, ilishOnIce, prawnsOnLeaf } from "@/photos";
+import { fisherman, ilishOnIce, KINDS, prawnsOnLeaf, WATERS } from "@/photos";
 
 import { NearbyStores } from "./nearby-stores";
 
@@ -118,8 +119,22 @@ function Home() {
   );
 }
 
-// How many of the fish on sale the home screen picks out.
-const PICKS = 6;
+// How many of the fish on sale the home screen picks out, and how many it
+// lines up under each water.
+const PICKS = 4;
+const RAIL = 8;
+// One request feeds the picks and every rail: as many offers as the API gives
+// at once. A neighbourhood with more than that still fills its rails; "See
+// all" on each leads to the rest.
+const LOADED = 100;
+
+type Offer = Schemas["Offer"];
+
+/** The first offer of each fish, which is the one from the nearest open shop. */
+function onePerFish(offers: Offer[]): Offer[] {
+  const seen = new Set<string>();
+  return offers.filter((offer) => !seen.has(offer.item.fish.id) && seen.add(offer.item.fish.id));
+}
 
 /**
  * The home screen once a place is chosen, laid out as the approved design:
@@ -129,8 +144,8 @@ const PICKS = 6;
  */
 function Storefront({ place }: { place: Place }) {
   const unread = useUnreadCount();
-  // More than are shown, so that six different fish can be picked from them.
-  const { state, retry } = useOffers(place, { limit: PICKS * 3 });
+  const { state, retry } = useOffers(place, { limit: LOADED });
+  const fish = state.status === "ready" ? onePerFish(state.offers) : [];
 
   return (
     <main className="bg-surface pb-4">
@@ -197,21 +212,25 @@ function Storefront({ place }: { place: Place }) {
             See all
           </Link>
         </div>
-        <ul className="mt-4 flex justify-between gap-2 px-gutter">
-          {CATEGORIES.map((category, index) => (
-            <li key={category.value} className="animate-rise" style={stagger(index)}>
+        {/* Seven groups do not fit a phone's width, so the row scrolls; the gutter is bled so it runs to the edge. */}
+        <ul className="mt-4 flex gap-4 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {[
+            ...WATERS.map((water) => ({ ...water, href: `/explore?habitat=${water.value}` })),
+            ...KINDS.map((kind) => ({ ...kind, href: `/explore?kind=${kind.value}` })),
+          ].map((group, index) => (
+            <li key={group.href} className="shrink-0 animate-rise" style={stagger(index)}>
               <Link
-                href={`/explore?category=${category.value}`}
-                className="group flex w-16 flex-col items-center gap-2 rounded-button text-xs font-medium text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                href={group.href}
+                className="group flex w-[4.25rem] flex-col items-center gap-2 rounded-button text-center text-xs font-medium text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Image
-                  src={category.photo.image}
+                  src={group.photo.image}
                   alt=""
                   placeholder="blur"
                   sizes="60px"
                   className="size-[3.75rem] rounded-chip object-cover shadow-raised transition-transform duration-300 ease-spring group-active:scale-90"
                 />
-                {category.label}
+                {group.label}
               </Link>
             </li>
           ))}
@@ -224,9 +243,44 @@ function Storefront({ place }: { place: Place }) {
         </h2>
         <p className="mt-1 text-xs text-text-secondary">On the counters near {place.label} today</p>
         <div className="mt-4">
-          <FreshPicks state={state} onRetry={retry} place={place} />
+          <FreshPicks state={state} picks={fish.slice(0, PICKS)} onRetry={retry} place={place} />
         </div>
       </section>
+
+      {/* The counter, water by water. A water nobody nearby is selling from is left out. */}
+      {WATERS.map((water) => {
+        const from = fish.filter((offer) => offer.item.fish.habitat === water.value).slice(0, RAIL);
+        if (from.length === 0) {
+          return null;
+        }
+        const id = `water-${water.value}`;
+        return (
+          <section key={water.value} aria-labelledby={id} className="mt-8 animate-rise">
+            <div className="flex items-end justify-between gap-3 px-gutter">
+              <div>
+                <h2 id={id} className="text-xl text-text">
+                  {water.label}
+                </h2>
+                <p className="mt-1 text-xs text-text-secondary">{water.line}</p>
+              </div>
+              <Link
+                href={`/explore?habitat=${water.value}`}
+                aria-label={`See all ${water.label.toLowerCase()}`}
+                className="rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                See all
+              </Link>
+            </div>
+            <ul className="mt-4 flex snap-x scroll-px-gutter gap-3 overflow-x-auto px-gutter pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {from.map((offer) => (
+                <li key={offer.item.id} className="w-44 shrink-0 snap-start">
+                  <OfferTile offer={offer} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
 
       <div className="px-gutter">
         <NearbyStores place={place} />
@@ -235,8 +289,8 @@ function Storefront({ place }: { place: Place }) {
   );
 }
 
-/** A first few of what is on sale, one tile per kind of fish. */
-function FreshPicks({ state, onRetry, place }: { state: Offers; onRetry: () => void; place: Place }) {
+/** A first few of what is on sale, one tile per fish. */
+function FreshPicks({ state, picks, onRetry, place }: { state: Offers; picks: Offer[]; onRetry: () => void; place: Place }) {
   if (state.status === "loading") {
     return (
       <div className="grid grid-cols-2 gap-3">
@@ -269,11 +323,6 @@ function FreshPicks({ state, onRetry, place }: { state: Offers; onRetry: () => v
   if (state.status === "elsewhere") {
     return null;
   }
-
-  // The same fish from several shops is one pick: the first, which is the one
-  // from the nearest open shop.
-  const seen = new Set<string>();
-  const picks = state.offers.filter((offer) => !seen.has(offer.item.fish.id) && seen.add(offer.item.fish.id)).slice(0, PICKS);
   if (picks.length === 0) {
     return <p className="text-sm text-text-secondary">Nothing is on sale near {place.label} right now.</p>;
   }
