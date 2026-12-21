@@ -397,6 +397,86 @@
 }
 
 /*
+ * The two-thumb slider (components/ui/range-slider.tsx): two range inputs on
+ * top of each other. The inputs themselves are see-through and let touches
+ * fall through; only their thumbs take them, so either thumb can be grabbed
+ * wherever it is. `--from` and `--to` are where the thumbs stand, for the
+ * filled part of the track between them.
+ */
+.range-track {
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 0.25rem;
+  margin-top: -0.125rem;
+  border-radius: var(--radius-chip);
+  background: linear-gradient(
+    to right,
+    var(--color-border) var(--from),
+    var(--color-primary) var(--from) var(--to),
+    var(--color-border) var(--to)
+  );
+}
+
+.range input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  background: none;
+  pointer-events: none;
+  appearance: none;
+}
+
+.range input:focus-visible {
+  outline: none;
+}
+
+.range input::-webkit-slider-thumb {
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 2px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  cursor: grab;
+  pointer-events: auto;
+  appearance: none;
+  transition: transform 0.2s var(--ease-spring);
+}
+
+.range input::-moz-range-thumb {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.range input::-moz-range-track {
+  background: none;
+}
+
+.range input:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+  cursor: grabbing;
+}
+
+.range input:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--color-primary) 25%, transparent),
+    var(--shadow-raised);
+}
+
+.range input:focus-visible::-moz-range-thumb {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--color-primary) 25%, transparent),
+    var(--shadow-raised);
+}
+
+/*
  * The moment an order is placed (components/order-placed.tsx): a fish leaps
  * out of the water in an arc and dives back in, throwing drops where it leaves
  * and where it lands. `.leap` is a window whose lower edge is the water line,
