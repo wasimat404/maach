@@ -81,12 +81,19 @@ const (
 	// sweepBatch is how many it declines per query. A sweep keeps going while
 	// batches come back full.
 	sweepBatch = 100
+
+	// sessionSweepEvery is how often expired sessions are cleared out, and
+	// sessionSweepBatch how many go per statement, so that no single delete
+	// holds the table for long.
+	sessionSweepEvery = time.Hour
+	sessionSweepBatch = 5000
 )
 
 // work runs the platform's background duties until ctx is done. There are
-// two. It declines orders that a store has left unanswered for ten minutes,
-// which gives the fish back to the store's stock and tells the customer. And
-// it sends notifications on to the browsers people have switched them on in.
+// three. It declines orders that a store has left unanswered for ten minutes,
+// which gives the fish back to the store's stock and tells the customer. It
+// sends notifications on to the browsers people have switched them on in. And
+// once an hour it deletes the sessions that have expired.
 //
 // Any number of workers may run at once. Each order is decided under its own
 // row lock, so two workers that pick up the same order decline it once, and
@@ -129,17 +136,45 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	}
 	svc := newOrders(pool, orders.NewHub(rdb, "", log), shops, notified, log, time.Now)
 
+	sessions := dbgen.New(pool)
+
 	log.Info("worker started", zap.Duration("sweep_every", sweepEvery))
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
+	var sessionsSwept time.Time
 	for {
 		sweep(ctx, svc, sweepBatch, log)
+		if time.Since(sessionsSwept) >= sessionSweepEvery {
+			sweepSessions(ctx, sessions, sessionSweepBatch, log)
+			sessionsSwept = time.Now()
+		}
 		select {
 		case <-ctx.Done():
 			log.Info("worker stopping")
 			return nil
 		case <-tick.C:
 		}
+	}
+}
+
+// sweepSessions deletes the sessions that are past their expiry, a batch at a
+// time until a batch comes back short. Several workers doing it at once only
+// find less to delete.
+func sweepSessions(ctx context.Context, q *dbgen.Queries, batch int32, log *zap.Logger) {
+	var total int64
+	for ctx.Err() == nil {
+		deleted, err := q.DeleteExpiredSessions(ctx, batch)
+		if err != nil {
+			log.Error("sweep for expired sessions failed", zap.Error(err))
+			break
+		}
+		total += deleted
+		if deleted < int64(batch) {
+			break
+		}
+	}
+	if total > 0 {
+		log.Info("deleted expired sessions", zap.Int64("count", total))
 	}
 }
 

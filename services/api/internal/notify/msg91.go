@@ -83,14 +83,21 @@ func (m *MSG91) SendOTP(ctx context.Context, phone, code string) error {
 		return fmt.Errorf("msg91: status %d with a non-JSON body", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 || parsed.Type != "success" {
-		return fmt.Errorf("msg91: status %d: %w", resp.StatusCode, errors.New(sanitize(parsed.Message, code)))
+		return fmt.Errorf("msg91: status %d: %w", resp.StatusCode, errors.New(sanitize(parsed.Message, code, phone)))
 	}
 	return nil
 }
 
-// sanitize keeps provider messages short and guarantees the code is not echoed back.
-func sanitize(message, code string) string {
-	message = strings.ReplaceAll(message, code, "[redacted]")
+// sanitize keeps provider messages short and guarantees that neither the code
+// nor the number is echoed back into our logs, in any of the forms the number
+// may be written in: with the plus, with the country code alone, or bare.
+func sanitize(message, code, phone string) string {
+	digits := strings.TrimPrefix(phone, "+")
+	for _, secret := range []string{code, phone, digits, strings.TrimPrefix(digits, "91")} {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[redacted]")
+		}
+	}
 	if len(message) > 200 {
 		message = message[:200]
 	}

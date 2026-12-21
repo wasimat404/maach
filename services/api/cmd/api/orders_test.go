@@ -42,6 +42,17 @@ func newMarket(t *testing.T) *market {
 	return m
 }
 
+// newcomer puts a different customer, living at the same address, in the
+// market's customer's place. One person may have only so many unfinished
+// orders, and only so many fall through in a day; a test that needs more
+// orders than that, and does not care whose they are, takes them from
+// several people as a real store would.
+func (m *market) newcomer() {
+	m.a.t.Helper()
+	m.customer = m.a.customer()
+	m.home = m.a.addAddress(m.customer, home())
+}
+
 func line(item inventory.Response, cut string, grams int) map[string]any {
 	return map[string]any{"vendor_item_id": item.ID, "cut_code": cut, "quantity_grams": grams}
 }

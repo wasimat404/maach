@@ -130,6 +130,16 @@ func newRefreshToken() (token, hash string, err error) {
 	return token, hashRefreshToken(token), nil
 }
 
+// wellFormedRefreshToken reports whether token could be one of ours: 32 bytes
+// in unpadded URL-safe base64.
+func wellFormedRefreshToken(token string) bool {
+	if len(token) != base64.RawURLEncoding.EncodedLen(32) {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(token)
+	return err == nil
+}
+
 // hashRefreshToken is plain SHA-256: the token is 256 random bits, so there is
 // nothing for a slow hash or a pepper to protect.
 func hashRefreshToken(token string) string {

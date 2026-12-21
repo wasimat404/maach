@@ -21,6 +21,7 @@ var (
 	ErrAddressNotFound     = errors.New("orders: the customer has no such address")
 	ErrOutsideDeliveryArea = errors.New("orders: the store does not deliver to that address")
 	ErrOrderTooLarge       = errors.New("orders: the cart is worth more than a single order may be")
+	ErrOwnStore            = errors.New("orders: a store's owner cannot order from their own store")
 )
 
 // CartError says what is wrong with individual lines of a cart: sold out, too
@@ -88,6 +89,12 @@ func quote(ctx context.Context, q *dbgen.Queries, customerID uuid.UUID, cart Car
 	}
 	if err != nil {
 		return Quote{}, fmt.Errorf("orders: load store: %w", err)
+	}
+	// An owner who could buy from their own counter could also deliver the
+	// order to themselves and review it: as many five-star reviews as they
+	// cared to write, with no fish and no money changing hands.
+	if store.Vendor.OwnerUserID == customerID {
+		return Quote{}, ErrOwnStore
 	}
 	if !store.Delivers {
 		return Quote{}, ErrOutsideDeliveryArea

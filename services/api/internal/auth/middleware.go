@@ -62,3 +62,11 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// ByUser names the signed-in caller, for rate limits that count per account.
+// It is for routes behind Authenticate; anywhere else every caller would be
+// counted as one.
+func ByUser(r *http.Request) string {
+	principal, _ := PrincipalFrom(r.Context())
+	return principal.UserID.String()
+}

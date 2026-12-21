@@ -13,10 +13,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -326,10 +324,13 @@ func (p *pushRig) signedByUs(d delivery) {
 		p.t.Errorf("the header names key %s, not this installation's", key)
 	}
 	point, err := base64.RawURLEncoding.DecodeString(p.keys.Public)
-	if err != nil || len(point) != 65 {
+	if err != nil {
 		p.t.Fatalf("public key: %v", err)
 	}
-	public := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(point[1:33]), Y: new(big.Int).SetBytes(point[33:])}
+	public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+	if err != nil {
+		p.t.Fatalf("public key: %v", err)
+	}
 	claims := jwt.MapClaims{}
 	if _, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return public, nil },
 		jwt.WithValidMethods([]string{"ES256"}), jwt.WithAudience(p.service.URL), jwt.WithSubject(pushSubject),
@@ -357,7 +358,7 @@ func (a *app) subscribed(token string, b *browser) *browser {
 
 func (a *app) unsubscribe(token, endpoint string) result {
 	a.t.Helper()
-	return a.call(http.MethodDelete, "/v1/me/push-subscriptions?endpoint="+url.QueryEscape(endpoint), token, nil)
+	return a.call(http.MethodDelete, "/v1/me/push-subscriptions", token, map[string]string{"endpoint": endpoint})
 }
 
 // subscriptionsOf counts the browsers the account with this phone is notified on.
@@ -481,7 +482,7 @@ func TestSubscriptionsThatAreRefused(t *testing.T) {
 	if res := a.unsubscribe("", good.endpoint); res.status != http.StatusUnauthorized {
 		t.Errorf("unsubscribing without a token: %d, want 401", res.status)
 	}
-	if res := a.call(http.MethodDelete, "/v1/me/push-subscriptions", me, nil); res.status != http.StatusUnprocessableEntity {
+	if res := a.call(http.MethodDelete, "/v1/me/push-subscriptions", me, map[string]string{}); res.status != http.StatusUnprocessableEntity {
 		t.Errorf("unsubscribing nothing in particular: %d, want 422", res.status)
 	}
 

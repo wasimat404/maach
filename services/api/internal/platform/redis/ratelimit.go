@@ -10,12 +10,16 @@ import (
 
 // Limiter is a fixed-window rate limiter backed by Redis, shared by every API pod.
 type Limiter struct {
-	client *goredis.Client
+	client    *goredis.Client
+	namespace string
 }
 
-// NewLimiter returns a limiter using the given client.
-func NewLimiter(client *goredis.Client) *Limiter {
-	return &Limiter{client: client}
+// NewLimiter returns a limiter using the given client. namespace is put in
+// front of every key, as with NewCache and for the same reason: the test
+// suite shares one Redis, and some limits count everybody together. A
+// deployment passes the empty string.
+func NewLimiter(client *goredis.Client, namespace string) *Limiter {
+	return &Limiter{client: client, namespace: namespace}
 }
 
 // Decision is the outcome of one Allow call.
@@ -38,7 +42,7 @@ return {count, redis.call('PTTL', KEYS[1])}
 // Allow counts one event against key and reports whether it is within limit for
 // the current window. The window starts at the first event.
 func (l *Limiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (Decision, error) {
-	res, err := allowScript.Run(ctx, l.client, []string{"rl:" + key}, window.Milliseconds()).Int64Slice()
+	res, err := allowScript.Run(ctx, l.client, []string{l.namespace + "rl:" + key}, window.Milliseconds()).Int64Slice()
 	if err != nil {
 		return Decision{}, fmt.Errorf("ratelimit: %w", err)
 	}

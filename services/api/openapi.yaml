@@ -10,6 +10,15 @@ info:
     `maach_refresh` cookie for a new access token and rotates the cookie.
 
     Errors always use the `Error` envelope. Money is integer paise; weights are grams.
+
+    A request body must be sent as `Content-Type: application/json`; anything
+    else is answered 415 `unsupported_media_type`. A query string that is not
+    valid UTF-8 text is answered 400 `invalid_query`.
+
+    Every group of endpoints has a ceiling on how fast one client may call
+    it, set far above what a person does: by client address for the public
+    and sign-in endpoints, by account for everything a session can call. Past
+    it the answer is 429 `rate_limited` with a `Retry-After` header.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -75,8 +84,14 @@ paths:
       operationId: requestOtp
       summary: Send a 6-digit sign-in code by SMS
       description: |
-        Limited to 5 requests per phone and 20 per client address per hour. The
-        response is the same whether or not the number has an account.
+        Limited to 5 requests per phone per hour and 10 per day, and 20 per
+        client address per hour. The response is the same whether or not the
+        number has an account.
+
+        The response carries a `challenge`. Keep it and send it back with the
+        code: a code can only be verified by whoever asked for it. Asking
+        again does not cancel an earlier code; each stays good, under its own
+        challenge, until it expires.
       security: []
       requestBody:
         required: true
@@ -95,8 +110,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [expires_in]
+                required: [challenge, expires_in]
                 properties:
+                  challenge:
+                    type: string
+                    minLength: 22
+                    maxLength: 22
+                    description: Send this back to `POST /v1/auth/otp/verify` with the code.
                   expires_in:
                     type: integer
                     description: Seconds until the code expires.
@@ -104,7 +124,9 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429":
-          description: Too many requests for this phone or address.
+          description: |
+            Too many requests for this phone or address, or sign-in codes are
+            being requested faster than the installation sends them.
           headers:
             Retry-After:
               schema: { type: integer }
@@ -126,7 +148,8 @@ paths:
       description: |
         Creates the user on first sign-in. `role` sets the role of a new user;
         an existing customer who signs in with `role: vendor` becomes a vendor.
-        A code allows 3 attempts and works once.
+        A code allows 3 attempts and works once, and only together with the
+        `challenge` that was returned when it was requested.
       security: []
       requestBody:
         required: true
@@ -135,9 +158,14 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [phone, code]
+              required: [phone, challenge, code]
               properties:
                 phone: { $ref: "#/components/schemas/Phone" }
+                challenge:
+                  type: string
+                  minLength: 22
+                  maxLength: 22
+                  description: The `challenge` from `POST /v1/auth/otp/request`.
                 code:
                   type: string
                   pattern: '^[0-9]{6}$'
@@ -149,7 +177,7 @@ paths:
         "200": { $ref: "#/components/responses/Login" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401":
-          description: "`invalid_otp` (wrong, expired or used) or `otp_attempts_exceeded` (request a new code)."
+          description: "`invalid_otp` (wrong, expired, used, or not the code for this challenge) or `otp_attempts_exceeded` (request a new code)."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -308,6 +336,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "409": { $ref: "#/components/responses/DocumentsLocked" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429":
           description: Too many upload requests for this store (`rate_limited`).
@@ -327,6 +356,9 @@ paths:
       description: |
         Replaces the store's current document of the same kind, if any, and puts
         it back in review. Safe to retry.
+
+        What is filed is a copy of the upload, taken at this moment. Nothing
+        sent to `upload_url` afterwards changes it.
       requestBody:
         required: true
         content:
@@ -351,6 +383,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/StoreNotRegistered" }
+        "409": { $ref: "#/components/responses/DocumentsLocked" }
         "422":
           description: |
             `validation_failed`. `fields.key` says whether the key belongs to
@@ -1186,12 +1219,22 @@ paths:
       description: |
         Forgets one of the caller's subscriptions. A subscription that is not
         there, or is someone else's, is left alone and the answer is the same.
-      parameters:
-        - name: endpoint
-          in: query
-          required: true
-          description: The subscription's endpoint URL.
-          schema: { type: string, maxLength: 2048 }
+
+        The endpoint goes in the body. Whoever knows it can try to send to
+        the browser, and a URL is written to logs along its way.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint]
+              properties:
+                endpoint:
+                  type: string
+                  maxLength: 2048
+                  description: The subscription's endpoint URL.
       responses:
         "204": { description: The caller is no longer notified there. }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -1226,6 +1269,11 @@ paths:
               schema: { $ref: "#/components/schemas/Quote" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The store is the caller's own (`own_store`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: No approved store with that id (`store_not_found`).
           content:
@@ -1268,6 +1316,16 @@ paths:
         again under the same key returns the order that the first one created,
         with 200 instead of 201, so a client that lost the response can simply
         retry. The same key with a different cart is refused.
+
+        Send `expected_total_paise`, the total the customer confirmed. If a
+        price changed in between and the cart now comes to something else,
+        the order is not placed.
+
+        An order paid in cash holds the store's fish while costing nothing
+        until it arrives, so an account may have 3 unfinished orders at a
+        time, and is asked to wait a day once 5 of its orders within 24 hours
+        were cancelled or declined. A store's owner cannot order from their
+        own store.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1291,13 +1349,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The store is the caller's own (`own_store`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: No approved store with that id (`store_not_found`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: The store is not taking orders right now (`store_closed`).
+          description: |
+            `store_closed`: the store is not taking orders right now.
+            `price_changed`: the total is no longer `expected_total_paise`;
+            price the cart again and let the customer confirm.
+            `too_many_open_orders`: the caller already has 3 unfinished orders.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: |
+            `ordering_paused`: too many of the caller's recent orders were
+            cancelled or declined. `rate_limited`: orders are being sent
+            faster than a person places them.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1846,6 +1921,14 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: The body is not valid JSON, has unknown fields, or a query parameter is invalid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DocumentsLocked:
+      description: |
+        `documents_locked`: the store has been approved or suspended. Its
+        documents are what that decision was made on and can no longer be
+        replaced by its owner.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -2579,6 +2662,14 @@ components:
             customer_note:
               type: [string, "null"]
               maxLength: 500
+            expected_total_paise:
+              type: integer
+              format: int64
+              minimum: 1
+              description: |
+                The `total_paise` the customer was shown and confirmed. The
+                order is refused with `price_changed` if it would now cost
+                anything else.
 
     OrderStore:
       type: object

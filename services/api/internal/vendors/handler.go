@@ -35,13 +35,13 @@ func NewHandler(svc *Service, docs *Documents, log *zap.Logger) *Handler {
 }
 
 type registerBody struct {
-	Name            string   `json:"name" validate:"required,min=3,max=80"`
+	Name            string   `json:"name" validate:"required,notblank,min=3,max=80"`
 	Description     *string  `json:"description" validate:"omitempty,max=500"`
 	Phone           string   `json:"phone" validate:"required,in_mobile"`
 	Email           *string  `json:"email" validate:"omitempty,email,max=254"`
-	Line1           string   `json:"line1" validate:"required,max=120"`
+	Line1           string   `json:"line1" validate:"required,notblank,max=120"`
 	Line2           *string  `json:"line2" validate:"omitempty,max=120"`
-	City            string   `json:"city" validate:"required,max=60"`
+	City            string   `json:"city" validate:"required,notblank,max=60"`
 	Pincode         string   `json:"pincode" validate:"required,pincode"`
 	Lat             *float64 `json:"lat" validate:"required,min=-90,max=90"`
 	Lng             *float64 `json:"lng" validate:"required,min=-180,max=180"`

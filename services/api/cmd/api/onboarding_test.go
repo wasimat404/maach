@@ -85,16 +85,16 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 	})
 	inbox := &smsInbox{}
 	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
-	limiter := redis.NewLimiter(rdb)
+	// Tests share one Redis while each has its own database, so each gets its
+	// own corner of it for what it caches and what it counts.
+	cacheNamespace := "test-" + uuid.NewString() + ":"
+	limiter := redis.NewLimiter(rdb, cacheNamespace)
 	authSvc := auth.NewService(pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), auth.OTPTTL),
-		limiter, inbox, tokens, log)
+		limiter, inbox, tokens, 1_000_000, log)
 	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
 	catalogSvc := catalog.NewService(pool)
-	// Tests have one database, so browsing reads from the same pool. They also
-	// share one Redis while each has its own database, so each gets its own
-	// corner of the cache.
-	cacheNamespace := "test-" + uuid.NewString() + ":"
+	// Tests have one database, so browsing reads from the same pool.
 	storefrontSvc := storefront.NewService(pool, catalogSvc, redis.NewCache(rdb, cacheNamespace, log), log)
 
 	a := &app{t: t, pool: pool, rdb: rdb, cacheNamespace: cacheNamespace, inbox: inbox, logs: logs, now: time.Now()}
@@ -173,6 +173,9 @@ func (a *app) callWith(method, path, token string, body any, headers map[string]
 		}
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.RemoteAddr = dbtest.RandomIP(a.t).String() + ":40000"
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -188,13 +191,20 @@ func (a *app) callWith(method, path, token string, body any, headers map[string]
 // signIn performs the real OTP flow and returns an access token.
 func (a *app) signIn(phone, role string) string {
 	a.t.Helper()
-	if res := a.call(http.MethodPost, "/v1/auth/otp/request", "", map[string]string{"phone": phone}); res.status != http.StatusOK {
+	res := a.call(http.MethodPost, "/v1/auth/otp/request", "", map[string]string{"phone": phone})
+	if res.status != http.StatusOK {
 		a.t.Fatalf("otp request: %d %s", res.status, res.raw)
 	}
+	var requested struct {
+		Challenge string `json:"challenge"`
+	}
+	res.into(a.t, &requested)
 	a.inbox.mu.Lock()
 	code := a.inbox.codes[phone]
 	a.inbox.mu.Unlock()
-	res := a.call(http.MethodPost, "/v1/auth/otp/verify", "", map[string]string{"phone": phone, "code": code, "role": role})
+	res = a.call(http.MethodPost, "/v1/auth/otp/verify", "", map[string]string{
+		"phone": phone, "challenge": requested.Challenge, "code": code, "role": role,
+	})
 	if res.status != http.StatusOK {
 		a.t.Fatalf("otp verify: %d %s", res.status, res.raw)
 	}

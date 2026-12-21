@@ -76,6 +76,22 @@ func TestMSG91SendOTP(t *testing.T) {
 		})
 	}
 
+	// A provider that quotes the request back in its error would otherwise put
+	// a customer's number into our logs, in whichever way it writes numbers.
+	t.Run("a provider error that quotes the number or the code is logged without them", func(t *testing.T) {
+		digits := strings.TrimPrefix(phone, "+")
+		for _, echo := range []string{phone, digits, strings.TrimPrefix(digits, "91"), code} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"type":"error","message":"Invalid request for `+echo+`"}`)
+			}))
+			err := notify.NewMSG91(srv.URL, "k", "t", 5*time.Minute).SendOTP(context.Background(), phone, code)
+			srv.Close()
+			if err == nil || strings.Contains(err.Error(), echo) || !strings.Contains(err.Error(), "[redacted]") {
+				t.Errorf("provider echoed %q; the error is %v", echo, err)
+			}
+		}
+	})
+
 	t.Run("transport errors do not leak the code or the key", func(t *testing.T) {
 		srv := httptest.NewServer(http.NotFoundHandler())
 		srv.Close() // connection refused from here on

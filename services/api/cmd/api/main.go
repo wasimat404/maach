@@ -93,10 +93,26 @@ func newLogger(cfg config.Config) (*zap.Logger, error) {
 	return zc.Build()
 }
 
-// browseRequestsPerMinute is the most one client address may ask of the public
-// browsing endpoints. Fifty a second is far beyond a person, and beyond a
-// carrier's worth of people behind one address; see httpx.Throttle.
-const browseRequestsPerMinute = 3000
+// Ceilings on how fast one client may call the API; see httpx.Throttle.
+const (
+	// browseRequestsPerMinute is per client address, over the public browsing
+	// endpoints. Fifty a second is far beyond a person, and beyond a carrier's
+	// worth of people behind one address.
+	browseRequestsPerMinute = 3000
+	// signInRequestsPerMinute is per client address, over /v1/auth. The app
+	// refreshes its token once per page load and a person signs in rarely, so
+	// ten a second is again a carrier's worth of people.
+	signInRequestsPerMinute = 600
+	// accountRequestsPerMinute is per signed-in account, over everything a
+	// session can call. A screen makes a handful of requests; someone tapping
+	// a quantity up and down makes a few a second for a moment.
+	accountRequestsPerMinute = 300
+	// ordersPerTenMinutes is per signed-in account, over placing orders.
+	// orders.MaxOpenOrders is the limit that matters; this keeps an account
+	// from finding that out a thousand times a minute, each time locking
+	// rows that real orders need.
+	ordersPerTenMinutes = 10
+)
 
 func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err := cfg.ValidateServe(); err != nil {
@@ -125,7 +141,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err != nil {
 		return err
 	}
-	limiter := redis.NewLimiter(rdb)
+	limiter := redis.NewLimiter(rdb, "")
 	documents := vendors.NewDocuments(pool, kyc, limiter, log)
 	catalogSvc := catalog.NewService(pool)
 	browseCatalog := catalog.NewService(browse)
@@ -153,8 +169,16 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		limiter,
 		newOTPSender(cfg),
 		tokens,
+		cfg.OTPMaxSendsPerMinute,
 		log,
 	)
+	throttle := func(name string, limit int, window time.Duration, who func(*http.Request) string) func(http.Handler) http.Handler {
+		return httpx.Throttle(name, func(ctx context.Context, key string) (bool, time.Duration, error) {
+			d, err := limiter.Allow(ctx, key, limit, window)
+			return d.Allowed, d.RetryAfter, err
+		}, who, log)
+	}
+	byAddress := httpx.ByAddress(cfg.TrustedProxyHops)
 
 	handler := newRouter(routerDeps{
 		log: log,
@@ -175,10 +199,13 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
 		orders:       orders.NewHandler(ordersSvc, hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
-		browseThrottle: httpx.Throttle("browse", func(ctx context.Context, key string) (bool, time.Duration, error) {
-			d, err := limiter.Allow(ctx, key, browseRequestsPerMinute, time.Minute)
-			return d.Allowed, d.RetryAfter, err
-		}, cfg.TrustedProxyHops, log),
+		https:        cfg.Env == config.EnvProduction,
+		throttles: throttles{
+			browse:   throttle("browse", browseRequestsPerMinute, time.Minute, byAddress),
+			signIn:   throttle("auth", signInRequestsPerMinute, time.Minute, byAddress),
+			account:  throttle("account", accountRequestsPerMinute, time.Minute, auth.ByUser),
+			ordering: throttle("ordering", ordersPerTenMinutes, 10*time.Minute, auth.ByUser),
+		},
 	})
 
 	srv := &http.Server{

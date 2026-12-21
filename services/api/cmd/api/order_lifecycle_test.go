@@ -49,6 +49,23 @@ var vendorSteps = []struct{ action, status string }{
 	{"delivered", "delivered"},
 }
 
+// walk has the store press its buttons on a placed order until it reaches
+// the given status.
+func (m *market) walk(o orders.Response, status string) orders.Response {
+	m.a.t.Helper()
+	for _, step := range vendorSteps {
+		var res result
+		if o, res = m.act(o, "vendor", step.action); res.status != http.StatusOK {
+			m.a.t.Fatalf("%s: %d %s", step.action, res.status, res.raw)
+		}
+		if step.status == status {
+			return o
+		}
+	}
+	m.a.t.Fatalf("walk: the store has no button that leads to %q", status)
+	return o
+}
+
 // orderIn places an order and walks it forward to the given status.
 func (m *market) orderIn(status string) orders.Response {
 	m.a.t.Helper()
@@ -57,12 +74,8 @@ func (m *market) orderIn(status string) orders.Response {
 		return o
 	}
 	for _, step := range vendorSteps {
-		var res result
-		if o, res = m.act(o, "vendor", step.action); res.status != http.StatusOK {
-			m.a.t.Fatalf("%s: %d %s", step.action, res.status, res.raw)
-		}
 		if step.status == status {
-			return o
+			return m.walk(o, status)
 		}
 	}
 	// The three ways out of the main line.
@@ -183,6 +196,9 @@ func TestEveryTransitionIsAllowedOrRefused(t *testing.T) {
 				expected = expected || ok == name
 			}
 			t.Run(from+"/"+name, func(t *testing.T) {
+				// Every case is its own customer's order: there are more of
+				// them than one person may have under way.
+				m.newcomer()
 				o := m.orderIn(from)
 				after, res := m.act(o, b.who, b.action)
 				if expected {
@@ -207,8 +223,11 @@ func TestDecliningAndCancelling(t *testing.T) {
 	t.Run("a store must say why it declines", func(t *testing.T) {
 		o := m.placed()
 		path := fmt.Sprintf("/v1/vendor/orders/%s/decline", o.ID)
-		for _, body := range []any{nil, map[string]any{}, map[string]any{"reason": "   "}} {
-			if res := a.call(http.MethodPost, path, m.vendor, body); res.status != http.StatusUnprocessableEntity && res.status != http.StatusBadRequest {
+		if res := a.call(http.MethodPost, path, m.vendor, nil); res.status != http.StatusUnsupportedMediaType {
+			t.Errorf("decline with no body at all: %d %s", res.status, res.raw)
+		}
+		for _, body := range []any{map[string]any{}, map[string]any{"reason": "   "}} {
+			if res := a.call(http.MethodPost, path, m.vendor, body); res.status != http.StatusUnprocessableEntity {
 				t.Errorf("decline with %v: %d %s", body, res.status, res.raw)
 			}
 		}
@@ -257,6 +276,7 @@ func TestDecliningAndCancelling(t *testing.T) {
 
 	t.Run("accepting and cancelling at the same moment: one of them wins", func(t *testing.T) {
 		for round := range 10 {
+			m.newcomer()
 			o := m.placed()
 			var accepted, cancelled result
 			var wg sync.WaitGroup
@@ -354,11 +374,17 @@ func TestOrderLists(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 
-	// Five orders, a moment apart; the third is accepted.
+	// Five orders, a moment apart. One person may have three under way, so
+	// the first two are delivered before the others are placed. Of those, the
+	// first is accepted.
 	var placed []orders.Response
 	for i := range 5 {
 		a.now = tuesdayMorning.Add(time.Duration(i) * time.Minute)
-		placed = append(placed, m.placed())
+		o := m.placed()
+		if i < 2 {
+			m.walk(o, "delivered")
+		}
+		placed = append(placed, o)
 	}
 	if _, res := m.act(placed[2], "vendor", "accept"); res.status != http.StatusOK {
 		t.Fatalf("accept: %d", res.status)
@@ -403,8 +429,11 @@ func TestOrderLists(t *testing.T) {
 		if accepted := list("/v1/vendor/orders?status=accepted", m.vendor); numbers(accepted) != placed[2].Number {
 			t.Errorf("accepted = %q, want %q", numbers(accepted), placed[2].Number)
 		}
-		if waiting := list("/v1/vendor/orders?status=placed", m.vendor); len(waiting.Items) != 4 {
-			t.Errorf("%d orders waiting, want 4", len(waiting.Items))
+		if waiting := list("/v1/vendor/orders?status=placed", m.vendor); len(waiting.Items) != 2 {
+			t.Errorf("%d orders waiting, want 2", len(waiting.Items))
+		}
+		if done := list("/v1/vendor/orders?status=delivered", m.vendor); len(done.Items) != 2 {
+			t.Errorf("%d orders delivered, want 2", len(done.Items))
 		}
 		wantCode(t, a.call(http.MethodGet, "/v1/vendor/orders?status=lost", m.vendor, nil), http.StatusBadRequest, "invalid_status")
 	})
@@ -474,6 +503,7 @@ func TestUnansweredOrdersAreDeclinedAfterTenMinutes(t *testing.T) {
 	t.Run("a batch smaller than the backlog is finished by the next sweeps", func(t *testing.T) {
 		a.now = tuesdayMorning.Add(time.Hour)
 		for range 5 {
+			m.newcomer()
 			m.placed()
 		}
 		a.now = a.now.Add(orders.VendorTimeout + time.Minute)
@@ -494,6 +524,7 @@ func TestUnansweredOrdersAreDeclinedAfterTenMinutes(t *testing.T) {
 	t.Run("the worker's sweep clears a backlog larger than its batch", func(t *testing.T) {
 		a.now = tuesdayMorning.Add(2 * time.Hour)
 		for range 5 {
+			m.newcomer()
 			m.placed()
 		}
 		a.now = a.now.Add(orders.VendorTimeout + time.Minute)
@@ -658,12 +689,16 @@ func TestFollowingAnOrderLive(t *testing.T) {
 	})
 
 	t.Run("one account can follow only so many orders at once", func(t *testing.T) {
+		// The limit is on streams, whatever they follow: one order open in
+		// six tabs counts as six.
+		m.newcomer()
+		watched := m.placed()
 		for i := range orders.MaxStreamsPerUser {
-			if got := follow(t, server, m.customer, m.placed().ID, "").status; got != http.StatusOK {
+			if got := follow(t, server, m.customer, watched.ID, "").status; got != http.StatusOK {
 				t.Fatalf("stream %d: %d", i+1, got)
 			}
 		}
-		if got := follow(t, server, m.customer, m.placed().ID, "").status; got != http.StatusTooManyRequests {
+		if got := follow(t, server, m.customer, watched.ID, "").status; got != http.StatusTooManyRequests {
 			t.Errorf("one more than the limit: %d, want 429", got)
 		}
 	})
