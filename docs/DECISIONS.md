@@ -569,3 +569,29 @@ Asked for: fish grouped the way a market groups them (sea fish, river fish, pond
 - `rating` is the store's rating, since reviews are of orders and stores. A store with no reviews sorts last and does not pass `min_rating`.
 - There is no "in stock only". What a store has run out of is not in this list to begin with, so the switch in the design's filter sheet would do nothing.
 - The cache key prefix moved from `sf1:` to `sf2:`: a cached fish now has a habitat, and an entry written by the old code does not.
+
+## Fish by water on Home, and Explore's filters (2026-12-21)
+
+Built on the habitat and the arranging parameters of the section above.
+
+**Home**
+
+- "Shop by category" is seven groups in one sideways-scrolling row: the four waters (pond, river, estuary, sea) and the three things on the counter that are not plain fish (prawns, crab, dry fish). A water links to Explore by `habitat`, the others by `kind`.
+- Under "Fresh picks", the counter is laid out water by water: a row of fish for each, with "See all". A water nobody nearby is selling from has no row.
+- One request feeds the picks and every row: the first hundred offers near the customer, grouped in the browser. Asking once per row would be five requests for the same cached list.
+- Each row and the picks show a fish once, from the nearest open shop that has it.
+
+**Explore**
+
+- The chip row under the search box is the waters. The design's row mixed waters with "Dry Fish"; kinds moved into the sheet so that a water and a kind can be combined (pond prawns).
+- The filter sheet is the design's, with what the API can answer: water, kind, price per kilogram, the shop's rating, cut and sort. Choices are made on a draft and applied with the button, which says how many fish they leave (up to "100+", one page of the API).
+- The design's "Available in stock only" switch is left out: nothing sold out is listed.
+- The price slider is two native range inputs over one track, so keyboard, touch and screen readers work as for any slider. Its ends, ₹100 and ₹3,000 a kilogram, mean "no limit this side"; the top reads "and above".
+- Everything chosen is in the address bar (`habitat`, `kind`, `cut`, `min`, `max`, `rating`, `sort`, `q`). A value that is not one of the choices is ignored, so a stale link shows more, never an error.
+- What is narrowing the list is shown as chips that can be taken off one by one, with "Clear all". Clearing keeps the sort: it is an order, not a filter.
+- A row shows the price per kilogram beside the pack, since that is what the list is sorted and filtered by.
+- "Best price" marks the cheapest of a fish that more than one shop sells, and only once every page is loaded: with part of the list in hand, the cheapest seen is not known to be the cheapest.
+
+**Admin**
+
+- The fish form has "Where it comes from", and the catalogue table shows it under the category.
