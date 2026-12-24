@@ -10,6 +10,7 @@ import (
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/geo"
 	"maach/services/api/internal/i18n"
+	"maach/services/api/internal/inventory"
 )
 
 // Payment methods (orders.payment_method) and statuses (orders.payment_status).
@@ -78,6 +79,11 @@ type ItemResponse struct {
 	PricePerKgPaise        int32                `json:"price_per_kg_paise"`
 	CutSurchargePerKgPaise int32                `json:"cut_surcharge_per_kg_paise"`
 	LineTotalPaise         int64                `json:"line_total_paise"`
+	// AfterCutPercent and PiecesPerKg are the store's estimates of what the
+	// cut leaves of the weight paid for and how many pieces a kilogram makes,
+	// as they stood when the line was priced. Null where the store gave none.
+	AfterCutPercent *inventory.Span `json:"after_cut_percent"`
+	PiecesPerKg     *inventory.Span `json:"pieces_per_kg"`
 }
 
 // EventResponse is one step of an order's history as JSON. It says what
@@ -155,6 +161,8 @@ func NewResponse(s Summary) Response {
 			Names: it.FishNameSnapshot, CutCode: it.CutCode, CutNames: row.CutNames,
 			QuantityGrams: it.QuantityGrams, PricePerKgPaise: it.PricePerKgPaise,
 			CutSurchargePerKgPaise: it.CutSurchargePerKgPaise, LineTotalPaise: int64(it.LineTotalPaise),
+			AfterCutPercent: inventory.SpanFrom(it.AfterCutMinPercent, it.AfterCutMaxPercent),
+			PiecesPerKg:     inventory.SpanFrom(it.PiecesPerKgMin, it.PiecesPerKgMax),
 		}
 	}
 	if s.Review != nil {

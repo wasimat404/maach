@@ -5,6 +5,7 @@ import (
 
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/i18n"
+	"maach/services/api/internal/inventory"
 )
 
 // Limits on a cart. They are generous for a household and tight enough that
@@ -29,6 +30,10 @@ type Line struct {
 	QuantityGrams          int32
 	PricePerKgPaise        int32
 	CutSurchargePerKgPaise int32
+	// AfterCutPercent and PiecesPerKg are what the store says the cut leaves
+	// and makes. They change no price: the weight paid for is the weight
+	// before cutting.
+	AfterCutPercent, PiecesPerKg *inventory.Span
 	// FishPaise and CuttingPaise are the two parts of LineTotalPaise.
 	FishPaise      int64
 	CuttingPaise   int64

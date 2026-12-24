@@ -386,6 +386,10 @@ func writeLines(ctx context.Context, q *dbgen.Queries, orderID uuid.UUID, lines 
 			CutSurchargePerKgPaise: l.CutSurchargePerKgPaise,
 			LineTotalPaise:         int32(l.LineTotalPaise), //nolint:gosec // bounded by MaxTotalPaise
 		}
+		// What the customer was told the cut leaves and makes goes on the
+		// order with the price, so the order keeps saying it.
+		rows[i].AfterCutMinPercent, rows[i].AfterCutMaxPercent = l.AfterCutPercent.Ends()
+		rows[i].PiecesPerKgMin, rows[i].PiecesPerKgMax = l.PiecesPerKg.Ends()
 	}
 	var err error
 	q.CreateOrderItems(ctx, rows).Exec(func(_ int, lineErr error) {

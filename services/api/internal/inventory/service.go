@@ -268,7 +268,11 @@ func (s *Service) attachCuts(ctx context.Context, items []Item) error {
 	}
 	for _, row := range rows {
 		i := at[row.VendorItemID]
-		items[i].Cuts = append(items[i].Cuts, Cut{Code: row.CutCode, SurchargePerKgPaise: row.SurchargePerKgPaise})
+		items[i].Cuts = append(items[i].Cuts, Cut{
+			Code: row.CutCode, SurchargePerKgPaise: row.SurchargePerKgPaise,
+			AfterCutPercent: spanFrom(row.AfterCutMinPercent, row.AfterCutMaxPercent),
+			PiecesPerKg:     spanFrom(row.PiecesPerKgMin, row.PiecesPerKgMax),
+		})
 	}
 	return nil
 }
@@ -320,9 +324,20 @@ func replaceCuts(ctx context.Context, q *dbgen.Queries, itemID uuid.UUID, cuts [
 		VendorItemID: itemID,
 		Codes:        make([]string, len(cuts)),
 		Surcharges:   make([]int32, len(cuts)),
+		// A figure not given travels as 0; see the query.
+		AfterCutMinPercents: make([]int16, len(cuts)),
+		AfterCutMaxPercents: make([]int16, len(cuts)),
+		PiecesPerKgMins:     make([]int16, len(cuts)),
+		PiecesPerKgMaxes:    make([]int16, len(cuts)),
 	}
 	for i, c := range cuts {
 		params.Codes[i], params.Surcharges[i] = c.Code, c.SurchargePerKgPaise
+		if c.AfterCutPercent != nil {
+			params.AfterCutMinPercents[i], params.AfterCutMaxPercents[i] = c.AfterCutPercent.Min, c.AfterCutPercent.Max
+		}
+		if c.PiecesPerKg != nil {
+			params.PiecesPerKgMins[i], params.PiecesPerKgMaxes[i] = c.PiecesPerKg.Min, c.PiecesPerKg.Max
+		}
 	}
 	return q.ReplaceItemCuts(ctx, params)
 }

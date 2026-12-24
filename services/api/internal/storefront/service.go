@@ -20,6 +20,7 @@ import (
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/geo"
 	"maach/services/api/internal/i18n"
+	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/platform/redis"
 )
 
@@ -249,6 +250,8 @@ func (s *Service) withCuts(ctx context.Context, listed []listedItem) ([]Item, er
 	for _, c := range rows {
 		cuts[c.VendorItemID] = append(cuts[c.VendorItemID], Cut{
 			Code: c.CutCode, Names: c.Names, SurchargePerKgPaise: c.SurchargePerKgPaise,
+			AfterCutPercent: inventory.SpanFrom(c.AfterCutMinPercent, c.AfterCutMaxPercent),
+			PiecesPerKg:     inventory.SpanFrom(c.PiecesPerKgMin, c.PiecesPerKgMax),
 		})
 	}
 	items := make([]Item, len(listed))

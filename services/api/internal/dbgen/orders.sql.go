@@ -585,7 +585,7 @@ func (q *Queries) ListOrderEvents(ctx context.Context, arg ListOrderEventsParams
 }
 
 const listOrderItems = `-- name: ListOrderItems :many
-SELECT oi.id, oi.order_id, oi.vendor_item_id, oi.fish_name_snapshot, oi.line_number, oi.cut_code, oi.quantity_grams, oi.price_per_kg_paise, oi.cut_surcharge_per_kg_paise, oi.line_total_paise, oi.created_at, oi.updated_at, c.names AS cut_names, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
+SELECT oi.id, oi.order_id, oi.vendor_item_id, oi.fish_name_snapshot, oi.line_number, oi.cut_code, oi.quantity_grams, oi.price_per_kg_paise, oi.cut_surcharge_per_kg_paise, oi.line_total_paise, oi.created_at, oi.updated_at, oi.after_cut_min_percent, oi.after_cut_max_percent, oi.pieces_per_kg_min, oi.pieces_per_kg_max, c.names AS cut_names, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM order_items oi
   JOIN cut_types c ON c.code = oi.cut_code
   JOIN vendor_items vi ON vi.id = oi.vendor_item_id
@@ -630,6 +630,10 @@ func (q *Queries) ListOrderItems(ctx context.Context, orderIds []uuid.UUID) ([]L
 			&i.OrderItem.LineTotalPaise,
 			&i.OrderItem.CreatedAt,
 			&i.OrderItem.UpdatedAt,
+			&i.OrderItem.AfterCutMinPercent,
+			&i.OrderItem.AfterCutMaxPercent,
+			&i.OrderItem.PiecesPerKgMin,
+			&i.OrderItem.PiecesPerKgMax,
 			&i.CutNames,
 			&i.Fish.ID,
 			&i.Fish.Slug,

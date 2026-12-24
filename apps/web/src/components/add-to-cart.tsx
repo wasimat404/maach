@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { AfterCut } from "@/components/after-cut";
 import { Stepper } from "@/components/stepper";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -107,6 +108,14 @@ function AddToCart({ store, item }: AddToCartProps) {
           );
         })}
       </div>
+
+      {/* What the chosen weight comes to in the chosen cut, where the shop has said. */}
+      {cut && (cut.after_cut_percent || cut.pieces_per_kg) ? (
+        <div className="mt-3">
+          <AfterCut grams={grams} afterCutPercent={cut.after_cut_percent} piecesPerKg={cut.pieces_per_kg} />
+          <p className="mt-0.5 text-xs text-text-muted">{words.catalogue.cut.weighedWhole}</p>
+        </div>
+      ) : null}
 
       <div className="mt-4 flex items-center justify-between gap-3">
         <Stepper

@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { Schemas } from "@maach/api-client";
 
+import { AfterCut } from "@/components/after-cut";
 import { OrderStatusBadge, statusLabel } from "@/components/order-status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -240,12 +241,20 @@ function OrderDetail({ id, onChanged, onClose }: OrderDetailProps) {
             <h3 className="font-heading text-text">Items</h3>
             <ul className="mt-2 grid gap-1">
               {order.items.map((item) => (
-                <li key={`${item.vendor_item_id}:${item.cut_code}`} className="flex justify-between gap-3">
-                  <span>
-                    {item.names.en}, {weight(item.quantity_grams)}
-                    <span className="text-text-secondary"> · {item.cut_names.en}</span>
-                  </span>
-                  <span>{rupees(item.line_total_paise)}</span>
+                <li key={`${item.vendor_item_id}:${item.cut_code}`}>
+                  <div className="flex justify-between gap-3">
+                    <span>
+                      {item.names.en}, {weight(item.quantity_grams)}
+                      <span className="text-text-secondary"> · {item.cut_names.en}</span>
+                    </span>
+                    <span>{rupees(item.line_total_paise)}</span>
+                  </div>
+                  {/* What the customer was told the cut would leave: the first thing to look at in a complaint about weight. */}
+                  <AfterCut
+                    grams={item.quantity_grams}
+                    afterCutPercent={item.after_cut_percent}
+                    piecesPerKg={item.pieces_per_kg}
+                  />
                 </li>
               ))}
             </ul>

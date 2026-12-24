@@ -145,6 +145,8 @@ type listing struct {
 type offeredCut struct {
 	names               i18n.Names
 	surchargePerKgPaise int32
+	// What the store says this cut leaves and makes, if it says.
+	afterCutPercent, piecesPerKg *inventory.Span
 }
 
 func loadItems(ctx context.Context, q *dbgen.Queries, cart Cart, lock bool) (map[uuid.UUID]*listing, error) {
@@ -178,7 +180,11 @@ func loadItems(ctx context.Context, q *dbgen.Queries, cart Cart, lock bool) (map
 	}
 	for _, c := range cuts {
 		if l, ok := listings[c.VendorItemID]; ok {
-			l.cuts[c.CutCode] = offeredCut{names: c.CutNames, surchargePerKgPaise: c.SurchargePerKgPaise}
+			l.cuts[c.CutCode] = offeredCut{
+				names: c.CutNames, surchargePerKgPaise: c.SurchargePerKgPaise,
+				afterCutPercent: inventory.SpanFrom(c.AfterCutMinPercent, c.AfterCutMaxPercent),
+				piecesPerKg:     inventory.SpanFrom(c.PiecesPerKgMin, c.PiecesPerKgMax),
+			}
 		}
 	}
 	return listings, nil
@@ -232,6 +238,7 @@ func priceCart(cart Cart, listings map[uuid.UUID]*listing, now time.Time) ([]Lin
 			Names: names, CutCode: cl.CutCode, CutNames: cut.names,
 			QuantityGrams: cl.QuantityGrams, PricePerKgPaise: inventory.PayPerKgPaise(l.item.VendorItem, now),
 			CutSurchargePerKgPaise: cut.surchargePerKgPaise,
+			AfterCutPercent:        cut.afterCutPercent, PiecesPerKg: cut.piecesPerKg,
 		}))
 	}
 

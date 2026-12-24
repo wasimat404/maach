@@ -81,9 +81,11 @@ func (b *CreateNotificationsBatchResults) Close() error {
 
 const createOrderItems = `-- name: CreateOrderItems :batchexec
 INSERT INTO order_items (order_id, line_number, vendor_item_id, fish_name_snapshot, cut_code, quantity_grams,
-                         price_per_kg_paise, cut_surcharge_per_kg_paise, line_total_paise)
+                         price_per_kg_paise, cut_surcharge_per_kg_paise, line_total_paise,
+                         after_cut_min_percent, after_cut_max_percent, pieces_per_kg_min, pieces_per_kg_max)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9)
+        $7, $8, $9,
+        $10, $11, $12, $13)
 `
 
 type CreateOrderItemsBatchResults struct {
@@ -102,6 +104,10 @@ type CreateOrderItemsParams struct {
 	PricePerKgPaise        int32
 	CutSurchargePerKgPaise int32
 	LineTotalPaise         int32
+	AfterCutMinPercent     *int16
+	AfterCutMaxPercent     *int16
+	PiecesPerKgMin         *int16
+	PiecesPerKgMax         *int16
 }
 
 // One statement per line of the cart, sent together.
@@ -118,6 +124,10 @@ func (q *Queries) CreateOrderItems(ctx context.Context, arg []CreateOrderItemsPa
 			a.PricePerKgPaise,
 			a.CutSurchargePerKgPaise,
 			a.LineTotalPaise,
+			a.AfterCutMinPercent,
+			a.AfterCutMaxPercent,
+			a.PiecesPerKgMin,
+			a.PiecesPerKgMax,
 		}
 		batch.Queue(createOrderItems, vals...)
 	}

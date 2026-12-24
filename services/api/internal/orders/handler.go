@@ -182,6 +182,7 @@ func (h *Handler) Price(w http.ResponseWriter, r *http.Request) {
 			QuantityGrams: l.QuantityGrams, PricePerKgPaise: l.PricePerKgPaise,
 			CutSurchargePerKgPaise: l.CutSurchargePerKgPaise,
 			LineTotalPaise:         l.LineTotalPaise,
+			AfterCutPercent:        l.AfterCutPercent, PiecesPerKg: l.PiecesPerKg,
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, res)

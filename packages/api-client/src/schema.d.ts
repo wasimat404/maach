@@ -1526,6 +1526,21 @@ export interface components {
              */
             ends_at: string;
         };
+        /**
+         * @description Roughly how much of the weight paid for is left once the fish has been
+         *     prepared in a cut, as a percentage, from `min` to `max`. Fish is
+         *     weighed and priced whole; this is the store's own estimate of what
+         *     comes home. The two may be equal.
+         */
+        AfterCutPercent: {
+            min: number;
+            max: number;
+        };
+        /** @description Roughly how many pieces a kilogram makes in a cut, from `min` to `max`; the store's own estimate. */
+        PiecesPerKg: {
+            min: number;
+            max: number;
+        };
         ItemCut: {
             code: components["schemas"]["CutCode"];
             /**
@@ -1533,6 +1548,10 @@ export interface components {
              * @default 0
              */
             surcharge_per_kg_paise: number;
+            /** @description Optional. Left out, nothing is said of it; a store is not guessed for. */
+            after_cut_percent?: components["schemas"]["AfterCutPercent"];
+            /** @description Optional. */
+            pieces_per_kg?: components["schemas"]["PiecesPerKg"];
         };
         Item: {
             /** Format: uuid */
@@ -1564,6 +1583,8 @@ export interface components {
             cuts: {
                 code: components["schemas"]["CutCode"];
                 surcharge_per_kg_paise: number;
+                after_cut_percent: components["schemas"]["AfterCutPercent"] | null;
+                pieces_per_kg: components["schemas"]["PiecesPerKg"] | null;
             }[];
             /** Format: date-time */
             created_at: string;
@@ -1740,6 +1761,10 @@ export interface components {
             names: components["schemas"]["Names"];
             /** @description Cutting charge per kilogram, on top of the item's price. */
             surcharge_per_kg_paise: number;
+            /** @description Null where the store has not said. */
+            after_cut_percent: components["schemas"]["AfterCutPercent"] | null;
+            /** @description Null where the store has not said. */
+            pieces_per_kg: components["schemas"]["PiecesPerKg"] | null;
         };
         /** @description A store's listing as a customer sees it. */
         ShopItem: {
@@ -1862,8 +1887,14 @@ export interface components {
             quantity_grams: number;
             price_per_kg_paise: number;
             cut_surcharge_per_kg_paise: number;
-            /** @description Fish plus cutting for this line. */
+            /** @description Fish plus cutting for this line. Charged on `quantity_grams`, the weight before cutting. */
             line_total_paise: number;
+            /**
+             * @description What the store said the cut leaves, when the line was priced. On an
+             *     order it is kept as it was then, whatever the listing says since.
+             */
+            after_cut_percent: components["schemas"]["AfterCutPercent"] | null;
+            pieces_per_kg: components["schemas"]["PiecesPerKg"] | null;
         };
         /** @description A fish the customer has had delivered, as they last took it. */
         BoughtBefore: {

@@ -81,9 +81,11 @@ RETURNING *;
 -- name: CreateOrderItems :batchexec
 -- One statement per line of the cart, sent together.
 INSERT INTO order_items (order_id, line_number, vendor_item_id, fish_name_snapshot, cut_code, quantity_grams,
-                         price_per_kg_paise, cut_surcharge_per_kg_paise, line_total_paise)
+                         price_per_kg_paise, cut_surcharge_per_kg_paise, line_total_paise,
+                         after_cut_min_percent, after_cut_max_percent, pieces_per_kg_min, pieces_per_kg_max)
 VALUES (@order_id, @line_number, @vendor_item_id, @fish_name_snapshot, @cut_code, @quantity_grams,
-        @price_per_kg_paise, @cut_surcharge_per_kg_paise, @line_total_paise);
+        @price_per_kg_paise, @cut_surcharge_per_kg_paise, @line_total_paise,
+        @after_cut_min_percent, @after_cut_max_percent, @pieces_per_kg_min, @pieces_per_kg_max);
 
 -- name: CreateOrderEvent :one
 INSERT INTO order_events (order_id, from_status, to_status, actor_user_id, actor_role, note)
