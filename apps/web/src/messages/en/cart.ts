@@ -47,6 +47,8 @@ export const cart = {
   closed: (shop: string, opens: string) => `${shop} is closed. ${opens}. Your cart will keep.`,
   closedForNow: (shop: string) => `${shop} is closed. It is not taking orders at the moment. Your cart will keep.`,
   belowMinimum: (minimum: string) => `This shop's minimum order is ${minimum} before delivery. Add a little more.`,
+  // `more` is an amount of money: how much more fish would save the delivery fee.
+  freeDeliveryAt: (more: string) => `Add ${more} more and this shop delivers free.`,
   noCash: "This shop does not take cash on delivery, and paying online is not available yet.",
   note: {
     label: "Note for the shop (optional)",

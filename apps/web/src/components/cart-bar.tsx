@@ -5,8 +5,10 @@ import { usePathname } from "next/navigation";
 import { ShoppingBag } from "lucide-react";
 
 import { hasTabBar } from "@/components/tab-bar";
+import { rupees } from "@/lib/format";
 import { useT } from "@/lib/i18n/provider";
 import { useCart } from "@/lib/use-cart";
+import { useCartNudge } from "@/lib/use-cart-nudge";
 import { cn } from "@/lib/utils";
 
 /** A bar along the bottom of the customer screens while there is a cart. */
@@ -14,6 +16,7 @@ function CartBar() {
   const cart = useCart();
   const pathname = usePathname();
   const t = useT().chrome.cartBar;
+  const nudge = useCartNudge();
   // The cart screen is where the bar leads; it does not need it.
   if (!cart || pathname === "/cart") {
     return null;
@@ -45,7 +48,15 @@ function CartBar() {
             >
               <ShoppingBag className="size-5" aria-hidden="true" />
             </span>
-            <span className="truncate">{t.summary(count, cart.store.name)}</span>
+            <span className="min-w-0">
+              <span className="block truncate">{t.summary(count, cart.store.name)}</span>
+              {/* What the cart is short of, where it can be reckoned. */}
+              {nudge ? (
+                <span className="tabular block truncate text-xs text-on-primary/85">
+                  {nudge.kind === "free-delivery-reached" ? t.nudge[nudge.kind] : t.nudge[nudge.kind](rupees(nudge.morePaise))}
+                </span>
+              ) : null}
+            </span>
           </span>
           <span className="shrink-0 font-heading">{t.view}</span>
         </Link>

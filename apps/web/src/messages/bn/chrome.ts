@@ -5,6 +5,11 @@ export const chrome: typeof source = {
   cartBar: {
     summary: (count, shop) => `${shop} থেকে ${count}টি জিনিস`,
     view: "কার্ট দেখুন",
+    nudge: {
+      minimum: (more) => `দোকানের ন্যূনতম অর্ডারের জন্য আরও ${more}`,
+      "free-delivery": (more) => `ফ্রি ডেলিভারির জন্য আরও ${more}`,
+      "free-delivery-reached": "এই অর্ডারে ডেলিভারি ফ্রি",
+    },
   },
   loading: "লোড হচ্ছে…",
   tryAgain: "আবার চেষ্টা করুন",
