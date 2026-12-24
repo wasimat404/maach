@@ -107,6 +107,32 @@ type OrderEvent struct {
 	CreatedAt   time.Time
 }
 
+type OrderIssue struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	CustomerID uuid.UUID
+	VendorID   uuid.UUID
+	Kind       string
+	Note       *string
+	Status     string
+	Resolution *string
+	ResolvedBy uuid.NullUUID
+	ResolvedAt *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type OrderIssuePhoto struct {
+	ID        uuid.UUID
+	IssueID   uuid.UUID
+	Position  int16
+	Key       string
+	Width     int32
+	Height    int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type OrderItem struct {
 	ID                     uuid.UUID
 	OrderID                uuid.UUID

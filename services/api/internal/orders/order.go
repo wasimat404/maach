@@ -50,6 +50,8 @@ type Summary struct {
 	Parties dbgen.ListPartiesForOrdersRow
 	// Review is nil until the customer has reviewed the order.
 	Review *Reviewed
+	// Issue is nil unless the customer has reported a problem with the order.
+	Issue *Reported
 }
 
 // Detail is a Summary with the order's history.
@@ -134,7 +136,10 @@ type Response struct {
 	CreatedAt        time.Time       `json:"created_at"`
 	Items            []ItemResponse  `json:"items"`
 	Review           *ReviewResponse `json:"review"`
-	Events           []EventResponse `json:"events,omitempty"`
+	// Issue is the problem the customer reported with the order, if they did.
+	// The customer, the store and an admin all see it.
+	Issue  *IssueResponse  `json:"issue"`
+	Events []EventResponse `json:"events,omitempty"`
 }
 
 // NewResponse converts an order with its lines to its JSON view.
@@ -167,6 +172,9 @@ func NewResponse(s Summary) Response {
 	}
 	if s.Review != nil {
 		res.Review = newReviewResponse(*s.Review)
+	}
+	if s.Issue != nil {
+		res.Issue = newIssueResponse(*s.Issue)
 	}
 	return res
 }

@@ -157,52 +157,64 @@ SELECT * FROM order_events WHERE order_id = @order_id AND id > @after_id ORDER B
 
 -- name: ListOrdersForCustomer :many
 -- Newest first, keyset-paginated on (created_at, id). The three lists take the
--- same optional narrowing: to some statuses, and to orders made from one
--- moment up to another.
+-- same optional narrowing: to some statuses, to orders made from one moment up
+-- to another, and to orders with a problem reported that is open or resolved.
 --
 -- A customer can also look for an order by part of its number or of the name
 -- of a fish in it. search_pattern is a LIKE pattern, already escaped. One
 -- customer's orders are few, so this is a filter over them, not an index.
+--
+-- The columns are written with their table because the narrowing to reported
+-- problems looks into order_issues, which has columns of the same names.
 SELECT *
   FROM orders
- WHERE customer_id = @customer_id
-   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+ WHERE orders.customer_id = @customer_id
+   AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
    AND (sqlc.narg('search_pattern')::text IS NULL
-        OR number ILIKE sqlc.narg('search_pattern')::text
+        OR orders.number ILIKE sqlc.narg('search_pattern')::text
         OR EXISTS (SELECT 1
                      FROM order_items oi
                     WHERE oi.order_id = orders.id
                       AND (oi.fish_name_snapshot ->> 'en' ILIKE sqlc.narg('search_pattern')::text
                            OR oi.fish_name_snapshot ->> 'bn' ILIKE sqlc.narg('search_pattern')::text)))
-   AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
-   AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
+   AND (sqlc.narg('issue_status')::text IS NULL
+        OR EXISTS (SELECT 1 FROM order_issues i
+                    WHERE i.order_id = orders.id AND i.status = sqlc.narg('issue_status')::text))
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
-        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
- ORDER BY created_at DESC, id DESC
+        OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
  LIMIT @page_limit;
 
 -- name: ListOrdersForVendor :many
 SELECT *
   FROM orders
- WHERE vendor_id = @vendor_id
-   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
-   AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
-   AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
+ WHERE orders.vendor_id = @vendor_id
+   AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
+   AND (sqlc.narg('issue_status')::text IS NULL
+        OR EXISTS (SELECT 1 FROM order_issues i
+                    WHERE i.order_id = orders.id AND i.status = sqlc.narg('issue_status')::text))
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
-        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
- ORDER BY created_at DESC, id DESC
+        OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
  LIMIT @page_limit;
 
 -- name: ListOrdersForAdmin :many
 SELECT *
   FROM orders
- WHERE (sqlc.narg('vendor_id')::uuid IS NULL OR vendor_id = sqlc.narg('vendor_id')::uuid)
-   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
-   AND (sqlc.narg('made_from')::timestamptz IS NULL OR created_at >= sqlc.narg('made_from')::timestamptz)
-   AND (sqlc.narg('made_before')::timestamptz IS NULL OR created_at < sqlc.narg('made_before')::timestamptz)
+ WHERE (sqlc.narg('vendor_id')::uuid IS NULL OR orders.vendor_id = sqlc.narg('vendor_id')::uuid)
+   AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
+   AND (sqlc.narg('issue_status')::text IS NULL
+        OR EXISTS (SELECT 1 FROM order_issues i
+                    WHERE i.order_id = orders.id AND i.status = sqlc.narg('issue_status')::text))
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
-        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
- ORDER BY created_at DESC, id DESC
+        OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
  LIMIT @page_limit;
 
 -- name: ListOrdersAwaitingVendor :many
@@ -317,3 +329,34 @@ SELECT bought.*
        ) bought
  ORDER BY bought.delivered_at DESC, bought.fish_id
  LIMIT @max_fish;
+
+-- name: CreateOrderIssue :one
+-- The id is chosen by the caller, because a report's photographs are written
+-- to the bucket under it before the row exists.
+INSERT INTO order_issues (id, order_id, customer_id, vendor_id, kind, note)
+VALUES (@id, @order_id, @customer_id, @vendor_id, @kind, @note)
+RETURNING *;
+
+-- name: AddOrderIssuePhoto :exec
+INSERT INTO order_issue_photos (issue_id, position, key, width, height)
+VALUES (@issue_id, @position, @key, @width, @height);
+
+-- name: ListPhotosForOrderIssues :many
+SELECT * FROM order_issue_photos
+ WHERE issue_id = ANY (@issue_ids::uuid[])
+ ORDER BY issue_id, position;
+
+-- name: GetOrderIssueByOrder :one
+SELECT * FROM order_issues WHERE order_id = @order_id;
+
+-- name: ListIssuesForOrders :many
+SELECT * FROM order_issues WHERE order_id = ANY (@order_ids::uuid[]);
+
+-- name: ResolveOrderIssue :one
+-- Closes the report on an order with what was decided. It matches only an
+-- open report, so of two admins answering at once the second finds no row and
+-- the first one's words stand.
+UPDATE order_issues
+   SET status = 'resolved', resolution = @resolution, resolved_by = @resolved_by, resolved_at = @resolved_at
+ WHERE order_id = @order_id AND status = 'open'
+RETURNING *;

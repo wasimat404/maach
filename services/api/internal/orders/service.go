@@ -322,6 +322,8 @@ func isOurs(err error) bool {
 		ErrStoreClosed, ErrBelowMinimum, ErrPaymentMethodUnavailable, ErrKeyReused,
 		ErrNotFound, ErrInvalidTransition, ErrNotDelivered, ErrAlreadyReviewed,
 		ErrPhotoMissing, ErrPhotoInvalid, ErrTooManyPhotos,
+		ErrIssueNotDelivered, ErrIssueTooLate, ErrAlreadyReported, ErrIssueNeedsPhoto, ErrIssueNeedsNote,
+		ErrNoIssue, ErrIssueResolved,
 	} {
 		if errors.Is(err, known) {
 			return true
@@ -622,6 +624,17 @@ func (s *Service) summarise(ctx context.Context, orders []dbgen.Order) ([]Summar
 	for i := range reviews {
 		out[position[reviews[i].OrderID]].Review = &reviews[i]
 	}
+	reported, err := s.q.ListIssuesForOrders(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("orders: list reports: %w", err)
+	}
+	issues, err := s.withIssuePhotos(ctx, reported)
+	if err != nil {
+		return nil, err
+	}
+	for i := range issues {
+		out[position[issues[i].OrderID]].Issue = &issues[i]
+	}
 	return out, nil
 }
 
@@ -683,6 +696,17 @@ type Filter struct {
 	// Search, when not empty, keeps the orders whose number or one of whose
 	// fish contains it, whatever the case. Only the customer's list offers it.
 	Search string
+	// Issue, when not empty, keeps the orders with a problem reported that is
+	// in that state: IssueOpen or IssueResolved.
+	Issue string
+}
+
+// issueStatus is f.Issue as the queries take it: nil for no narrowing.
+func (f Filter) issueStatus() *string {
+	if f.Issue == "" {
+		return nil
+	}
+	return &f.Issue
 }
 
 // likeEscaper makes text match itself inside a LIKE pattern.
@@ -709,7 +733,7 @@ func (s *Service) ListForCustomer(ctx context.Context, customerID uuid.UUID, f F
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForCustomer(ctx, dbgen.ListOrdersForCustomerParams{
 		CustomerID: customerID, Statuses: f.Statuses, SearchPattern: f.searchPattern(),
-		MadeFrom: f.From, MadeBefore: f.Before,
+		MadeFrom: f.From, MadeBefore: f.Before, IssueStatus: f.issueStatus(),
 		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
@@ -723,6 +747,7 @@ func (s *Service) ListForVendor(ctx context.Context, vendorID uuid.UUID, f Filte
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForVendor(ctx, dbgen.ListOrdersForVendorParams{
 		VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+		IssueStatus:     f.issueStatus(),
 		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
@@ -736,6 +761,7 @@ func (s *Service) ListForAdmin(ctx context.Context, vendorID uuid.NullUUID, f Fi
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForAdmin(ctx, dbgen.ListOrdersForAdminParams{
 		VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+		IssueStatus:     f.issueStatus(),
 		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {

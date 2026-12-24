@@ -17,14 +17,17 @@ import (
 	"maach/services/api/internal/platform/storage"
 )
 
-// Limits on a review's photographs.
+// Limits on the photographs a customer attaches to an order: to its review,
+// or to a report that something was wrong with it. The two are kept the same
+// way and held to the same limits.
 //
 // The app shrinks a photograph before sending it, so what arrives is small:
 // the longer side at most 1600 pixels, a few hundred kilobytes. The limits
 // here are a little above that and are what the API holds everyone to,
 // because the app is not the only thing that can call it.
 const (
-	// MaxReviewPhotos is how many photographs one review may carry.
+	// MaxReviewPhotos is how many photographs one review, or one report of a
+	// problem, may carry.
 	MaxReviewPhotos = 3
 	// MaxPhotoBytes is the largest upload accepted.
 	MaxPhotoBytes = 1_500_000
@@ -42,8 +45,9 @@ const (
 	// reviews may be reused for half a minute, so this is far longer than that.
 	PhotoURLTTL = 15 * time.Minute
 	// photoUploadsPerHour is how many upload URLs one person may be given in
-	// an hour: enough to change one's mind about every photograph of several
-	// reviews, far too few to use the bucket as storage.
+	// an hour, for reviews and reports together: enough to change one's mind
+	// about every photograph of several, far too few to use the bucket as
+	// storage.
 	photoUploadsPerHour = 30
 	// photoQuality is the JPEG quality photographs are written out at.
 	photoQuality = 85
@@ -52,15 +56,15 @@ const (
 	decodesAtOnce = 2
 )
 
-// What can be wrong with a photograph named in a review.
+// What can be wrong with a photograph named in a review or a report.
 var (
-	// ErrPhotoMissing means no upload exists under a key the review names, or
-	// the key is not one that was handed out for this order.
-	ErrPhotoMissing = errors.New("orders: a photograph named in the review was not uploaded")
+	// ErrPhotoMissing means no upload exists under a key that was named, or
+	// the key is not one that was handed out for this order and this purpose.
+	ErrPhotoMissing = errors.New("orders: a photograph that was named was not uploaded")
 	// ErrPhotoInvalid means an upload is not a JPEG photograph within the limits.
 	ErrPhotoInvalid = errors.New("orders: an upload is not a photograph we can accept")
-	// ErrTooManyPhotos means a review names more than MaxReviewPhotos, or one twice.
-	ErrTooManyPhotos = errors.New("orders: a review may carry at most three photographs, each once")
+	// ErrTooManyPhotos means more than MaxReviewPhotos were named, or one twice.
+	ErrTooManyPhotos = errors.New("orders: at most three photographs, each once")
 )
 
 // PhotoUploadLimitError means the person has been given as many upload URLs
@@ -72,33 +76,36 @@ type PhotoUploadLimitError struct {
 func (e *PhotoUploadLimitError) Error() string { return "orders: photo upload url limit reached" }
 
 // PhotoUpload is where a browser sends one photograph, and the key to name it
-// by when the review is sent.
+// by when the review or the report is sent.
 type PhotoUpload struct {
 	Key       string    `json:"key"`
 	UploadURL string    `json:"upload_url"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// Photo is a stored photograph of a review with a link that shows it.
+// Photo is a stored photograph with a link that shows it.
 type Photo struct {
 	URL    string `json:"url"`
 	Width  int32  `json:"width"`
 	Height int32  `json:"height"`
 }
 
-// Photos keeps the photographs customers attach to reviews.
+// Photos keeps the photographs customers attach to reviews and to reports of
+// a problem.
 //
 // A photograph comes in two steps, as a store's documents do. The browser
 // uploads it straight to the bucket under uploads/, through a URL that takes
-// one file of a stated size. When the review is sent, each upload is read,
-// decoded and written out again as a new JPEG under reviews/, where no upload
-// URL has ever pointed, and that copy is the one shown.
+// one file of a stated size. When the review or the report is sent, each
+// upload is read, decoded and written out again as a new JPEG under reviews/
+// or issues/, where no upload URL has ever pointed, and that copy is the one
+// shown.
 //
 // Writing it out again is the point. A phone's photograph carries where it
 // was taken, to within a few metres, and when; a review is public and is
-// usually written at home. A re-encoded image carries pixels and nothing
-// else. It also means that what is served under our name was produced by our
-// own encoder, whatever bytes were uploaded.
+// usually written at home, and a report is read by the store. A re-encoded
+// image carries pixels and nothing else. It also means that what is served
+// under our name was produced by our own encoder, whatever bytes were
+// uploaded.
 type Photos struct {
 	bucket  *storage.Bucket
 	limiter *redis.Limiter
@@ -107,25 +114,52 @@ type Photos struct {
 	slots chan struct{}
 }
 
-// NewPhotos returns the keeper of review photographs in bucket.
+// NewPhotos returns the keeper of customers' photographs in bucket.
 func NewPhotos(bucket *storage.Bucket, limiter *redis.Limiter, log *zap.Logger) *Photos {
 	return &Photos{bucket: bucket, limiter: limiter, log: log, slots: make(chan struct{}, decodesAtOnce)}
 }
 
-// uploadPrefix is where uploads for one order's review arrive. The order is in
-// the path so that a key handed out for one order cannot be attached to the
-// review of another.
-func uploadPrefix(orderID uuid.UUID) string {
+// An album is one set of photographs: where the customer's uploads for it
+// arrive, and where the copies made of them are kept.
+type album struct {
+	// uploads is the prefix the customer's own files arrive under. The order
+	// is in it, so that a key handed out for one order cannot be attached to
+	// anything of another's; so is what the photographs are for, so that one
+	// uploaded for a review cannot be attached to a report or the other way
+	// round.
+	uploads string
+	// kept is where the copy of the photograph in a position lives, counting
+	// from 1.
+	kept func(position int) string
+}
+
+// reviewUploads is where uploads for the review of an order arrive.
+func reviewUploads(orderID uuid.UUID) string {
 	return "uploads/reviews/" + orderID.String() + "/"
 }
 
-// keptKey is where the copy made of a review's nth photograph lives.
-func keptKey(vendorID, reviewID uuid.UUID, position int) string {
-	return fmt.Sprintf("reviews/%s/%s/%d.jpg", vendorID, reviewID, position)
+// issueUploads is where uploads for the report of a problem with an order arrive.
+func issueUploads(orderID uuid.UUID) string {
+	return "uploads/issues/" + orderID.String() + "/"
 }
 
-// presign hands out an upload URL for one photograph of the review of an order.
-func (p *Photos) presign(ctx context.Context, userID, orderID uuid.UUID, size int64, now time.Time) (PhotoUpload, error) {
+// reviewAlbum is the photographs of one review.
+func reviewAlbum(orderID, vendorID, reviewID uuid.UUID) album {
+	return album{uploads: reviewUploads(orderID), kept: func(position int) string {
+		return fmt.Sprintf("reviews/%s/%s/%d.jpg", vendorID, reviewID, position)
+	}}
+}
+
+// issueAlbum is the photographs of one report of a problem.
+func issueAlbum(orderID, vendorID, issueID uuid.UUID) album {
+	return album{uploads: issueUploads(orderID), kept: func(position int) string {
+		return fmt.Sprintf("issues/%s/%s/%d.jpg", vendorID, issueID, position)
+	}}
+}
+
+// presign hands out an upload URL for one photograph, under the prefix its
+// album takes uploads at.
+func (p *Photos) presign(ctx context.Context, userID uuid.UUID, uploads string, size int64, now time.Time) (PhotoUpload, error) {
 	decision, err := p.limiter.Allow(ctx, "review-photo:"+userID.String(), photoUploadsPerHour, time.Hour)
 	if err != nil {
 		return PhotoUpload{}, fmt.Errorf("orders: photo upload limit: %w", err)
@@ -133,7 +167,7 @@ func (p *Photos) presign(ctx context.Context, userID, orderID uuid.UUID, size in
 	if !decision.Allowed {
 		return PhotoUpload{}, &PhotoUploadLimitError{RetryAfter: decision.RetryAfter}
 	}
-	key := uploadPrefix(orderID) + uuid.NewString() + ".jpg"
+	key := uploads + uuid.NewString() + ".jpg"
 	url, err := p.bucket.PresignPut(ctx, key, PhotoContentType, size, photoUploadTTL)
 	if err != nil {
 		return PhotoUpload{}, err
@@ -147,19 +181,20 @@ type filed struct {
 	width, height int32
 }
 
-// file turns the uploads a review names into its photographs: each is read,
-// checked, re-encoded and written under the review's own keys. It returns
-// them in order. On any failure it removes what it had written and returns
-// the error; nothing is left behind for a review that will not exist.
-func (p *Photos) file(ctx context.Context, orderID, vendorID, reviewID uuid.UUID, uploads []string) ([]filed, error) {
+// file turns the uploads named for an album into its photographs: each is
+// read, checked, re-encoded and written under the album's own keys. It
+// returns them in order. On any failure it removes what it had written and
+// returns the error; nothing is left behind for a review or a report that
+// will not exist.
+func (p *Photos) file(ctx context.Context, into album, uploads []string) ([]filed, error) {
 	if len(uploads) > MaxReviewPhotos {
 		return nil, ErrTooManyPhotos
 	}
 	seen := make(map[string]bool, len(uploads))
 	for _, key := range uploads {
-		// Only a key under this order's own prefix, with nothing after it that
-		// could climb out, is one we handed out for this review.
-		name, ours := strings.CutPrefix(key, uploadPrefix(orderID))
+		// Only a key under the album's own prefix, with nothing after it that
+		// could climb out, is one we handed out for it.
+		name, ours := strings.CutPrefix(key, into.uploads)
 		if !ours || name == "" || strings.ContainsAny(name, "/\\") {
 			return nil, ErrPhotoMissing
 		}
@@ -171,7 +206,7 @@ func (p *Photos) file(ctx context.Context, orderID, vendorID, reviewID uuid.UUID
 
 	photos := make([]filed, 0, len(uploads))
 	for i, key := range uploads {
-		photo, err := p.fileOne(ctx, key, keptKey(vendorID, reviewID, i+1))
+		photo, err := p.fileOne(ctx, key, into.kept(i+1))
 		if err != nil {
 			p.discard(ctx, photos)
 			return nil, err
@@ -234,24 +269,24 @@ func (p *Photos) reencode(ctx context.Context, raw []byte) (clean []byte, width,
 	return out.Bytes(), int32(bounds.Dx()), int32(bounds.Dy()), nil //nolint:gosec // both are at most maxPhotoSide
 }
 
-// cleanupTimeout bounds the deletes that follow a review, which run after the
-// request that caused them may have gone away.
+// cleanupTimeout bounds the deletes that follow a review or a report, which
+// run after the request that caused them may have gone away.
 const cleanupTimeout = 10 * time.Second
 
-// discard removes photographs written for a review that did not come to be.
-// A failure is logged and left: the object is under a review id that no row
-// has, so nothing will ever link to it.
+// discard removes photographs written for a review or a report that did not
+// come to be. A failure is logged and left: the object is under an id that no
+// row has, so nothing will ever link to it.
 func (p *Photos) discard(ctx context.Context, photos []filed) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	for _, photo := range photos {
 		if err := p.bucket.Delete(ctx, photo.key); err != nil {
-			p.log.Warn("could not remove a photograph of a review that was not made", zap.String("key", photo.key), zap.Error(err))
+			p.log.Warn("could not remove a photograph of something that was not made", zap.String("key", photo.key), zap.Error(err))
 		}
 	}
 }
 
-// forget removes the customer's own uploads once the review holds its copies.
+// forget removes the customer's own uploads once the copies have been made.
 // They are the files with the metadata in them, so they should not linger; a
 // lifecycle rule on uploads/ catches any this misses.
 func (p *Photos) forget(ctx context.Context, uploads []string) {
@@ -259,7 +294,7 @@ func (p *Photos) forget(ctx context.Context, uploads []string) {
 	defer cancel()
 	for _, key := range uploads {
 		if err := p.bucket.Delete(ctx, key); err != nil {
-			p.log.Warn("could not remove a review photograph's upload", zap.String("key", key), zap.Error(err))
+			p.log.Warn("could not remove a photograph's upload", zap.String("key", key), zap.Error(err))
 		}
 	}
 }

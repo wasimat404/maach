@@ -22,6 +22,14 @@ const (
 	NoticeCancelled      = "order_cancelled"
 )
 
+// Kinds of notification a report of a problem produces.
+const (
+	// NoticeIssueReported tells a store that a customer found something wrong.
+	NoticeIssueReported = "issue_reported"
+	// NoticeIssueResolved tells the customer what was decided.
+	NoticeIssueResolved = "issue_resolved"
+)
+
 // Which side of an order a notice was written for.
 const (
 	AudienceCustomer = "customer"
@@ -117,6 +125,43 @@ func notices(order dbgen.Order, store dbgen.Vendor, to string, actor Actor, note
 
 type notice struct {
 	kind, title, body string
+}
+
+// orderNoticeData is the data of a notice about an order as it stands,
+// written for one side of it.
+func orderNoticeData(order dbgen.Order, audience string) []byte {
+	raw, err := json.Marshal(noticeData{Audience: audience, OrderID: order.ID, OrderNumber: order.Number, Status: order.Status})
+	if err != nil {
+		// Unreachable: the struct holds an id and three strings.
+		panic(fmt.Sprintf("orders: notice data: %v", err))
+	}
+	return raw
+}
+
+// issueWords is how each kind of problem is put to the store.
+var issueWords = map[string]string{
+	IssueShortWeight: "the weight was short",
+	IssueNotFresh:    "the fish was not fresh",
+	IssueWrongItem:   "the wrong fish was sent",
+	IssueWrongCut:    "the fish was not cut as asked",
+	IssueMissingItem: "something was missing",
+	IssueDamaged:     "the fish arrived damaged",
+	IssueOther:       "there was a problem",
+}
+
+// issueReportedNotice tells the owner of the store that the customer has
+// reported a problem with an order of theirs.
+func issueReportedNotice(order dbgen.Order, store dbgen.Vendor, kind string) dbgen.CreateNotificationsParams {
+	n := notice{NoticeIssueReported, "Problem reported with order " + order.Number,
+		fmt.Sprintf("The customer says %s. MAACH support will look at it and may ring you.", issueWords[kind])}
+	return n.to(store.OwnerUserID, orderNoticeData(order, AudienceStore))
+}
+
+// issueResolvedNotice tells the customer what was decided about their report,
+// in the words of whoever decided.
+func issueResolvedNotice(order dbgen.Order, resolution string) dbgen.CreateNotificationsParams {
+	n := notice{NoticeIssueResolved, "About your report on order " + order.Number, resolution}
+	return n.to(order.CustomerID, orderNoticeData(order, AudienceCustomer))
 }
 
 func (n notice) to(userID uuid.UUID, data []byte) dbgen.CreateNotificationsParams {
