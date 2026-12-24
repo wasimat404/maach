@@ -20,5 +20,23 @@ export const catalogue = {
   },
   // What the photograph of a fish shows, for someone who cannot see it. One
   // entry per fish that has a picture of its own (src/photos).
-  pictures: { ilish: "Ilish on ice" },
+  pictures: {
+    ilish: "Ilish on ice",
+    rohu: "Rohu on ice",
+    koi: "A koi held in a hand",
+    magur: "Live magur in a tub",
+    shol: "A shol in a tank of water",
+    pangas: "A pangas on a steel tray",
+    tilapia: "Tilapia on ice",
+    bhetki: "Bhetki laid out after the catch",
+    pomfret: "Silver pomfret laid out for sale",
+    mackerel: "Mackerel on ice",
+    surmai: "A surmai cut across, showing its flesh",
+    tuna: "A tuna on a wet deck",
+    lote: "Lote on ice",
+    "golda-chingri": "Golda prawns with blue claws on ice",
+    "tiger-prawn": "Tiger prawns in a tray",
+    "sea-crab": "Sea crabs on ice with their claws tied",
+    "chingri-shutki": "A sack of dried shrimp",
+  },
 };
