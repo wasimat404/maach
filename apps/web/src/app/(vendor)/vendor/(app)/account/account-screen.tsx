@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 
 import { LanguageSetting } from "@/components/language-setting";
+import { PushSetting } from "@/components/push-setting";
 import { ThemeSetting } from "@/components/theme-setting";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -107,6 +108,8 @@ function StoreAccountScreen() {
       <OpeningHours />
 
       <div className="mt-card-gap grid gap-card-gap">
+        {/* New orders reach the phone even when this app is shut. Shown only where the browser can do it. */}
+        <PushSetting />
         <LanguageSetting />
         <ThemeSetting />
       </div>

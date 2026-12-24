@@ -941,3 +941,8 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - **Cash on delivery cannot be switched off from the app**, though the API has the switch. Cash is the only way to pay today; a shop that switched it off could not be ordered from at all.
 - **The shop's name, address and number are shown and not edited.** They were checked when the shop was approved; changing them is MAACH's to do.
 - The shop's screens are in English, Bengali and Hindi like the customer's. The admin's are still English only.
+
+## The shop's notifications (2026-12-24)
+
+- **One inbox, two doors.** A person has one inbox whatever they are doing; a shopkeeper who also buys has both kinds of notice in it. The same list is now reached from the shop's Home (a bell with the unread count) and from the customer's account, and each notice opens where it belongs: one written for the shop opens the order in the shop's app, one written for the customer opens it in the customers'. Before this, a shop's notices could be read but led nowhere.
+- **The shop's Account has the switch for notifications on this phone**, the one the customer's account has. A new order has ten minutes; the shopkeeper should not have to be looking at the app to learn of it. It shows only where the browser and the API can do it.
