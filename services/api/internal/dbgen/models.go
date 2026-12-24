@@ -163,6 +163,41 @@ type PushSubscription struct {
 	UpdatedAt time.Time
 }
 
+type RegularOrder struct {
+	ID            uuid.UUID
+	CustomerID    uuid.UUID
+	VendorID      uuid.UUID
+	AddressID     uuid.UUID
+	Weekdays      []int16
+	PlaceAtMinute int16
+	MaxTotalPaise *int32
+	Status        string
+	StartsOn      time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type RegularOrderItem struct {
+	RegularOrderID uuid.UUID
+	LineNumber     int16
+	VendorItemID   uuid.UUID
+	CutCode        string
+	QuantityGrams  int32
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type RegularOrderRun struct {
+	ID             int64
+	RegularOrderID uuid.UUID
+	RunOn          time.Time
+	Outcome        string
+	Reason         *string
+	OrderID        uuid.NullUUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Review struct {
 	ID             uuid.UUID
 	OrderID        uuid.UUID

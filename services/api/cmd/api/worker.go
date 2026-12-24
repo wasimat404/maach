@@ -88,17 +88,26 @@ const (
 	// holds the table for long.
 	sessionSweepEvery = time.Hour
 	sessionSweepBatch = 5000
+
+	// regularEvery is how often the worker places the regular orders whose
+	// time of day has come. Their times are on the half hour, so one is placed
+	// within a minute of its time. regularBatch is how many it reads at once.
+	regularEvery = time.Minute
+	regularBatch = 100
 )
 
 // work runs the platform's background duties until ctx is done. There are
-// three. It declines orders that a store has left unanswered for ten minutes,
+// four. It declines orders that a store has left unanswered for ten minutes,
 // which gives the fish back to the store's stock and tells the customer. It
-// sends notifications on to the browsers people have switched them on in. And
-// once an hour it deletes the sessions that have expired.
+// places customers' regular orders when their time of day comes. It sends
+// notifications on to the browsers people have switched them on in. And once
+// an hour it deletes the sessions that have expired.
 //
 // Any number of workers may run at once. Each order is decided under its own
-// row lock, so two workers that pick up the same order decline it once, and
-// each push job is taken from the queue by one worker.
+// row lock, so two workers that pick up the same order decline it once; a
+// regular order's day is placed under one idempotency key and recorded once,
+// so two workers place it once; and each push job is taken from the queue by
+// one worker.
 func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err := cfg.ValidateWorker(); err != nil {
 		return err
@@ -147,9 +156,16 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	log.Info("worker started", zap.Duration("sweep_every", sweepEvery))
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
-	var sessionsSwept time.Time
+	var sessionsSwept, regularsPlaced time.Time
 	for {
 		sweep(ctx, svc, sweepBatch, log)
+		if time.Since(regularsPlaced) >= regularEvery {
+			if err := svc.PlaceDueRegularOrders(ctx, regularBatch); err != nil {
+				// Whatever was due still is; the next minute finds it again.
+				log.Error("placing regular orders failed", zap.Error(err))
+			}
+			regularsPlaced = time.Now()
+		}
 		if time.Since(sessionsSwept) >= sessionSweepEvery {
 			sweepSessions(ctx, sessions, sessionSweepBatch, log)
 			sessionsSwept = time.Now()

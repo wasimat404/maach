@@ -7,6 +7,7 @@ export const pages = {
   explore: "Explore",
   notifications: "Notifications",
   orders: "My Orders",
+  regular: "Regular orders",
   saved: "Saved",
   signIn: "Sign in",
 };

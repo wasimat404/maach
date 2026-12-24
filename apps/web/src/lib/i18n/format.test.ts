@@ -47,6 +47,9 @@ test("English times read as they always have", () => {
   assert.equal(en.timeOfDay("2026-12-15T10:05:00+05:30"), "10:05 am");
   assert.equal(en.weekday(0), "Sunday");
   assert.equal(en.weekday(6), "Saturday");
+  assert.equal(en.weekdayShort(0), "Sun");
+  assert.equal(en.weekdayShort(1), "Mon");
+  assert.equal(en.dayOfWeekAndDate("2026-12-17"), "Thu, 17 Dec");
 });
 
 test("a day is a day in Kolkata, whatever the time zone of the instant", () => {

@@ -37,6 +37,10 @@ export interface Format {
   timeOfDay(iso: string): string;
   /** "Monday", for the day of the week numbered 0 (Sunday) to 6. */
   weekday(day: number): string;
+  /** "Mon", for the day of the week numbered 0 (Sunday) to 6. */
+  weekdayShort(day: number): string;
+  /** "Thu, 17 Dec", for a calendar day written as "2026-12-17". */
+  dayOfWeekAndDate(day: string): string;
 }
 
 export function createFormat(language: Language, units: typeof Units): Format {
@@ -46,6 +50,7 @@ export function createFormat(language: Language, units: typeof Units): Format {
   const month = language === "en" ? "short" : "long";
   const clock = new Intl.DateTimeFormat(locale, { timeZone: IST, hour: "numeric", minute: "2-digit", hour12: true });
   const weekdayName = new Intl.DateTimeFormat(locale, { timeZone: IST, weekday: "long" });
+  const weekdayBrief = new Intl.DateTimeFormat(locale, { timeZone: IST, weekday: "short" });
   // The day and the time are joined here with a comma. Asked for both at once,
   // the Bengali locale puts a bare "এ" between them, which reads wrongly.
   const dayAndMonth = new Intl.DateTimeFormat(locale, { timeZone: IST, day: "numeric", month });
@@ -100,5 +105,11 @@ export function createFormat(language: Language, units: typeof Units): Format {
     timeOfDay: (iso) => clock.format(new Date(iso)),
     // 4 January 2026 is a Sunday.
     weekday: (day) => weekdayName.format(new Date(Date.UTC(2026, 0, 4 + day, 6))),
+    weekdayShort: (day) => weekdayBrief.format(new Date(Date.UTC(2026, 0, 4 + day, 6))),
+    // Noon in India is the same calendar day everywhere this is formatted.
+    dayOfWeekAndDate: (day) => {
+      const at = new Date(`${day}T12:00:00+05:30`);
+      return `${weekdayBrief.format(at)}, ${dayAndMonth.format(at)}`;
+    },
   };
 }

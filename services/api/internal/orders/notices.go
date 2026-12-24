@@ -188,3 +188,76 @@ func notify(ctx context.Context, q *dbgen.Queries, rows []dbgen.CreateNotificati
 	})
 	return ids, err
 }
+
+// Kinds of notification a regular order produces: one each day it comes due.
+const (
+	// NoticeRegularPlaced tells the customer that today's order was placed for them.
+	NoticeRegularPlaced = "regular_order_placed"
+	// NoticeRegularSkipped tells them it was not, and why.
+	NoticeRegularSkipped = "regular_order_skipped"
+)
+
+// regularNoticeData is what a client needs to act on a notice about a regular
+// order: the regular order itself, the order that was placed if one was, and
+// otherwise the reason none was, for a client that words the notice itself.
+type regularNoticeData struct {
+	Audience       string     `json:"audience"`
+	RegularOrderID uuid.UUID  `json:"regular_order_id"`
+	OrderID        *uuid.UUID `json:"order_id,omitempty"`
+	OrderNumber    string     `json:"order_number,omitempty"`
+	Status         string     `json:"status,omitempty"`
+	Reason         string     `json:"reason,omitempty"`
+}
+
+// inRupees writes an amount of paise the way a notification says it: ₹340,
+// or ₹340.50 when there are paise.
+func inRupees(paise int64) string {
+	if paise%100 == 0 {
+		return fmt.Sprintf("₹%d", paise/100)
+	}
+	return fmt.Sprintf("₹%d.%02d", paise/100, paise%100)
+}
+
+// regularNotice is what the customer is told about a day of a regular order.
+// They did not press anything today, so unlike an order they placed
+// themselves, they are told when one is placed for them.
+func regularNotice(r dbgen.RegularOrder, what run) dbgen.CreateNotificationsParams {
+	data := regularNoticeData{Audience: AudienceCustomer, RegularOrderID: r.ID, Reason: what.reason}
+	shop := what.shop
+	var n notice
+	if o := what.order; o != nil {
+		data.OrderID, data.OrderNumber, data.Status = &o.ID, o.Number, o.Status
+		n = notice{NoticeRegularPlaced, "Your regular order is placed",
+			fmt.Sprintf("Order %s from %s: %s, to pay in cash when it arrives.", o.Number, shop, inRupees(int64(o.TotalPaise)))}
+	} else {
+		n = notice{NoticeRegularSkipped, "Today's regular order was not placed", ""}
+		switch what.reason {
+		case SkipStoreClosed:
+			n.body = shop + " was closed at the time."
+		case SkipUnavailable:
+			n.body = shop + " does not have everything in it today."
+		case SkipPriceAboveLimit:
+			n.body = fmt.Sprintf("It would have cost %s, above your limit of %s.", inRupees(what.totalPaise), inRupees(what.limitPaise))
+		case SkipBelowMinimum:
+			n.body = "It is now below the minimum order at " + shop + "."
+		case SkipOutsideArea:
+			n.body = shop + " no longer delivers to that address."
+		case SkipAddressRemoved:
+			n.body = "The address it goes to has been removed, so it has been paused."
+		case SkipPaymentUnavailable:
+			n.body = shop + " is not taking cash on delivery."
+		case SkipTooManyOpenOrders:
+			n.body = fmt.Sprintf("You already had %d orders on the way.", MaxOpenOrders)
+		case SkipOrderingPaused:
+			n.body = "Too many of your recent orders came to nothing, so ordering is paused for today."
+		default:
+			n.body = "We could not place it at its time. We are sorry."
+		}
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		// Unreachable: the struct holds ids and strings.
+		panic(fmt.Sprintf("orders: regular notice data: %v", err))
+	}
+	return n.to(r.CustomerID, raw)
+}
