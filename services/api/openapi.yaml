@@ -1371,6 +1371,146 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /v1/me/regular-orders:
+    get:
+      tags: [orders]
+      operationId: listMyRegularOrders
+      summary: The caller's regular orders
+      description: |
+        Those that are not ended, newest first. One person has at most five,
+        so this is always a single page and `next_cursor` is null.
+      responses:
+        "200":
+          description: The regular orders.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RegularOrder" }
+                  next_cursor: { type: "null" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [orders]
+      operationId: setUpRegularOrder
+      summary: Have a cart ordered on chosen days
+      description: |
+        Sets up a regular order: the cart is placed for the caller on each of
+        the chosen days of the week, at the chosen time of day in India, at
+        that day's prices, cash on delivery. The caller is notified each day:
+        that the order was placed (`regular_order_placed`), or that it was not
+        and why (`regular_order_skipped`).
+
+        The cart is checked as an order placed now would be, except that the
+        store need not be open at this moment. It must be at or above the
+        store's minimum, and the store must take cash on delivery.
+
+        Its first day is today if the time of day is still to come, otherwise
+        the next of its days. An order is placed within a minute of its time.
+        If the store is closed then, it is tried each minute for an hour and
+        then given up for the day. A day's order that would cost more than
+        `max_total_paise` is not placed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewRegularOrder" }
+      responses:
+        "201":
+          description: The regular order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegularOrder" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The store is the caller's own (`own_store`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No approved store with that id (`store_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The caller has five regular orders already (`too_many_regular_orders`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            As for pricing a cart, and also: the cart is below the store's
+            minimum (`below_minimum_order`), the store does not take cash on
+            delivery (`payment_method_unavailable`), or `validation_failed`
+            under `place_at` for days or a time a regular order cannot have.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/me/regular-orders/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [orders]
+      operationId: getMyRegularOrder
+      summary: One regular order, with its last seven days
+      description: An ended one can still be read, for its record.
+      responses:
+        "200":
+          description: The regular order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegularOrder" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [orders]
+      operationId: changeMyRegularOrder
+      summary: Change its days, its time, its price limit, or pause it
+      description: |
+        What is left out stays as it is. `max_total_paise: null` removes the
+        limit. Whatever is changed, the first day it can next be placed on is
+        worked out again from now: starting a paused one after today's time
+        has passed, or moving its time to one already gone by, does not place
+        an order today. What it orders cannot be changed; end it and set up
+        another.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegularOrderChange" }
+      responses:
+        "200":
+          description: The regular order as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegularOrder" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: It has been ended (`regular_order_ended`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [orders]
+      operationId: endMyRegularOrder
+      summary: End a regular order for good
+      description: Its record is kept. Ending one that is ended changes nothing.
+      responses:
+        "204": { description: It will not be placed again. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/cart/price:
     post:
       tags: [orders]
@@ -3199,6 +3339,141 @@ components:
       enum: [cod, razorpay]
       description: Only `cod` can be used today.
 
+    Weekdays:
+      type: array
+      minItems: 1
+      maxItems: 7
+      uniqueItems: true
+      description: Days of the week, 0 for Sunday to 6 for Saturday. Returned in ascending order.
+      items: { type: integer, minimum: 0, maximum: 6 }
+
+    PlaceAt:
+      type: string
+      pattern: "^([01][0-9]|20):[03]0$"
+      description: A time of day in India, on the half hour from 06:00 to 20:00.
+      example: "07:30"
+
+    NewRegularOrder:
+      allOf:
+        - $ref: "#/components/schemas/Cart"
+        - type: object
+          required: [weekdays, place_at]
+          properties:
+            weekdays: { $ref: "#/components/schemas/Weekdays" }
+            place_at: { $ref: "#/components/schemas/PlaceAt" }
+            max_total_paise:
+              type: integer
+              minimum: 100
+              maximum: 10000000
+              description: Optional. A day whose order would cost more than this is not placed.
+
+    RegularOrderChange:
+      type: object
+      properties:
+        weekdays: { $ref: "#/components/schemas/Weekdays" }
+        place_at: { $ref: "#/components/schemas/PlaceAt" }
+        max_total_paise:
+          type: [integer, "null"]
+          minimum: 100
+          maximum: 10000000
+          description: Null removes the limit.
+        status:
+          type: string
+          enum: [active, paused]
+
+    RegularOrderSkipReason:
+      type: string
+      enum:
+        - store_closed
+        - unavailable
+        - price_above_limit
+        - below_minimum
+        - outside_delivery_area
+        - address_removed
+        - payment_unavailable
+        - too_many_open_orders
+        - ordering_paused
+        - missed
+      description: |
+        Why a day's order was not placed: the store was closed at the time and
+        for an hour after; it could not supply everything; the price was above
+        the customer's limit; the cart is now below the store's minimum; the
+        store no longer delivers to the address; the address has been removed
+        (the regular order is paused as well); the store has stopped taking
+        cash; the customer already had three orders on the way; ordering on
+        the account is paused for the day; or, with nothing in the way, it was
+        simply not placed in time (`missed`).
+
+    RegularOrderRun:
+      type: object
+      description: What happened on one day a regular order came due.
+      required: [on, outcome, reason, order_id, order_number]
+      properties:
+        on: { type: string, format: date }
+        outcome:
+          type: string
+          enum: [placed, skipped]
+        reason:
+          oneOf:
+            - $ref: "#/components/schemas/RegularOrderSkipReason"
+            - type: "null"
+        order_id: { type: [string, "null"], format: uuid }
+        order_number: { type: [string, "null"] }
+
+    RegularOrder:
+      type: object
+      description: An order placed for its customer on chosen days of the week.
+      required:
+        [id, store, address, items, weekdays, place_at, max_total_paise, status, next_on, runs, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        store:
+          type: object
+          required: [id, name, slug]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            slug: { type: string }
+        address:
+          type: object
+          required: [id, label, line1, removed]
+          properties:
+            id: { type: string, format: uuid }
+            label: { type: string }
+            line1: { type: string }
+            removed:
+              type: boolean
+              description: The customer has since deleted this address. The regular order is paused the first day it comes due.
+        items:
+          type: array
+          items:
+            type: object
+            required: [vendor_item_id, fish, names, cut_code, cut_names, quantity_grams]
+            properties:
+              vendor_item_id: { type: string, format: uuid }
+              fish: { $ref: "#/components/schemas/Fish" }
+              names:
+                allOf: [{ $ref: "#/components/schemas/Names" }]
+                description: What the store calls it now.
+              cut_code: { $ref: "#/components/schemas/CutCode" }
+              cut_names: { $ref: "#/components/schemas/Names" }
+              quantity_grams: { type: integer }
+        weekdays: { $ref: "#/components/schemas/Weekdays" }
+        place_at: { $ref: "#/components/schemas/PlaceAt" }
+        max_total_paise: { type: [integer, "null"] }
+        status:
+          type: string
+          enum: [active, paused, ended]
+        next_on:
+          type: [string, "null"]
+          format: date
+          description: The next day it will be placed on. Null unless it is active.
+        runs:
+          type: array
+          description: Its last seven days, newest first.
+          items: { $ref: "#/components/schemas/RegularOrderRun" }
+        created_at: { type: string, format: date-time }
+
     Saved:
       type: object
       required: [fish, shops]
@@ -3477,15 +3752,20 @@ components:
             `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
             `order_out_for_delivery`, `order_delivered`, `order_declined`,
             `order_cancelled`, `issue_reported` (to a store, when a customer
-            reports a problem) or `issue_resolved` (to the customer, whose
-            `body` is the answer). More kinds will be added; treat an unknown
-            one as a plain message.
+            reports a problem), `issue_resolved` (to the customer, whose
+            `body` is the answer), `regular_order_placed` or
+            `regular_order_skipped` (to the customer, each day a regular order
+            comes due). More kinds will be added; treat an unknown one as a
+            plain message.
           example: order_accepted
         title: { type: string, maxLength: 100 }
         body: { type: string, maxLength: 400 }
         data:
           type: object
-          description: For order notifications, the order it is about.
+          description: |
+            For order notifications, the order it is about. For those of a
+            regular order, the regular order, with the order that was placed
+            or the reason none was.
           properties:
             audience:
               type: string
@@ -3497,6 +3777,8 @@ components:
             order_id: { type: string, format: uuid }
             order_number: { type: string }
             status: { $ref: "#/components/schemas/OrderStatus" }
+            regular_order_id: { type: string, format: uuid }
+            reason: { $ref: "#/components/schemas/RegularOrderSkipReason" }
         read_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
 

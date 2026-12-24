@@ -824,6 +824,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/regular-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's regular orders
+         * @description Those that are not ended, newest first. One person has at most five,
+         *     so this is always a single page and `next_cursor` is null.
+         */
+        get: operations["listMyRegularOrders"];
+        put?: never;
+        /**
+         * Have a cart ordered on chosen days
+         * @description Sets up a regular order: the cart is placed for the caller on each of
+         *     the chosen days of the week, at the chosen time of day in India, at
+         *     that day's prices, cash on delivery. The caller is notified each day:
+         *     that the order was placed (`regular_order_placed`), or that it was not
+         *     and why (`regular_order_skipped`).
+         *
+         *     The cart is checked as an order placed now would be, except that the
+         *     store need not be open at this moment. It must be at or above the
+         *     store's minimum, and the store must take cash on delivery.
+         *
+         *     Its first day is today if the time of day is still to come, otherwise
+         *     the next of its days. An order is placed within a minute of its time.
+         *     If the store is closed then, it is tried each minute for an hour and
+         *     then given up for the day. A day's order that would cost more than
+         *     `max_total_paise` is not placed.
+         */
+        post: operations["setUpRegularOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/regular-orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * One regular order, with its last seven days
+         * @description An ended one can still be read, for its record.
+         */
+        get: operations["getMyRegularOrder"];
+        put?: never;
+        post?: never;
+        /**
+         * End a regular order for good
+         * @description Its record is kept. Ending one that is ended changes nothing.
+         */
+        delete: operations["endMyRegularOrder"];
+        options?: never;
+        head?: never;
+        /**
+         * Change its days, its time, its price limit, or pause it
+         * @description What is left out stays as it is. `max_total_paise: null` removes the
+         *     limit. Whatever is changed, the first day it can next be placed on is
+         *     worked out again from now: starting a paused one after today's time
+         *     has passed, or moving its time to one already gone by, does not place
+         *     an order today. What it orders cannot be changed; end it and set up
+         *     another.
+         */
+        patch: operations["changeMyRegularOrder"];
+        trace?: never;
+    };
     "/v1/cart/price": {
         parameters: {
             query?: never;
@@ -1925,6 +1999,93 @@ export interface components {
          * @enum {string}
          */
         PaymentMethod: "cod" | "razorpay";
+        /** @description Days of the week, 0 for Sunday to 6 for Saturday. Returned in ascending order. */
+        Weekdays: number[];
+        /**
+         * @description A time of day in India, on the half hour from 06:00 to 20:00.
+         * @example 07:30
+         */
+        PlaceAt: string;
+        NewRegularOrder: components["schemas"]["Cart"] & {
+            weekdays: components["schemas"]["Weekdays"];
+            place_at: components["schemas"]["PlaceAt"];
+            /** @description Optional. A day whose order would cost more than this is not placed. */
+            max_total_paise?: number;
+        };
+        RegularOrderChange: {
+            weekdays?: components["schemas"]["Weekdays"];
+            place_at?: components["schemas"]["PlaceAt"];
+            /** @description Null removes the limit. */
+            max_total_paise?: number | null;
+            /** @enum {string} */
+            status?: "active" | "paused";
+        };
+        /**
+         * @description Why a day's order was not placed: the store was closed at the time and
+         *     for an hour after; it could not supply everything; the price was above
+         *     the customer's limit; the cart is now below the store's minimum; the
+         *     store no longer delivers to the address; the address has been removed
+         *     (the regular order is paused as well); the store has stopped taking
+         *     cash; the customer already had three orders on the way; ordering on
+         *     the account is paused for the day; or, with nothing in the way, it was
+         *     simply not placed in time (`missed`).
+         * @enum {string}
+         */
+        RegularOrderSkipReason: "store_closed" | "unavailable" | "price_above_limit" | "below_minimum" | "outside_delivery_area" | "address_removed" | "payment_unavailable" | "too_many_open_orders" | "ordering_paused" | "missed";
+        /** @description What happened on one day a regular order came due. */
+        RegularOrderRun: {
+            /** Format: date */
+            on: string;
+            /** @enum {string} */
+            outcome: "placed" | "skipped";
+            reason: components["schemas"]["RegularOrderSkipReason"] | null;
+            /** Format: uuid */
+            order_id: string | null;
+            order_number: string | null;
+        };
+        /** @description An order placed for its customer on chosen days of the week. */
+        RegularOrder: {
+            /** Format: uuid */
+            id: string;
+            store: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                slug: string;
+            };
+            address: {
+                /** Format: uuid */
+                id: string;
+                label: string;
+                line1: string;
+                /** @description The customer has since deleted this address. The regular order is paused the first day it comes due. */
+                removed: boolean;
+            };
+            items: {
+                /** Format: uuid */
+                vendor_item_id: string;
+                fish: components["schemas"]["Fish"];
+                /** @description What the store calls it now. */
+                names: components["schemas"]["Names"];
+                cut_code: components["schemas"]["CutCode"];
+                cut_names: components["schemas"]["Names"];
+                quantity_grams: number;
+            }[];
+            weekdays: components["schemas"]["Weekdays"];
+            place_at: components["schemas"]["PlaceAt"];
+            max_total_paise: number | null;
+            /** @enum {string} */
+            status: "active" | "paused" | "ended";
+            /**
+             * Format: date
+             * @description The next day it will be placed on. Null unless it is active.
+             */
+            next_on: string | null;
+            /** @description Its last seven days, newest first. */
+            runs: components["schemas"]["RegularOrderRun"][];
+            /** Format: date-time */
+            created_at: string;
+        };
         Saved: {
             fish: components["schemas"]["Fish"][];
             shops: components["schemas"]["SavedShop"][];
@@ -2124,15 +2285,21 @@ export interface components {
              *     `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
              *     `order_out_for_delivery`, `order_delivered`, `order_declined`,
              *     `order_cancelled`, `issue_reported` (to a store, when a customer
-             *     reports a problem) or `issue_resolved` (to the customer, whose
-             *     `body` is the answer). More kinds will be added; treat an unknown
-             *     one as a plain message.
+             *     reports a problem), `issue_resolved` (to the customer, whose
+             *     `body` is the answer), `regular_order_placed` or
+             *     `regular_order_skipped` (to the customer, each day a regular order
+             *     comes due). More kinds will be added; treat an unknown one as a
+             *     plain message.
              * @example order_accepted
              */
             kind: string;
             title: string;
             body: string;
-            /** @description For order notifications, the order it is about. */
+            /**
+             * @description For order notifications, the order it is about. For those of a
+             *     regular order, the regular order, with the order that was placed
+             *     or the reason none was.
+             */
             data: {
                 /**
                  * @description Which side of the order this notice was written for. Someone
@@ -2145,6 +2312,9 @@ export interface components {
                 order_id?: string;
                 order_number?: string;
                 status?: components["schemas"]["OrderStatus"];
+                /** Format: uuid */
+                regular_order_id?: string;
+                reason?: components["schemas"]["RegularOrderSkipReason"];
             };
             /** Format: date-time */
             read_at: string | null;
@@ -4029,6 +4199,182 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listMyRegularOrders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The regular orders. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["RegularOrder"][];
+                        next_cursor: null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    setUpRegularOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRegularOrder"];
+            };
+        };
+        responses: {
+            /** @description The regular order. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegularOrder"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The store is the caller's own (`own_store`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No approved store with that id (`store_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller has five regular orders already (`too_many_regular_orders`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description As for pricing a cart, and also: the cart is below the store's
+             *     minimum (`below_minimum_order`), the store does not take cash on
+             *     delivery (`payment_method_unavailable`), or `validation_failed`
+             *     under `place_at` for days or a time a regular order cannot have.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getMyRegularOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The regular order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegularOrder"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    endMyRegularOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It will not be placed again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    changeMyRegularOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegularOrderChange"];
+            };
+        };
+        responses: {
+            /** @description The regular order as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegularOrder"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description It has been ended (`regular_order_ended`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["ValidationFailed"];
         };
     };

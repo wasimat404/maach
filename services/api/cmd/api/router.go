@@ -125,6 +125,7 @@ func newRouter(d routerDeps) http.Handler {
 			r.Mount("/addresses", d.addresses.Routes())
 			r.Mount("/notifications", d.inbox.Routes())
 			r.Mount("/saved", d.saved.Routes())
+			r.Route("/regular-orders", d.orders.RegularRoutes)
 			if d.push != nil {
 				r.Post("/push-subscriptions", d.push.Subscribe)
 				r.Delete("/push-subscriptions", d.push.Unsubscribe)

@@ -18,6 +18,62 @@ var (
 	ErrBatchAlreadyClosed = errors.New("batch already closed")
 )
 
+const addRegularOrderItems = `-- name: AddRegularOrderItems :batchexec
+INSERT INTO regular_order_items (regular_order_id, line_number, vendor_item_id, cut_code, quantity_grams)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddRegularOrderItemsBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type AddRegularOrderItemsParams struct {
+	RegularOrderID uuid.UUID
+	LineNumber     int16
+	VendorItemID   uuid.UUID
+	CutCode        string
+	QuantityGrams  int32
+}
+
+func (q *Queries) AddRegularOrderItems(ctx context.Context, arg []AddRegularOrderItemsParams) *AddRegularOrderItemsBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.RegularOrderID,
+			a.LineNumber,
+			a.VendorItemID,
+			a.CutCode,
+			a.QuantityGrams,
+		}
+		batch.Queue(addRegularOrderItems, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &AddRegularOrderItemsBatchResults{br, len(arg), false}
+}
+
+func (b *AddRegularOrderItemsBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *AddRegularOrderItemsBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const createNotifications = `-- name: CreateNotifications :batchone
 INSERT INTO notifications (user_id, kind, title, body, data)
 VALUES ($1, $2, $3, $4, $5)
