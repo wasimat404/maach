@@ -426,6 +426,7 @@ function Documents() {
                     >
                       {busy ? t.sendingFile : onFile ? t[onFile.status] : t.none}
                     </p>
+                    {onFile || busy ? null : <p className="mt-0.5 text-xs text-text-muted">{t.hints[kind]}</p>}
                   </div>
                   <Button
                     type="button"

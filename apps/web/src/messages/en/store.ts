@@ -334,8 +334,16 @@ export const store = {
         trade_license: "Trade licence",
         fssai: "FSSAI licence",
         gst: "GST certificate",
-        bank_proof: "Bank proof (a cancelled cheque or the passbook's first page)",
+        bank_proof: "Bank proof",
         id_proof: "The owner's ID",
+      },
+      // What counts as each, under its name, until one has been sent.
+      hints: {
+        trade_license: "From the municipal corporation",
+        fssai: "The food licence or registration",
+        gst: "If your shop has one",
+        bank_proof: "A cancelled cheque, or the first page of the passbook",
+        id_proof: "Aadhaar, voter card, PAN or driving licence",
       },
       none: "Not sent yet",
       pending: "With MAACH, being checked",
