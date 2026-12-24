@@ -2279,8 +2279,9 @@ components:
       properties:
         en: { type: string, maxLength: 60 }
         bn: { type: string, maxLength: 60 }
+        hi: { type: string, maxLength: 60 }
       additionalProperties: false
-      example: { en: Rohu, bn: রুই }
+      example: { en: Rohu, bn: রুই, hi: रोहू }
 
     Aliases:
       type: array

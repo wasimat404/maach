@@ -10,19 +10,22 @@ import { SaveButton } from "@/components/save-button";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { addToCart, belongsToAnotherStore, getCart } from "@/lib/cart";
-import { rupees, weight } from "@/lib/format";
+import { rupees } from "@/lib/format";
+import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { payPerKg, percentOff, starterPack, type Pack } from "@/lib/offer";
 import { useCart } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
-import { photoFor } from "@/photos";
+import { usePicture } from "@/lib/use-picture";
 
 type Offer = Schemas["Offer"];
 
 const ADDED_NOTE_MS = 1200;
 
 /** "Whole • 1 kg": the pack a tile's price is for. */
-function packLabel(pack: Pack): string {
-  return `${pack.cut.names.en} • ${weight(pack.grams)}`;
+function usePackLabel(): (pack: Pack) => string {
+  const named = useNames();
+  const f = useFormat();
+  return (pack) => `${named(pack.cut.names).name} • ${f.weight(pack.grams)}`;
 }
 
 const LABEL = "rounded-chip px-2.5 py-1 text-2xs font-heading uppercase tracking-wide";
@@ -33,16 +36,17 @@ const LABEL = "rounded-chip px-2.5 py-1 text-2xs font-heading uppercase tracking
  * came in today, then that it is new, then whatever the shop tagged it.
  */
 function Mark({ offer, className }: { offer: Offer; className?: string }) {
+  const t = useT().offers;
   const { item } = offer;
   const off = percentOff(item);
   if (off !== null) {
-    return <span className={cn(LABEL, "tabular bg-danger-soft text-danger", className)}>{off}% off</span>;
+    return <span className={cn(LABEL, "tabular bg-danger-soft text-danger", className)}>{t.percentOff(off)}</span>;
   }
   if (item.fresh_today) {
-    return <span className={cn(LABEL, "bg-success-soft text-success", className)}>Fresh today</span>;
+    return <span className={cn(LABEL, "bg-success-soft text-success", className)}>{t.freshToday}</span>;
   }
   if (item.new) {
-    return <span className={cn(LABEL, "bg-primary-soft text-primary", className)}>New</span>;
+    return <span className={cn(LABEL, "bg-primary-soft text-primary", className)}>{t.new}</span>;
   }
   const tag = item.tags[0];
   return tag ? <span className={cn(LABEL, "bg-success-soft text-success", className)}>{tag}</span> : null;
@@ -50,12 +54,13 @@ function Mark({ offer, className }: { offer: Offer; className?: string }) {
 
 /** What a pack costs, with the usual price struck through beside it during a deal. */
 function PackPrice({ pack, className }: { pack: Pack; className?: string }) {
+  const t = useT().offers;
   return (
     <span className={cn("tabular flex items-baseline gap-2", className)}>
       <span className="text-lg font-heading text-text">{rupees(pack.pricePaise)}</span>
       {pack.usualPaise !== null ? (
         <s className="text-xs text-text-muted">
-          <span className="sr-only">usually </span>
+          <span className="sr-only">{t.usually} </span>
           {rupees(pack.usualPaise)}
         </s>
       ) : null}
@@ -69,6 +74,9 @@ function PackPrice({ pack, className }: { pack: Pack; className?: string }) {
  */
 function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; className?: string }) {
   const cart = useCart();
+  const t = useT().offers;
+  const named = useNames();
+  const packLabel = usePackLabel();
   const [confirming, setConfirming] = React.useState(false);
   const [added, setAdded] = React.useState(false);
 
@@ -109,7 +117,7 @@ function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; classN
       <button
         type="button"
         data-ripple=""
-        aria-label={`Add ${item.names.en}, ${packLabel(pack)}, to cart`}
+        aria-label={t.add(named(item.names).name, packLabel(pack))}
         disabled={!canAdd}
         onClick={() => (belongsToAnotherStore(shop.id) ? setConfirming(true) : add())}
         className={cn(
@@ -126,16 +134,13 @@ function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; classN
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
-          <DialogTitle>Start a new cart?</DialogTitle>
-          <DialogDescription>
-            Your cart has fish from {getCart()?.store.name}. An order comes from one shop, so adding this will empty
-            it.
-          </DialogDescription>
+          <DialogTitle>{t.newCart.title}</DialogTitle>
+          <DialogDescription>{t.newCart.description(getCart()?.store.name ?? "")}</DialogDescription>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setConfirming(false)}>
-              Keep my cart
+              {t.newCart.keep}
             </Button>
-            <Button onClick={add}>Start a new cart</Button>
+            <Button onClick={add}>{t.newCart.start}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -148,9 +153,11 @@ function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; classN
  * with the "+" in the corner. The tile leads to the shop selling it.
  */
 function OfferTile({ offer }: { offer: Offer }) {
+  const named = useNames();
+  const packLabel = usePackLabel();
   const { item, shop } = offer;
   const pack = starterPack(item);
-  const photo = photoFor(item.fish);
+  const photo = usePicture()(item.fish);
   if (!pack) {
     return null;
   }
@@ -164,7 +171,7 @@ function OfferTile({ offer }: { offer: Offer }) {
         <span className="relative block">
           <Image
             src={photo.image}
-            alt={photo.exact ? photo.alt : ""}
+            alt={photo.alt}
             placeholder="blur"
             sizes="(min-width: 448px) 190px, 45vw"
             className="aspect-[3/2] w-full rounded-[14px] object-cover"
@@ -172,7 +179,7 @@ function OfferTile({ offer }: { offer: Offer }) {
           <Mark offer={offer} className="absolute left-2 top-2" />
         </span>
         <span className="mt-3 block px-1">
-          <span className="block truncate font-heading text-text">{item.names.en}</span>
+          <span className="block truncate font-heading text-text">{named(item.names).name}</span>
           <span className="mt-1 block truncate text-xs text-text-secondary">{packLabel(pack)}</span>
           <span className="mt-1 block truncate text-xs text-text-muted">{shop.name}</span>
           <PackPrice pack={pack} className="mt-2" />
@@ -191,9 +198,12 @@ function OfferTile({ offer }: { offer: Offer }) {
  * that more than one shop is selling.
  */
 function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: boolean }) {
+  const words = useT();
+  const named = useNames();
+  const packLabel = usePackLabel();
   const { item, shop } = offer;
   const pack = starterPack(item);
-  const photo = photoFor(item.fish);
+  const photo = usePicture()(item.fish);
   if (!pack) {
     return null;
   }
@@ -206,7 +216,7 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
       >
         <Image
           src={photo.image}
-          alt={photo.exact ? photo.alt : ""}
+          alt={photo.alt}
           placeholder="blur"
           sizes="128px"
           className="size-32 shrink-0 rounded-[14px] object-cover"
@@ -216,16 +226,17 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
           {bestPrice && percentOff(item) === null ? (
             <span className="mb-1.5 inline-flex items-center gap-1 rounded-chip bg-success-soft px-2.5 py-1 text-2xs font-heading uppercase tracking-wide text-success">
               <BadgeIndianRupee className="size-3.5" aria-hidden="true" />
-              Best price
+              {words.offers.bestPrice}
             </span>
           ) : (
             <Mark offer={offer} className="mb-1.5" />
           )}
-          <span className="block w-full truncate text-lg font-heading text-text">{item.names.en}</span>
-          {/* The price per kilogram leads: it is what the list is sorted by, and
-              on a narrow phone it is the end of the line that gets cut short. */}
-          <span className="tabular mt-0.5 block w-full truncate text-xs text-text-secondary">
-            {rupees(payPerKg(item))}/kg · {packLabel(pack)}
+          <span className="block w-full truncate text-lg font-heading text-text">{named(item.names).name}</span>
+          {/* The price per kilogram leads: it is what the list is sorted by. The
+              line may run to a second one, which it does in Hindi and Bengali
+              on a narrow phone, rather than lose the weight off its end. */}
+          <span className="tabular mt-0.5 block w-full text-xs text-text-secondary">
+            {rupees(payPerKg(item))}{words.units.perKg} · {packLabel(pack)}
           </span>
           <span className="mt-1.5 flex w-full items-center gap-1.5 text-xs text-text-secondary">
             {shop.rating_avg !== null && shop.rating_count > 0 ? (

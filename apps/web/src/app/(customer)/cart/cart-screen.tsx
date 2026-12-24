@@ -14,14 +14,16 @@ import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
+import { api, describeError } from "@/lib/api";
 import { cartLines, clearCart, setLineGrams, type Cart } from "@/lib/cart";
-import { opensAt, rupees, weight } from "@/lib/format";
+import { rupees } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
+import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { markJustPlaced } from "@/lib/just-placed";
 import { getPlace } from "@/lib/place";
 import { useCart } from "@/lib/use-cart";
 import { useSession } from "@/lib/use-session";
+import type { LineProblem } from "@/messages/en/cart";
 
 type Address = Schemas["Address"];
 type Quote = Schemas["Quote"];
@@ -51,10 +53,52 @@ function lineProblems(fields: Record<string, string> | undefined): Record<number
   return problems;
 }
 
+/** "750 g" or "1.5 kg", as the API writes a weight, in grams. Null for anything else. */
+function gramsIn(text: string | undefined): number | null {
+  const match = /^(\d+(?:\.\d+)?) (g|kg)$/.exec(text ?? "");
+  if (!match) {
+    return null;
+  }
+  return match[2] === "kg" ? Math.round(Number(match[1]) * 1000) : Number(match[1]);
+}
+
+/**
+ * What the API's words for a line's problem amount to. They are English and
+ * follow the fish's name ("has only 2 kg left"); recognising them by their
+ * shape lets the other languages say the same in a sentence of their own.
+ * Words that are not recognised come back as "unknown".
+ */
+function recognise(said: string, weight: (grams: number) => string): LineProblem {
+  switch (said) {
+    case "is no longer on sale":
+      return { kind: "gone" };
+    case "is in the cart twice in the same cut":
+      return { kind: "twice" };
+    case "is not offered in that cut":
+      return { kind: "cut" };
+  }
+  const steps = /^is sold from (.+) in steps of (.+)$/.exec(said);
+  const from = gramsIn(steps?.[1]);
+  const step = gramsIn(steps?.[2]);
+  if (from !== null && step !== null) {
+    return { kind: "steps", from: weight(from), step: weight(step) };
+  }
+  const left = gramsIn(/^has only (.+) left$/.exec(said)?.[1]);
+  if (left !== null) {
+    return { kind: "left", weight: weight(left) };
+  }
+  return { kind: "unknown" };
+}
+
 function CartScreen() {
   const cart = useCart();
   const session = useSession();
   const router = useRouter();
+  const words = useT();
+  const t = words.cart;
+  const f = useFormat();
+  const named = useNames();
+  const errors = words.errors;
   const signedIn = session.status === "signed-in";
 
   const [addresses, setAddresses] = React.useState<Address[] | null>(null);
@@ -107,14 +151,14 @@ function CartScreen() {
       } else if (failure?.error.code === "cart_invalid") {
         setPricing({ status: "lines", problems: lineProblems(failure.error.fields) });
       } else {
-        setPricing({ status: "failed", message: describeError(failure, response) });
+        setPricing({ status: "failed", message: describeError(failure, response, errors) });
       }
     } catch {
       if (request === latestPricing.current) {
-        setPricing({ status: "failed", message: NETWORK_ERROR });
+        setPricing({ status: "failed", message: errors.network });
       }
     }
-  }, []);
+  }, [errors]);
 
   React.useEffect(() => {
     if (!cart || !addressId || !signedIn) {
@@ -175,11 +219,11 @@ function CartScreen() {
         void price(cart, addressId);
       }
       haptic("warning");
-      setError(describeError(failure, response));
+      setError(describeError(failure, response, errors));
     } catch {
       // The request may or may not have arrived. Pressing the button again
       // sends the same key, so it cannot order twice.
-      setError(NETWORK_ERROR);
+      setError(errors.network);
     } finally {
       setPlacing(false);
     }
@@ -188,15 +232,15 @@ function CartScreen() {
   if (!cart) {
     return (
       <main className="pb-10">
-        <TopBar title="Your cart" back={{ href: "/", label: "All shops" }} />
+        <TopBar title={t.title} back={{ href: "/", label: t.back }} />
         <div className="flex animate-rise flex-col items-center px-gutter pt-16 text-center">
           <span className="flex size-20 items-center justify-center rounded-chip bg-primary-soft text-primary">
             <ShoppingBag className="size-9" aria-hidden="true" />
           </span>
-          <h2 className="mt-6 text-xl text-text">Nothing in it yet</h2>
-          <p className="mt-2 max-w-[28ch] text-sm text-text-secondary">Pick a shop and add some fish.</p>
+          <h2 className="mt-6 text-xl text-text">{t.empty.title}</h2>
+          <p className="mt-2 max-w-[28ch] text-sm text-text-secondary">{t.empty.body}</p>
           <Button asChild className="mt-6">
-            <Link href="/">Find fish shops</Link>
+            <Link href="/">{t.empty.find}</Link>
           </Button>
         </div>
       </main>
@@ -211,8 +255,8 @@ function CartScreen() {
   return (
     <main className="pb-10">
       <TopBar
-        title="Your cart"
-        subtitle={`From ${cart.store.name}`}
+        title={t.title}
+        subtitle={t.from(cart.store.name)}
         back={{ href: `/v/${cart.store.slug}`, label: cart.store.name }}
       />
 
@@ -220,13 +264,15 @@ function CartScreen() {
         <ul className="grid gap-card-gap">
           {cart.lines.map((line, i) => {
             const priced = quote?.items[i];
+            const fish = named(line.names).name;
+            const problem = problems[i];
             return (
               <li key={`${line.itemId}:${line.cutCode}`}>
                 <Card elevation="raised">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h2 className="font-heading text-text">{line.names.en}</h2>
-                      <p className="text-sm text-text-secondary">{line.cutNames.en}</p>
+                      <h2 className="font-heading text-text">{fish}</h2>
+                      <p className="text-sm text-text-secondary">{named(line.cutNames).name}</p>
                     </div>
                     {priced ? (
                       <p key={priced.line_total_paise} className="tabular shrink-0 animate-fade font-heading text-text">
@@ -236,14 +282,14 @@ function CartScreen() {
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-3">
                     <Stepper
-                      label={weight(line.grams)}
+                      label={f.weight(line.grams)}
                       less={{
                         // At the minimum, one step down takes the line out of the cart.
-                        label: line.grams <= line.minGrams ? `Remove ${line.names.en}` : `Less ${line.names.en}`,
+                        label: line.grams <= line.minGrams ? words.shop.stepper.remove(fish) : words.shop.stepper.less(fish),
                         onPress: () => setLineGrams(line.itemId, line.cutCode, line.grams - line.stepGrams),
                       }}
                       more={{
-                        label: `More ${line.names.en}`,
+                        label: words.shop.stepper.more(fish),
                         onPress: () => setLineGrams(line.itemId, line.cutCode, line.grams + line.stepGrams),
                       }}
                     />
@@ -252,12 +298,12 @@ function CartScreen() {
                       className="rounded-button px-2 py-1 text-sm font-heading text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                       onClick={() => setLineGrams(line.itemId, line.cutCode, 0)}
                     >
-                      Remove
+                      {t.remove}
                     </button>
                   </div>
-                  {problems[i] ? (
+                  {problem ? (
                     <p role="alert" className="mt-3 text-sm text-danger">
-                      {line.names.en} {problems[i]}.
+                      {t.lineProblem(fish, problem, recognise(problem, f.weight))}
                     </p>
                   ) : null}
                 </Card>
@@ -268,18 +314,18 @@ function CartScreen() {
 
         {session.status === "signed-out" ? (
           <Card elevation="raised" className="mt-6">
-            <p className="text-sm text-text-secondary">Sign in to see the total and place your order.</p>
+            <p className="text-sm text-text-secondary">{t.signIn.body}</p>
             <Button asChild fullWidth className="mt-4">
-              <Link href="/login?next=/cart">Sign in to order</Link>
+              <Link href="/login?next=/cart">{t.signIn.action}</Link>
             </Button>
           </Card>
         ) : null}
 
         {signedIn && addresses !== null && addresses.length === 0 ? (
           <Card elevation="raised" className="mt-6">
-            <p className="text-sm text-text-secondary">Add the address you want this delivered to.</p>
+            <p className="text-sm text-text-secondary">{t.noAddress.body}</p>
             <Button asChild fullWidth className="mt-4">
-              <Link href="/account/addresses">Add an address</Link>
+              <Link href="/account/addresses">{t.noAddress.action}</Link>
             </Button>
           </Card>
         ) : null}
@@ -288,7 +334,7 @@ function CartScreen() {
           <>
             <section className="mt-6">
               <label htmlFor="deliver-to" className="text-sm font-heading text-text">
-                Deliver to
+                {t.deliverTo}
               </label>
               <Select id="deliver-to" className="mt-2" value={addressId ?? ""} onChange={(e) => setAddressId(e.target.value)}>
                 {addresses.map((a) => (
@@ -302,7 +348,7 @@ function CartScreen() {
             <div aria-live="polite">
               {pricing.status === "loading" ? (
                 <>
-                  <p className="sr-only">Working out the total…</p>
+                  <p className="sr-only">{t.pricing}</p>
                   <Card elevation="raised" className="mt-6">
                     <Skeleton className="w-full" />
                     <Skeleton className="mt-3 w-full" />
@@ -317,7 +363,7 @@ function CartScreen() {
               ) : null}
               {pricing.status === "lines" ? (
                 <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
-                  Some of the fish in your cart cannot be ordered as it is. Change or remove the lines marked above.
+                  {t.linesRefused}
                 </p>
               ) : null}
             </div>
@@ -327,23 +373,23 @@ function CartScreen() {
                 <Card elevation="raised" className="mt-6 animate-fade">
                   <dl className="tabular grid gap-2 text-sm">
                     <div className="flex justify-between gap-3">
-                      <dt className="text-text-secondary">Fish</dt>
+                      <dt className="text-text-secondary">{t.bill.fish}</dt>
                       <dd className="text-text">{rupees(quote.subtotal_paise)}</dd>
                     </div>
                     {quote.cutting_paise > 0 ? (
                       <div className="flex justify-between gap-3">
-                        <dt className="text-text-secondary">Cutting</dt>
+                        <dt className="text-text-secondary">{t.bill.cutting}</dt>
                         <dd className="text-text">{rupees(quote.cutting_paise)}</dd>
                       </div>
                     ) : null}
                     <div className="flex justify-between gap-3">
-                      <dt className="text-text-secondary">Delivery</dt>
+                      <dt className="text-text-secondary">{t.bill.delivery}</dt>
                       <dd className="text-text">
-                        {quote.delivery_fee_paise === 0 ? "Free" : rupees(quote.delivery_fee_paise)}
+                        {quote.delivery_fee_paise === 0 ? t.bill.free : rupees(quote.delivery_fee_paise)}
                       </dd>
                     </div>
                     <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-border pt-3">
-                      <dt className="text-base font-heading text-text">Total</dt>
+                      <dt className="text-base font-heading text-text">{t.bill.total}</dt>
                       <dd className="text-xl font-heading text-text">{rupees(quote.total_paise)}</dd>
                     </div>
                   </dl>
@@ -351,25 +397,21 @@ function CartScreen() {
 
                 {!quote.store_open ? (
                   <InfoBanner className="mt-4">
-                    {cart.store.name} is closed.{" "}
-                    {quote.next_open_at ? `${opensAt(quote.next_open_at)}.` : "It is not taking orders at the moment."} Your
-                    cart will keep.
+                    {quote.next_open_at
+                      ? t.closed(cart.store.name, f.opensAt(quote.next_open_at))
+                      : t.closedForNow(cart.store.name)}
                   </InfoBanner>
                 ) : null}
                 {!quote.meets_minimum ? (
-                  <InfoBanner className="mt-4">
-                    This shop&apos;s minimum order is {rupees(quote.min_order_paise)} before delivery. Add a little more.
-                  </InfoBanner>
+                  <InfoBanner className="mt-4">{t.belowMinimum(rupees(quote.min_order_paise))}</InfoBanner>
                 ) : null}
                 {!canPay ? (
-                  <InfoBanner className="mt-4">
-                    This shop does not take cash on delivery, and paying online is not available yet.
-                  </InfoBanner>
+                  <InfoBanner className="mt-4">{t.noCash}</InfoBanner>
                 ) : null}
 
                 <section className="mt-6">
                   <label htmlFor="note" className="text-sm font-heading text-text">
-                    Note for the shop (optional)
+                    {t.note.label}
                   </label>
                   <Textarea
                     id="note"
@@ -378,13 +420,11 @@ function CartScreen() {
                     maxLength={MAX_NOTE_LENGTH}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    placeholder="Medium pieces, please"
+                    placeholder={t.note.placeholder}
                   />
                 </section>
 
-                <p className="mt-6 text-sm text-text-secondary">
-                  Pay {rupees(quote.total_paise)} in cash when your fish arrives.
-                </p>
+                <p className="mt-6 text-sm text-text-secondary">{t.payCash(rupees(quote.total_paise))}</p>
               </>
             ) : null}
 
@@ -395,7 +435,7 @@ function CartScreen() {
             ) : null}
 
             <Button fullWidth className="mt-4" disabled={!ready || placing} onClick={() => void place()}>
-              {placing ? "Placing your order…" : quote ? `Place order · ${rupees(quote.total_paise)}` : "Place order"}
+              {placing ? t.placing : quote ? t.placeFor(rupees(quote.total_paise)) : t.place}
             </Button>
           </>
         ) : null}

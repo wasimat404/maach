@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { UserRound } from "lucide-react";
 
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n/provider";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ function useUnreadCount(): number {
 
 /** A count in a small filled pill, for unread notifications. White on the blue header. */
 function UnreadBadge({ count, onWater = false }: { count: number; onWater?: boolean }) {
+  const t = useT().chrome;
   if (count === 0) {
     return null;
   }
@@ -52,7 +54,7 @@ function UnreadBadge({ count, onWater = false }: { count: number; onWater?: bool
       )}
     >
       {count > 99 ? "99+" : count}
-      <span className="sr-only"> unread</span>
+      <span className="sr-only"> {t.unread}</span>
     </span>
   );
 }
@@ -62,6 +64,7 @@ function UnreadBadge({ count, onWater = false }: { count: number; onWater?: bool
 function AccountLink({ onWater = false }: { onWater?: boolean }) {
   const session = useSession();
   const unread = useUnreadCount();
+  const t = useT().chrome;
 
   if (session.status === "loading") {
     return <span className="h-10" aria-hidden="true" />;
@@ -75,14 +78,14 @@ function AccountLink({ onWater = false }: { onWater?: boolean }) {
   if (session.status === "signed-out") {
     return (
       <Link href="/login" data-ripple="" className={pill}>
-        Sign in
+        {t.signIn}
       </Link>
     );
   }
   return (
     <Link href="/account" data-ripple="" className={pill}>
       <UserRound className="size-4" aria-hidden="true" />
-      Account
+      {t.account}
       <UnreadBadge count={unread} onWater={onWater} />
     </Link>
   );

@@ -11,7 +11,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
+import { api, describeError } from "@/lib/api";
+import { useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { choosePlace, getPlace, placeFromAddress } from "@/lib/place";
 import { useSession } from "@/lib/use-session";
@@ -51,6 +52,8 @@ function AddressBook() {
   const session = useSession();
   const router = useRouter();
   const pathname = usePathname();
+  const words = useT();
+  const t = words.addresses;
   const [book, setBook] = React.useState<Book>({ status: "loading" });
   const [open, setOpen] = React.useState<Open>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
@@ -66,11 +69,11 @@ function AddressBook() {
   const load = React.useCallback(async () => {
     try {
       const { data, error, response } = await api.GET("/v1/me/addresses");
-      setBook(data ? { status: "ready", addresses: data.items } : { status: "failed", message: describeError(error, response) });
+      setBook(data ? { status: "ready", addresses: data.items } : { status: "failed", message: describeError(error, response, words.errors) });
     } catch {
-      setBook({ status: "failed", message: NETWORK_ERROR });
+      setBook({ status: "failed", message: words.errors.network });
     }
-  }, []);
+  }, [words.errors]);
 
   const signedIn = session.status === "signed-in";
   React.useEffect(() => {
@@ -96,11 +99,11 @@ function AddressBook() {
         body: { is_default: true },
       });
       if (!data) {
-        setNotice(describeError(error, response));
+        setNotice(describeError(error, response, words.errors));
       }
       await load();
     } catch {
-      setNotice(NETWORK_ERROR);
+      setNotice(words.errors.network);
     } finally {
       setBusyId(null);
     }
@@ -115,12 +118,12 @@ function AddressBook() {
       if (response.ok || response.status === 404) {
         syncPlace(address.id, null);
       } else {
-        setNotice(describeError(error, response));
+        setNotice(describeError(error, response, words.errors));
       }
       setOpen(null);
       await load();
     } catch {
-      setNotice(NETWORK_ERROR);
+      setNotice(words.errors.network);
       setOpen(null);
     } finally {
       setBusyId(null);
@@ -132,10 +135,10 @@ function AddressBook() {
 
   return (
     <main className="pb-10">
-      <TopBar title="Your addresses" back={{ href: "/account", label: "Your account" }} />
+      <TopBar title={t.title} back={{ href: "/account", label: t.back }} />
 
       <div className="px-gutter pt-5">
-        {!signedIn || book.status === "loading" ? <ListSkeleton label="Loading…" rows={2} /> : null}
+        {!signedIn || book.status === "loading" ? <ListSkeleton label={words.chrome.loading} rows={2} /> : null}
 
         {signedIn && book.status === "failed" ? (
           <div>
@@ -143,7 +146,7 @@ function AddressBook() {
               {book.message}
             </p>
             <Button variant="secondary" className="mt-4" onClick={() => void load()}>
-              Try again
+              {words.chrome.tryAgain}
             </Button>
           </div>
         ) : null}
@@ -161,9 +164,7 @@ function AddressBook() {
                 <span className="flex size-20 items-center justify-center rounded-chip bg-primary-soft text-primary">
                   <MapPin className="size-9" aria-hidden="true" />
                 </span>
-                <p className="mt-6 max-w-[30ch] text-sm text-text-secondary">
-                  You have not saved an address yet. Add the one you want your fish delivered to.
-                </p>
+                <p className="mt-6 max-w-[30ch] text-sm text-text-secondary">{t.empty}</p>
               </div>
             ) : (
               <ul className="grid gap-card-gap">
@@ -172,17 +173,17 @@ function AddressBook() {
                     <Card elevation="raised">
                       <div className="flex items-start justify-between gap-3">
                         <h2 className="font-heading text-text">{address.label}</h2>
-                        {address.is_default ? <Badge tone="success">Default</Badge> : null}
+                        {address.is_default ? <Badge tone="success">{t.isDefault}</Badge> : null}
                       </div>
                       <p className="mt-1 text-sm text-text-secondary">
                         {[address.line1, address.line2, address.city, address.pincode].filter(Boolean).join(", ")}
                       </p>
                       {address.landmark ? (
-                        <p className="mt-1 text-sm text-text-secondary">Landmark: {address.landmark}</p>
+                        <p className="mt-1 text-sm text-text-secondary">{t.landmark(address.landmark)}</p>
                       ) : null}
                       <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-3 text-sm font-heading">
                         <button type="button" className={TEXT_BUTTON} onClick={() => setOpen({ kind: "edit", address })}>
-                          Edit
+                          {t.edit}
                         </button>
                         {address.is_default ? null : (
                           <button
@@ -191,7 +192,7 @@ function AddressBook() {
                             disabled={busyId !== null}
                             onClick={() => void makeDefault(address)}
                           >
-                            Make default
+                            {t.makeDefault}
                           </button>
                         )}
                         <button
@@ -199,7 +200,7 @@ function AddressBook() {
                           className="rounded-button text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                           onClick={() => setOpen({ kind: "remove", address })}
                         >
-                          Remove
+                          {t.remove}
                         </button>
                       </div>
                     </Card>
@@ -210,12 +211,10 @@ function AddressBook() {
 
             <Button className="mt-6" fullWidth disabled={full} onClick={() => setOpen({ kind: "add" })}>
               <Plus aria-hidden="true" />
-              Add an address
+              {t.add}
             </Button>
             {full ? (
-              <p className="mt-2 text-sm text-text-secondary">
-                An account holds up to {MAX_ADDRESSES} addresses. Remove one to add another.
-              </p>
+              <p className="mt-2 text-sm text-text-secondary">{t.full(MAX_ADDRESSES)}</p>
             ) : null}
           </>
         ) : null}
@@ -233,16 +232,16 @@ function AddressBook() {
         ) : null}
         {open?.kind === "remove" ? (
           <DialogContent>
-            <DialogTitle>Remove {open.address.label}?</DialogTitle>
+            <DialogTitle>{t.removing.title(open.address.label)}</DialogTitle>
             <DialogDescription>
-              {open.address.line1}, {open.address.city} {open.address.pincode}. Orders already sent there are not affected.
+              {t.removing.note(open.address.line1, open.address.city, open.address.pincode)}
             </DialogDescription>
             <DialogFooter>
               <Button variant="secondary" onClick={() => setOpen(null)} disabled={busyId !== null}>
-                Keep it
+                {t.removing.keep}
               </Button>
               <Button variant="destructive" onClick={() => void remove(open.address)} disabled={busyId !== null}>
-                {busyId === open.address.id ? "Removing…" : "Remove"}
+                {busyId === open.address.id ? t.removing.busy : t.removing.remove}
               </Button>
             </DialogFooter>
           </DialogContent>

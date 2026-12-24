@@ -16,15 +16,16 @@ import (
 const (
 	English = "en"
 	Bengali = "bn"
+	Hindi   = "hi"
 )
 
 // MaxNameLength is the longest display name, in characters.
 const MaxNameLength = 60
 
-var supported = map[string]bool{English: true, Bengali: true}
+var supported = map[string]bool{English: true, Bengali: true, Hindi: true}
 
 // Names is a display name keyed by locale, stored as a JSONB object:
-// {"en": "Rohu", "bn": "রুই"}.
+// {"en": "Rohu", "bn": "রুই", "hi": "रोहू"}.
 type Names map[string]string
 
 // Value implements driver.Valuer. A nil Names is written as SQL NULL, not as

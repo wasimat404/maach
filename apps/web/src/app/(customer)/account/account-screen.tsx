@@ -5,29 +5,30 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bell, ChevronRight, Heart, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
+import { LanguageSetting } from "@/components/language-setting";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PushSetting } from "@/components/push-setting";
 import { ThemeSetting } from "@/components/theme-setting";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { CardLink } from "@/components/ui/card";
+import { useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
-import { SIGN_OUT_FAILED } from "@/lib/api";
 import { signOut } from "@/lib/sign-out";
 import { useSession } from "@/lib/use-session";
 
 interface Row {
   href: string;
   icon: LucideIcon;
-  title: string;
-  subtitle: string;
+  /** Which of the rows in the dictionary this one is. */
+  name: "orders" | "saved" | "notifications" | "addresses";
 }
 
 const ROWS: readonly Row[] = [
-  { href: "/orders", icon: ReceiptIndianRupee, title: "Orders", subtitle: "Track an order or look back at old ones" },
-  { href: "/account/saved", icon: Heart, title: "Saved", subtitle: "Your wish list and favourite shops" },
-  { href: "/notifications", icon: Bell, title: "Notifications", subtitle: "News of your orders" },
-  { href: "/account/addresses", icon: MapPin, title: "Addresses", subtitle: "Where your fish is delivered" },
+  { href: "/orders", icon: ReceiptIndianRupee, name: "orders" },
+  { href: "/account/saved", icon: Heart, name: "saved" },
+  { href: "/notifications", icon: Bell, name: "notifications" },
+  { href: "/account/addresses", icon: MapPin, name: "addresses" },
 ];
 
 /** The signed-in customer's own corner: what they keep here, and the way out. */
@@ -36,6 +37,8 @@ function AccountScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const unread = useUnreadCount();
+  const words = useT();
+  const t = words.account;
   // Set when the person presses "Sign out", so that being signed out sends
   // them home and not to the sign-in screen with a way back here.
   const leaving = React.useRef(false);
@@ -59,7 +62,7 @@ function AccountScreen() {
       // The API was not told, so the session is still alive. Saying otherwise
       // would leave it open for whoever picks this phone up next.
       leaving.current = false;
-      setSignOutError(SIGN_OUT_FAILED);
+      setSignOutError(words.errors.signOutFailed);
     } finally {
       setSigningOut(false);
     }
@@ -68,11 +71,11 @@ function AccountScreen() {
   return (
     <main className="pb-10">
       <TopBar
-        title="Your account"
+        title={t.title}
         subtitle={
-          session.status === "signed-in" ? `Signed in as ${session.user.phone ?? session.user.email}` : undefined
+          session.status === "signed-in" ? t.signedInAs(session.user.phone ?? session.user.email ?? "") : undefined
         }
-        back={{ href: "/", label: "All shops" }}
+        back={{ href: "/", label: t.back }}
       />
 
       <div className="px-gutter pt-5">
@@ -87,10 +90,10 @@ function AccountScreen() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2 font-heading text-text">
-                        {row.title}
+                        {t.rows[row.name].title}
                         {row.href === "/notifications" ? <UnreadBadge count={unread} /> : null}
                       </span>
-                      <span className="block text-sm text-text-secondary">{row.subtitle}</span>
+                      <span className="block text-sm text-text-secondary">{t.rows[row.name].subtitle}</span>
                     </span>
                     <ChevronRight className="size-5 shrink-0 text-text-muted" aria-hidden="true" />
                   </CardLink>
@@ -98,9 +101,10 @@ function AccountScreen() {
               ))}
             </ul>
             <PushSetting />
+            <LanguageSetting />
             <ThemeSetting />
             <Button variant="secondary" fullWidth className="mt-6" disabled={signingOut} onClick={() => void leave()}>
-              {signingOut ? "Signing out…" : "Sign out"}
+              {signingOut ? t.signingOut : t.signOut}
             </Button>
             {signOutError ? (
               <p role="alert" className="mt-3 text-center text-sm text-danger">
@@ -109,7 +113,7 @@ function AccountScreen() {
             ) : null}
           </>
         ) : (
-          <ListSkeleton label="Loading…" />
+          <ListSkeleton label={words.chrome.loading} />
         )}
       </div>
     </main>

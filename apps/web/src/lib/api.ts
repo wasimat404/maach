@@ -10,6 +10,10 @@ import { createApiClient, type ApiError, type Schemas } from "@maach/api-client"
 import { clearCart } from "@/lib/cart";
 import { forgetJustPlaced } from "@/lib/just-placed";
 import { choosePlace, getPlace } from "@/lib/place";
+import { errors as english } from "@/messages/en/errors";
+
+/** The sentences describeError chooses among; every language has the same set. */
+type ErrorWords = typeof english;
 
 export type User = Schemas["User"];
 
@@ -263,78 +267,29 @@ export function getServerSession(): SessionState {
   return LOADING;
 }
 
-/** A sentence a person can act on, for a failed API call. */
-export function describeError(error: ApiError | undefined, response: Response | undefined): string {
+/**
+ * A sentence a person can act on, for a failed API call, in the words given:
+ * a customer's screen passes its own language's (`useT().errors`); the staff
+ * screens, which are English, pass none.
+ */
+export function describeError(error: ApiError | undefined, response: Response | undefined, words: ErrorWords = english): string {
   const code = error?.error.code;
-  switch (code) {
-    case "rate_limited": {
-      const seconds = Number(response?.headers.get("Retry-After"));
-      if (Number.isFinite(seconds) && seconds > 0) {
-        const minutes = Math.ceil(seconds / 60);
-        return `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
-      }
-      return "Too many attempts. Try again later.";
-    }
-    case "otp_delivery_failed":
-      return "We could not send the code. Try again in a moment.";
-    case "invalid_otp":
-      return "That code is not right, or it has expired.";
-    case "otp_attempts_exceeded":
-      return "Too many wrong codes. Request a new one.";
-    case "account_suspended":
-      return "This account has been suspended. Contact support.";
-    case "validation_failed": {
-      const fields = Object.entries(error?.error.fields ?? {});
-      const first = fields[0];
-      return first ? `${first[0].replaceAll("_", " ")} ${first[1]}.` : "Some details are not valid.";
-    }
-    case "invalid_transition":
-      return "This has changed since the page was loaded. Reload and try again.";
-    case "already_reviewed":
-      return "You have already reviewed this order.";
-    case "order_not_delivered":
-      return "You can review an order once it has been delivered.";
-    case "outside_service_area":
-      return "MAACH does not deliver there yet. We serve Kolkata, Howrah, Salt Lake and New Town.";
-    case "address_limit_reached":
-      return "You have saved the most addresses an account can hold. Remove one to add another.";
-    case "store_closed":
-      return "This shop is not taking orders right now.";
-    case "price_changed":
-      return "The shop changed a price while you were ordering. Check the new total and order again.";
-    case "too_many_open_orders":
-      return "You already have three orders on the way. You can order again once one arrives.";
-    case "ordering_paused":
-      return "Several of your recent orders were cancelled or declined, so ordering is paused until tomorrow.";
-    case "own_store":
-      return "This is your own shop. Sign in with another number to order as a customer.";
-    case "documents_locked":
-      return "This shop has been reviewed. Contact support to change its documents.";
-    case "below_minimum_order":
-      return "Your cart is below this shop's minimum order.";
-    case "outside_delivery_area":
-      return "This shop does not deliver to that address.";
-    case "address_not_found":
-      return "That address is no longer in your address book. Choose another.";
-    case "payment_method_unavailable":
-      return "This shop cannot take that kind of payment for this order.";
-    case "order_too_large":
-      return "An order can be worth at most ₹1,00,000. Remove something and try again.";
-    case "store_not_found":
-      return "This shop is no longer on MAACH.";
-    case "cart_invalid":
-      return "Some of the fish in your cart cannot be ordered as it is. See below.";
-    case "too_many_streams":
-      return "You are following several orders already. Close another tab to follow this one live.";
-    case "slug_taken":
-      return "Another fish already uses that link name. Choose a different one.";
-    case "forbidden":
-      return "This account is not allowed to do that.";
-    default:
-      return error?.error.message ? `Something went wrong: ${error.error.message}.` : "Something went wrong. Try again.";
+  if (code === "rate_limited") {
+    const seconds = Number(response?.headers.get("Retry-After"));
+    return Number.isFinite(seconds) && seconds > 0 ? words.rateLimitedFor(Math.ceil(seconds / 60)) : words.rateLimited;
   }
+  if (code === "validation_failed") {
+    const first = Object.entries(error?.error.fields ?? {})[0];
+    return first ? words.invalidField(first[0].replaceAll("_", " "), first[1]) : words.invalid;
+  }
+  if (code !== undefined && Object.hasOwn(words.codes, code)) {
+    return words.codes[code as keyof ErrorWords["codes"]];
+  }
+  return error?.error.message ? words.unknownBecause(error.error.message) : words.unknown;
 }
 
-export const NETWORK_ERROR = "Could not reach MAACH. Check your connection and try again.";
+// The English sentences, for the staff screens. A customer's screen takes
+// these from its own language: `useT().errors.network`.
+export const NETWORK_ERROR = english.network;
 
-export const SIGN_OUT_FAILED = "Could not sign you out. Check your connection and try again.";
+export const SIGN_OUT_FAILED = english.signOutFailed;

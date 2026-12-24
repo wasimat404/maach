@@ -1,0 +1,65 @@
+import type { addresses as source } from "../en/addresses.ts";
+
+export const addresses: typeof source = {
+  title: "आपके पते",
+  back: "आपका अकाउंट",
+  empty: "आपने अभी तक कोई पता सेव नहीं किया है। जिस पते पर मछली की डिलीवरी चाहिए, उसे जोड़ें।",
+  isDefault: "डिफ़ॉल्ट",
+  landmark: (landmark) => `लैंडमार्क: ${landmark}`,
+  edit: "बदलें",
+  makeDefault: "डिफ़ॉल्ट बनाएं",
+  remove: "हटाएं",
+  add: "पता जोड़ें",
+  full: (most) => `एक अकाउंट में ज़्यादा से ज़्यादा ${most} पते रखे जा सकते हैं। नया जोड़ने के लिए एक हटाएं।`,
+  removing: {
+    title: (label) => `“${label}” पता हटाएं?`,
+    note: (line1, city, pincode) => `${line1}, ${city} ${pincode}। इस पते पर पहले भेजे गए ऑर्डर पर कोई असर नहीं पड़ेगा।`,
+    keep: "रहने दें",
+    remove: "हटाएं",
+    busy: "हटाया जा रहा है…",
+  },
+  form: {
+    addTitle: "पता जोड़ें",
+    editTitle: (label) => `“${label}” पता बदलें`,
+    serviceArea: "हम कोलकाता, हावड़ा, सॉल्ट लेक और न्यू टाउन में डिलीवरी करते हैं।",
+    defaultName: "घर",
+    fields: {
+      label: "नाम",
+      line1: "फ़्लैट या मकान, और सड़क",
+      line2: "इलाका (वैकल्पिक)",
+      landmark: "लैंडमार्क (वैकल्पिक)",
+      landmarkExample: "मिठाई की दुकान के सामने",
+      city: "शहर",
+      pincode: "पिन कोड",
+    },
+    problems: {
+      nameMissing: "पते को कोई नाम दें, जैसे घर या ऑफ़िस।",
+      tooLong: (most) => `ज़्यादा से ज़्यादा ${most} अक्षर।`,
+      line1Missing: "फ़्लैट या मकान नंबर और सड़क का नाम ज़रूरी है।",
+      cityMissing: "शहर का नाम ज़रूरी है।",
+      pincode: "पिन कोड छह अंकों का होता है।",
+      pinMissing: "पते को पिन करें, ताकि राइडर उसे ढूंढ सके।",
+      // The API's own words are English; in Hindi the person is told only that the field is off.
+      fromApi: () => "यह जानकारी सही नहीं है।",
+    },
+    pin: {
+      // "पिन" alone would read as the PIN code asked for just above it.
+      heading: "जगह का पिन",
+      fresh: "आप अभी जहां हैं, वहां पिन किया गया है।",
+      kept: "इस पते पर पहले से पिन लगा है। वह गलत हो तभी नया पिन लगाएं।",
+      none: "दरवाज़े पर खड़े होकर जगह पिन करें। राइडर को यहीं भेजा जाता है, और इसी से तय होता है कि कौन सी दुकानें आप तक डिलीवरी करती हैं।",
+      finding: "आपको ढूंढा जा रहा है…",
+      again: "यहां से फिर पिन करें",
+      first: "मैं अभी जहां हूं, वहां पिन करें",
+      failed: {
+        unsupported: "यह ब्राउज़र अपनी जगह नहीं बता सकता। इसकी जगह कोई इलाका चुनें।",
+        denied: "जगह जानने की अनुमति नहीं दी गई। ब्राउज़र में अनुमति दें, या कोई इलाका चुनें।",
+        unavailable: "आपकी जगह का पता नहीं चल सका। फिर कोशिश करें, या कोई इलाका चुनें।",
+      },
+    },
+    cancel: "रद्द करें",
+    saving: "सेव हो रहा है…",
+    saveChanges: "बदलाव सेव करें",
+    saveAddress: "पता सेव करें",
+  },
+};

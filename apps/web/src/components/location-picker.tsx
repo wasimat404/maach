@@ -7,7 +7,18 @@ import type { Schemas } from "@maach/api-client";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { choosePlace, currentPosition, LOCALITIES, placeFromAddress, type Place } from "@/lib/place";
+import { useT } from "@/lib/i18n/provider";
+import {
+  choosePlace,
+  CURRENT_LOCATION,
+  currentPosition,
+  LOCALITIES,
+  locatingProblem,
+  placeFromAddress,
+  type LocatingProblem,
+  type Place,
+} from "@/lib/place";
+import { usePlaceName } from "@/lib/use-place-name";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +37,11 @@ interface LocationPickerProps {
 function LocationPicker({ current, onChosen }: LocationPickerProps) {
   const session = useSession();
   const [locating, setLocating] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  // Kept as the reason and not the sentence, so that it follows the language
+  // if that is changed while it is showing.
+  const [problem, setProblem] = React.useState<LocatingProblem | null>(null);
+  const t = useT().place;
+  const placeName = usePlaceName();
   const [addresses, setAddresses] = React.useState<Schemas["Address"][]>([]);
 
   const signedIn = session.status === "signed-in";
@@ -57,12 +72,12 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
 
   const locate = async () => {
     setLocating(true);
-    setError(null);
+    setProblem(null);
     try {
       const position = await currentPosition();
-      choose({ label: "Current location", ...position });
+      choose({ label: CURRENT_LOCATION, ...position });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "We could not find your location.");
+      setProblem(locatingProblem(reason));
     } finally {
       setLocating(false);
     }
@@ -78,11 +93,11 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
     <div>
       <Button type="button" variant="secondary" fullWidth disabled={locating} onClick={() => void locate()}>
         <LocateFixed aria-hidden="true" />
-        {locating ? "Finding you…" : "Use my current location"}
+        {locating ? t.finding : t.useCurrent}
       </Button>
-      {error ? (
+      {problem ? (
         <p role="alert" className="mt-3 text-sm text-danger">
-          {error}
+          {t.locating[problem]}
         </p>
       ) : null}
 
@@ -90,10 +105,10 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
         <section aria-labelledby="picker-saved" className="mt-6">
           <div className="flex items-baseline justify-between">
             <h3 id="picker-saved" className="text-sm font-heading text-text">
-              Your addresses
+              {t.yourAddresses}
             </h3>
             <Link href="/account/addresses" className="text-sm font-heading text-primary">
-              Manage
+              {t.manage}
             </Link>
           </div>
           <ul className="mt-2 grid gap-2">
@@ -122,7 +137,7 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
 
       <section aria-labelledby="picker-areas" className="mt-6">
         <h3 id="picker-areas" className="text-sm font-heading text-text">
-          Or pick an area
+          {t.pickArea}
         </h3>
         <ul className="mt-2 flex flex-wrap gap-2">
           {LOCALITIES.map((area) => {
@@ -141,7 +156,7 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
                       : "border-border bg-surface text-text hover:border-primary/40 hover:bg-primary-soft",
                   )}
                 >
-                  {area.label}
+                  {placeName(area)}
                 </button>
               </li>
             );
@@ -151,10 +166,11 @@ function LocationPicker({ current, onChosen }: LocationPickerProps) {
 
       {session.status === "signed-out" ? (
         <p className="mt-6 text-sm text-text-secondary">
+          {t.signInToSave.before}
           <Link href="/login" className="font-heading text-primary">
-            Sign in
-          </Link>{" "}
-          to save your address for next time.
+            {t.signInToSave.link}
+          </Link>
+          {t.signInToSave.after}
         </p>
       ) : null}
     </div>

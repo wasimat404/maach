@@ -8,7 +8,7 @@
  * colour exists outside packages/design-tokens/tokens.json.
  */
 @theme inline {
-  --font-sans: var(--font-dm-sans), "DM Sans", var(--font-bengali), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-dm-sans), "DM Sans", var(--font-bengali), var(--font-devanagari), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --color-background: var(--color-bg);
   --color-foreground: var(--color-text);

@@ -301,7 +301,7 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, op string, 
 	case errors.Is(err, ErrDealEnd):
 		httpx.WriteInvalidField(w, r, "deal", "must end in the future, at most 7 days from now")
 	case errors.Is(err, i18n.ErrInvalidNames):
-		httpx.WriteInvalidField(w, r, "names_override", "needs an English name; names are en and bn only, up to 60 characters each")
+		httpx.WriteInvalidField(w, r, "names_override", "needs an English name; names are en, bn and hi only, up to 60 characters each")
 	default:
 		httpx.WriteInternal(w, r, h.log, op, err)
 	}

@@ -6,6 +6,7 @@ import { Check } from "lucide-react";
 import { FishMotif } from "@/components/art/fish-motif";
 import { Water } from "@/components/water";
 import { haptic } from "@/lib/haptics";
+import { useT } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils";
 
 // How long the screen is held before it clears to show the order, and how long
@@ -40,6 +41,7 @@ interface OrderPlacedProps {
  */
 function OrderPlaced({ shop, onDone }: OrderPlacedProps) {
   const [leaving, setLeaving] = React.useState(false);
+  const t = useT().cart.placed;
 
   React.useEffect(() => {
     haptic("success");
@@ -81,9 +83,9 @@ function OrderPlaced({ shop, onDone }: OrderPlacedProps) {
         <span className="mt-8 flex size-14 animate-pop items-center justify-center rounded-chip bg-on-primary text-primary [animation-delay:1.75s]">
           <Check className="size-7" strokeWidth={3} aria-hidden="true" />
         </span>
-        <p className="mt-5 animate-rise text-2xl font-heading [animation-delay:1.85s]">Order placed</p>
+        <p className="mt-5 animate-rise text-2xl font-heading [animation-delay:1.85s]">{t.title}</p>
         <p className="mt-2 max-w-[26ch] animate-rise text-sm text-on-primary/80 [animation-delay:1.95s]">
-          {shop ?? "The shop"} has ten minutes to accept it.
+          {shop === undefined ? t.acceptUnnamed : t.accept(shop)}
         </p>
       </Water>
     </div>

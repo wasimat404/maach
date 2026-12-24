@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SignInForm } from "@/components/sign-in-form";
 import { Card } from "@/components/ui/card";
 import { Water } from "@/components/water";
+import { useT } from "@/lib/i18n/provider";
 import { safeNext } from "@/lib/safe-next";
 import { useSession } from "@/lib/use-session";
 
@@ -14,6 +15,7 @@ function LoginScreen() {
   const router = useRouter();
   const next = safeNext(useSearchParams().get("next"));
   const session = useSession();
+  const t = useT().signIn;
 
   // Someone who is already signed in has no use for this screen.
   React.useEffect(() => {
@@ -32,10 +34,8 @@ function LoginScreen() {
           MAACH
         </Link>
         <div className="animate-rise">
-          <h1 className="mt-10 text-2xl leading-tight">Sign in</h1>
-          <p className="mt-3 max-w-[32ch] text-sm text-on-primary/80">
-            Enter your mobile number and we will text you a 6-digit code.
-          </p>
+          <h1 className="mt-10 text-2xl leading-tight">{t.title}</h1>
+          <p className="mt-3 max-w-[32ch] text-sm text-on-primary/80">{t.intro}</p>
         </div>
       </Water>
 
@@ -45,7 +45,7 @@ function LoginScreen() {
             <SignInForm role="customer" onSignedIn={() => router.replace(next)} />
           ) : (
             <p className="text-sm text-text-secondary" aria-live="polite">
-              {session.status === "loading" ? "Checking your session…" : "You are signed in. Taking you back…"}
+              {session.status === "loading" ? t.checking : t.signedIn}
             </p>
           )}
         </Card>

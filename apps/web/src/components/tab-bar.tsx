@@ -4,20 +4,22 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { House, LayoutGrid, ReceiptText, UserRound, type LucideIcon } from "lucide-react";
 
+import { useT } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils";
 
 interface Tab {
   href: string;
-  label: string;
+  /** Which of the tab names in the dictionary this one is. */
+  name: "home" | "explore" | "orders" | "profile";
   icon: LucideIcon;
 }
 
 // The four places the approved design keeps one tap away.
 const TABS: readonly Tab[] = [
-  { href: "/", label: "Home", icon: House },
-  { href: "/explore", label: "Explore", icon: LayoutGrid },
-  { href: "/orders", label: "Orders", icon: ReceiptText },
-  { href: "/account", label: "Profile", icon: UserRound },
+  { href: "/", name: "home", icon: House },
+  { href: "/explore", name: "explore", icon: LayoutGrid },
+  { href: "/orders", name: "orders", icon: ReceiptText },
+  { href: "/account", name: "profile", icon: UserRound },
 ];
 
 /**
@@ -32,6 +34,7 @@ function hasTabBar(pathname: string): boolean {
 /** The bar along the foot of the customer's top-level screens. */
 function TabBar() {
   const pathname = usePathname();
+  const t = useT().chrome.tabs;
   if (!hasTabBar(pathname)) {
     return null;
   }
@@ -40,7 +43,7 @@ function TabBar() {
       {/* Keeps the last of the page clear of the bar. */}
       <div className="h-20" aria-hidden="true" />
       <nav
-        aria-label="Main"
+        aria-label={t.label}
         className="glass fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-md pb-[env(safe-area-inset-bottom)]"
       >
         <ul className="grid h-[4.5rem] grid-cols-4">
@@ -61,7 +64,7 @@ function TabBar() {
                     className={cn("size-6 transition-transform duration-300 ease-spring", current && "scale-110")}
                     aria-hidden="true"
                   />
-                  {tab.label}
+                  {t[tab.name]}
                 </Link>
               </li>
             );

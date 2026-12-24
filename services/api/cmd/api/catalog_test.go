@@ -407,3 +407,61 @@ func TestAdminManagesTheCatalogue(t *testing.T) {
 		}
 	})
 }
+
+// A customer using the app in Hindi reads the catalogue in Hindi and finds
+// fish by typing, or saying, their Hindi names.
+func TestTheCatalogueSpeaksHindi(t *testing.T) {
+	a := newApp(t)
+
+	res := a.call(http.MethodGet, "/v1/fish?limit=100", "", nil)
+	var page httpx.Page[catalog.FishResponse]
+	res.into(t, &page)
+	if len(page.Items) < 40 {
+		t.Fatalf("only %d fish in the catalogue", len(page.Items))
+	}
+	for _, f := range page.Items {
+		if f.Names["hi"] == "" || f.Names["bn"] == "" || f.Names["en"] == "" {
+			t.Errorf("%s is missing a name: %v", f.Slug, f.Names)
+		}
+	}
+
+	res = a.call(http.MethodGet, "/v1/cut-types", "", nil)
+	var cuts struct {
+		Items []struct {
+			Code  string            `json:"code"`
+			Names map[string]string `json:"names"`
+		} `json:"items"`
+	}
+	res.into(t, &cuts)
+	for _, c := range cuts.Items {
+		if c.Names["hi"] == "" {
+			t.Errorf("cut %s has no Hindi name: %v", c.Code, c.Names)
+		}
+	}
+
+	for query, want := range map[string]string{
+		"हिल्सा":       "ilish",
+		"रोहू":         "rohu",
+		"बांगड़ा":      "mackerel",
+		"गोल्डा झींगा": "golda-chingri",
+		"केकड़ा":       "crab",
+	} {
+		if got := a.fishSlugs("q=" + url.QueryEscape(query)); len(got) == 0 || got[0] != want {
+			t.Errorf("searching %q found %v, want %s first", query, got, want)
+		}
+	}
+
+	t.Run("a store may name its own fish in Hindi too", func(t *testing.T) {
+		token, _ := a.approvedStore("Hindi Fish")
+		item := a.addItem(token, with(a.listing("ilish"), map[string]any{
+			"names_override": map[string]string{"en": "Padma Ilish", "bn": "পদ্মার ইলিশ", "hi": "पद्मा हिल्सा"},
+		}))
+		if item.NamesOverride["hi"] != "पद्मा हिल्सा" {
+			t.Fatalf("names_override = %v", item.NamesOverride)
+		}
+		_, res := a.patchItem(token, item.ID, map[string]any{"names_override": map[string]string{"en": "Padma Ilish", "ta": "இலிஷ்"}})
+		if res.status != http.StatusUnprocessableEntity || res.errorBody(t).Fields["names_override"] == "" {
+			t.Fatalf("a Tamil name: %d %s, want 422", res.status, res.raw)
+		}
+	})
+}

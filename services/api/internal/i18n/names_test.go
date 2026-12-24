@@ -17,6 +17,12 @@ func TestNormalise(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 
+	// Hindi is the third language a name may be given in.
+	got, err = i18n.Names{"en": "Rohu", "bn": "রুই", "hi": " रोहू "}.Normalise()
+	if err != nil || got["hi"] != "रोहू" || len(got) != 3 {
+		t.Fatalf("with hi: got %v, %v", got, err)
+	}
+
 	// A blank Bengali name is the same as not giving one.
 	got, err = i18n.Names{"en": "Rohu", "bn": "   "}.Normalise()
 	if err != nil || len(got) != 1 {

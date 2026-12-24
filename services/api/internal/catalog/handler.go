@@ -199,7 +199,7 @@ func (h *Handler) writeEditError(w http.ResponseWriter, r *http.Request, op stri
 	case errors.Is(err, ErrSlugRequired):
 		httpx.WriteInvalidField(w, r, "slug", "is required when the English name has no letters or digits")
 	case errors.Is(err, i18n.ErrInvalidNames):
-		httpx.WriteInvalidField(w, r, "names", "needs an English name; names are en and bn only, up to 60 characters each")
+		httpx.WriteInvalidField(w, r, "names", "needs an English name; names are en, bn and hi only, up to 60 characters each")
 	case errors.Is(err, ErrInvalidAliases):
 		httpx.WriteInvalidField(w, r, "aliases", "can hold at most 20 aliases of up to 40 characters each")
 	default:

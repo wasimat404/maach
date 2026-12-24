@@ -1,0 +1,40 @@
+import type { Messages } from "../index.ts";
+import { account } from "./account.ts";
+import { addresses } from "./addresses.ts";
+import { cart } from "./cart.ts";
+import { catalogue } from "./catalogue.ts";
+import { chrome } from "./chrome.ts";
+import { errors } from "./errors.ts";
+import { explore } from "./explore.ts";
+import { home } from "./home.ts";
+import { notifications } from "./notifications.ts";
+import { offers } from "./offers.ts";
+import { orders } from "./orders.ts";
+import { pages } from "./pages.ts";
+import { place } from "./place.ts";
+import { saved } from "./saved.ts";
+import { shop } from "./shop.ts";
+import { shopStatus } from "./shopStatus.ts";
+import { signIn } from "./signIn.ts";
+import { units } from "./units.ts";
+
+export const hi: Messages = {
+  account,
+  addresses,
+  cart,
+  catalogue,
+  chrome,
+  errors,
+  explore,
+  home,
+  notifications,
+  offers,
+  orders,
+  pages,
+  place,
+  saved,
+  shop,
+  shopStatus,
+  signIn,
+  units,
+};

@@ -6,7 +6,8 @@ import { ChevronRight } from "lucide-react";
 import { OtpInput } from "@/components/otp-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { acceptLogin, api, describeError, NETWORK_ERROR, type User } from "@/lib/api";
+import { acceptLogin, api, describeError, type User } from "@/lib/api";
+import { useT } from "@/lib/i18n/provider";
 
 const RESEND_AFTER_SECONDS = 30;
 
@@ -18,6 +19,8 @@ interface SignInFormProps {
 
 // Phone number, then the 6-digit code. Shared by every sign-in screen.
 function SignInForm({ role, onSignedIn }: SignInFormProps) {
+  const words = useT();
+  const t = words.signIn;
   const [step, setStep] = React.useState<"phone" | "code">("phone");
   const [national, setNational] = React.useState("");
   const [code, setCode] = React.useState("");
@@ -45,7 +48,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
     try {
       const { data, error: apiError, response } = await api.POST("/v1/auth/otp/request", { body: { phone } });
       if (!data) {
-        setError(describeError(apiError, response));
+        setError(describeError(apiError, response, words.errors));
         return;
       }
       setChallenge(data.challenge);
@@ -53,7 +56,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
       setStep("code");
       setResendIn(RESEND_AFTER_SECONDS);
     } catch {
-      setError(NETWORK_ERROR);
+      setError(words.errors.network);
     } finally {
       setBusy(false);
     }
@@ -68,13 +71,13 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
       });
       if (!data) {
         setCode("");
-        setError(describeError(apiError, response));
+        setError(describeError(apiError, response, words.errors));
         return;
       }
       acceptLogin(data);
       onSignedIn(data.user);
     } catch {
-      setError(NETWORK_ERROR);
+      setError(words.errors.network);
     } finally {
       setBusy(false);
     }
@@ -92,7 +95,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
         }}
       >
         <label htmlFor="phone" className="text-sm font-heading text-text">
-          Mobile number
+          {t.phone.label}
         </label>
         <div className="mt-2 flex gap-2">
           <span className="flex h-12 shrink-0 items-center rounded-button border border-input bg-bg px-4 text-base text-text-secondary">
@@ -118,12 +121,17 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
           </p>
         ) : null}
         <Button type="submit" fullWidth className="mt-card" disabled={!phoneValid || busy}>
-          {busy ? "Sending…" : "Send code"}
+          {busy ? t.phone.sending : t.phone.send}
           <ChevronRight aria-hidden="true" />
         </Button>
       </form>
     );
   }
+
+  // The sentence names the number the code went to, and the number stands out
+  // in it. Each language puts it somewhere else, so the sentence is cut round it.
+  const number = `+91 ${national}`;
+  const [before, after] = t.code.sentTo(number).split(number);
 
   return (
     <form
@@ -136,7 +144,9 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
       }}
     >
       <p className="text-sm text-text-secondary">
-        Enter the 6-digit code sent to <span className="font-heading text-text">+91 {national}</span>.
+        {before}
+        <span className="font-heading text-text">{number}</span>
+        {after}
       </p>
       <div className="mt-4">
         <OtpInput
@@ -154,7 +164,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
         </p>
       ) : null}
       <Button type="submit" fullWidth className="mt-card" disabled={code.length !== 6 || busy}>
-        {busy ? "Checking…" : "Verify"}
+        {busy ? t.code.checking : t.code.verify}
         <ChevronRight aria-hidden="true" />
       </Button>
       <div className="mt-4 flex items-center justify-between text-sm">
@@ -168,7 +178,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
             setError(null);
           }}
         >
-          Change number
+          {t.code.changeNumber}
         </button>
         <button
           type="button"
@@ -176,7 +186,7 @@ function SignInForm({ role, onSignedIn }: SignInFormProps) {
           disabled={busy || resendIn > 0}
           onClick={() => void requestCode()}
         >
-          {resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
+          {resendIn > 0 ? t.code.resendIn(resendIn) : t.code.resend}
         </button>
       </div>
     </form>

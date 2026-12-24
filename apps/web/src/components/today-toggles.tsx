@@ -3,6 +3,7 @@
 import { BadgePercent, Sprout, Sunrise, type LucideIcon } from "lucide-react";
 
 import { TODAY, type Today } from "@/lib/arrangement";
+import { useT } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<Today, LucideIcon> = { deals: BadgePercent, fresh: Sunrise, new: Sprout };
@@ -22,8 +23,9 @@ interface TodayTogglesProps {
  * both fresh and marked down?" is the best thing on the counter.
  */
 function TodayToggles({ value, onToggle, on = "surface", className }: TodayTogglesProps) {
+  const t = useT().explore.today;
   return (
-    <div role="group" aria-label="Today" className={cn("flex gap-2", className)}>
+    <div role="group" aria-label={t.heading} className={cn("flex gap-2", className)}>
       {TODAY.map((option) => {
         const pressed = value.includes(option.value);
         const Icon = ICONS[option.value];
@@ -43,7 +45,7 @@ function TodayToggles({ value, onToggle, on = "surface", className }: TodayToggl
             )}
           >
             <Icon className="size-4" aria-hidden="true" />
-            {option.label}
+            {t.options[option.value]}
           </button>
         );
       })}

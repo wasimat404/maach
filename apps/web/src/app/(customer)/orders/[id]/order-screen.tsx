@@ -10,17 +10,19 @@ import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderAgain } from "@/components/order-again";
 import { OrderPlaced } from "@/components/order-placed";
 import { OrderReview } from "@/components/order-review";
-import { statusLabel, statusTone } from "@/components/order-status";
+import { statusTone } from "@/components/order-status";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
-import { rupees, timeOfDay, weight } from "@/lib/format";
+import { api, describeError } from "@/lib/api";
+import { rupees } from "@/lib/format";
+import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { takeJustPlaced } from "@/lib/just-placed";
 import { followOrder, isFinal, type OrderEvent } from "@/lib/order-stream";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/messages";
 
 type Order = Schemas["Order"];
 type Status = Schemas["OrderStatus"];
@@ -31,8 +33,16 @@ type Page =
   | { status: "failed"; message: string }
   | { status: "ready"; order: Order };
 
-// The road an order travels when nothing goes wrong.
-const STEPS: readonly Status[] = ["placed", "accepted", "preparing", "ready_for_pickup", "out_for_delivery", "delivered"];
+// The road an order travels when nothing goes wrong. What each step is called
+// is in the dictionary under the same name (`orders.screen.steps`).
+const STEPS = [
+  "placed",
+  "accepted",
+  "preparing",
+  "ready_for_pickup",
+  "out_for_delivery",
+  "delivered",
+] as const satisfies readonly Status[];
 
 // The status hero takes the colour of the order's chip (see STATUS in
 // components/order-status.tsx).
@@ -52,15 +62,6 @@ const STEP_ICON: Partial<Record<Status, LucideIcon>> = {
   ready_for_pickup: Package,
   out_for_delivery: Bike,
   delivered: Check,
-};
-
-const STEP_TEXT: Record<string, string> = {
-  placed: "Order placed",
-  accepted: "The shop accepted it",
-  preparing: "Your fish is being prepared",
-  ready_for_pickup: "Packed and ready",
-  out_for_delivery: "On its way to you",
-  delivered: "Delivered",
 };
 
 /**
@@ -87,22 +88,24 @@ function applyEvent(order: Order, event: OrderEvent): Order {
 }
 
 /** Why an order fell through, in words for the customer. */
-function endedBecause(order: Order): string {
+function endedBecause(order: Order, t: Messages["orders"]["screen"]["ended"]): string {
   if (order.status === "declined") {
-    return order.decline_reason === "vendor_timeout"
-      ? "The shop did not respond in time, so the order was closed. You have not been charged."
-      : `The shop could not take this order: ${order.decline_reason ?? "no reason given"}. You have not been charged.`;
+    if (order.decline_reason === "vendor_timeout") {
+      return t.timedOut;
+    }
+    return order.decline_reason == null ? t.declinedNoReason : t.declined(order.decline_reason);
   }
   const last = order.events?.at(-1);
-  return last?.actor_role === "customer"
-    ? "You cancelled this order. You have not been charged."
-    : "This order was cancelled by MAACH support. You have not been charged.";
+  return last?.actor_role === "customer" ? t.cancelledByYou : t.cancelledBySupport;
 }
 
 function OrderScreen({ id }: { id: string }) {
   const session = useSession();
   const router = useRouter();
   const pathname = usePathname();
+  const words = useT();
+  const t = words.orders.screen;
+  const errors = words.errors;
   const [page, setPage] = React.useState<Page>({ status: "loading" });
   const [confirming, setConfirming] = React.useState(false);
   const [cancelling, setCancelling] = React.useState(false);
@@ -139,7 +142,7 @@ function OrderScreen({ id }: { id: string }) {
           return;
         }
         if (!data) {
-          setPage(response.status === 404 ? { status: "missing" } : { status: "failed", message: describeError(failure, response) });
+          setPage(response.status === 404 ? { status: "missing" } : { status: "failed", message: describeError(failure, response, errors) });
           return;
         }
         setPage({ status: "ready", order: data });
@@ -153,7 +156,7 @@ function OrderScreen({ id }: { id: string }) {
         }
       } catch {
         if (!cancelled) {
-          setPage({ status: "failed", message: NETWORK_ERROR });
+          setPage({ status: "failed", message: errors.network });
         }
       }
     })();
@@ -161,7 +164,7 @@ function OrderScreen({ id }: { id: string }) {
       cancelled = true;
       stop?.();
     };
-  }, [id, signedIn]);
+  }, [id, signedIn, errors]);
 
   const cancel = async () => {
     setCancelling(true);
@@ -171,10 +174,10 @@ function OrderScreen({ id }: { id: string }) {
       if (data) {
         setPage({ status: "ready", order: data });
       } else {
-        setError(describeError(failure, response));
+        setError(describeError(failure, response, errors));
       }
     } catch {
-      setError(NETWORK_ERROR);
+      setError(errors.network);
     } finally {
       setCancelling(false);
       setConfirming(false);
@@ -186,17 +189,17 @@ function OrderScreen({ id }: { id: string }) {
   return (
     <main className="pb-10">
       <TopBar
-        title={order ? `Order ${order.number}` : "Your order"}
-        subtitle={order ? `From ${order.store.name}` : undefined}
-        back={{ href: "/orders", label: "My Orders" }}
+        title={order ? t.title(order.number) : t.titleLoading}
+        subtitle={order ? t.from(order.store.name) : undefined}
+        back={{ href: "/orders", label: words.orders.title }}
       />
 
       <div className="px-gutter pt-5">
-        {!signedIn || page.status === "loading" ? <ListSkeleton label="Loading your order…" rows={2} /> : null}
+        {!signedIn || page.status === "loading" ? <ListSkeleton label={t.loading} rows={2} /> : null}
         {signedIn && page.status === "missing" ? (
           <Card elevation="raised" className="animate-rise">
-            <h2 className="text-xl text-text">We cannot find that order</h2>
-            <p className="mt-2 text-sm text-text-secondary">It may belong to a different account.</p>
+            <h2 className="text-xl text-text">{t.missing.title}</h2>
+            <p className="mt-2 text-sm text-text-secondary">{t.missing.line}</p>
           </Card>
         ) : null}
         {signedIn && page.status === "failed" ? (
@@ -219,14 +222,14 @@ function OrderScreen({ id }: { id: string }) {
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
-          <DialogTitle>Cancel this order?</DialogTitle>
-          <DialogDescription>The shop will be told, and the fish goes back on sale.</DialogDescription>
+          <DialogTitle>{t.confirm.title}</DialogTitle>
+          <DialogDescription>{t.confirm.line}</DialogDescription>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setConfirming(false)} disabled={cancelling}>
-              Keep it
+              {t.confirm.keep}
             </Button>
             <Button variant="destructive" onClick={() => void cancel()} disabled={cancelling}>
-              {cancelling ? "Cancelling…" : "Cancel order"}
+              {cancelling ? t.cancelling : t.cancel}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -243,8 +246,12 @@ interface TrackedProps {
 }
 
 function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
+  const words = useT();
+  const t = words.orders.screen;
+  const f = useFormat();
+  const named = useNames();
   const fellThrough = order.status === "declined" || order.status === "cancelled";
-  const reached = STEPS.indexOf(order.status);
+  const reached = (STEPS as readonly Status[]).indexOf(order.status);
   // When each step was reached, from the order's history.
   const reachedAt = new Map((order.events ?? []).map((e) => [e.to_status, e.created_at]));
   const mayCancel = order.status === "placed" || order.status === "accepted";
@@ -267,13 +274,13 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
           <Icon key={order.status} className="size-9 animate-pop" aria-hidden="true" />
         </span>
         <h2 className="mt-5 text-2xl text-text" aria-live="polite">
-          {statusLabel(order.status)}
+          {words.orders.status[order.status].label}
         </h2>
       </div>
 
       {fellThrough ? (
         <p role="status" className="mt-4 rounded-card bg-danger-soft p-4 text-sm text-danger">
-          {endedBecause(order)}
+          {endedBecause(order, t.ended)}
         </p>
       ) : (
         <Card elevation="raised" className="mt-4">
@@ -307,17 +314,15 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
                     {done ? <Check className="size-3.5 animate-pop" /> : null}
                   </span>
                   <span className="tabular flex min-w-0 flex-1 items-baseline justify-between gap-3 pt-0.5 text-sm">
-                    <span className={done ? "font-heading text-text" : "text-text-muted"}>{STEP_TEXT[step]}</span>
-                    {at ? <span className="shrink-0 text-text-secondary">{timeOfDay(at)}</span> : null}
+                    <span className={done ? "font-heading text-text" : "text-text-muted"}>{t.steps[step]}</span>
+                    {at ? <span className="shrink-0 text-text-secondary">{f.timeOfDay(at)}</span> : null}
                   </span>
                 </li>
               );
             })}
           </ol>
           {order.status === "placed" ? (
-            <InfoBanner className="mt-4">
-              Waiting for {order.store.name} to accept. Shops have ten minutes to answer.
-            </InfoBanner>
+            <InfoBanner className="mt-4">{t.waiting(order.store.name)}</InfoBanner>
           ) : null}
         </Card>
       )}
@@ -325,49 +330,49 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
       {order.status === "delivered" ? <OrderReview order={order} onReviewed={onReviewed} /> : null}
 
       <Card elevation="raised" className="mt-card-gap">
-        <h3 className="font-heading text-text">What you ordered</h3>
+        <h3 className="font-heading text-text">{t.ordered}</h3>
         <ul className="tabular mt-3 grid gap-2 text-sm">
           {order.items.map((item) => (
             <li key={`${item.vendor_item_id}:${item.cut_code}`} className="flex justify-between gap-3">
               <span className="text-text">
-                {item.names.en}, {weight(item.quantity_grams)}
-                <span className="text-text-secondary"> · {item.cut_names.en}</span>
+                {named(item.names).name}, {f.weight(item.quantity_grams)}
+                <span className="text-text-secondary"> · {named(item.cut_names).name}</span>
               </span>
               <span className="shrink-0 text-text">{rupees(item.line_total_paise)}</span>
             </li>
           ))}
         </ul>
         <dl className="tabular mt-3 grid grid-cols-[1fr_auto] items-baseline gap-y-1 border-t border-border pt-3 text-sm">
-          <dt className="text-text-secondary">Delivery</dt>
+          <dt className="text-text-secondary">{t.delivery}</dt>
           <dd className="text-right text-text">
-            {order.delivery_fee_paise === 0 ? "Free" : rupees(order.delivery_fee_paise)}
+            {order.delivery_fee_paise === 0 ? t.free : rupees(order.delivery_fee_paise)}
           </dd>
-          <dt className="text-base font-heading text-text">Total</dt>
+          <dt className="text-base font-heading text-text">{t.total}</dt>
           <dd className="text-right text-xl font-heading text-text">{rupees(order.total_paise)}</dd>
         </dl>
         <p className="mt-3 text-sm text-text-secondary">
           {order.payment_status === "paid"
-            ? "Paid in cash on delivery."
+            ? t.payment.paid
             : order.payment_status === "void"
-              ? "Nothing to pay."
-              : `Pay ${rupees(order.total_paise)} in cash when it arrives.`}
+              ? t.payment.void
+              : t.payment.due(rupees(order.total_paise))}
         </p>
       </Card>
 
       <Card elevation="raised" className="mt-card-gap">
-        <h3 className="font-heading text-text">Delivering to</h3>
+        <h3 className="font-heading text-text">{t.deliveringTo}</h3>
         <p className="mt-2 text-sm text-text-secondary">
           {[order.address.label, order.address.line1, order.address.line2, order.address.city, order.address.pincode]
             .filter(Boolean)
             .join(", ")}
         </p>
-        {order.customer_note ? <p className="mt-2 text-sm text-text-secondary">Your note: {order.customer_note}</p> : null}
+        {order.customer_note ? <p className="mt-2 text-sm text-text-secondary">{t.yourNote(order.customer_note)}</p> : null}
         <a
           href={`tel:${order.store.phone}`}
           className="mt-4 inline-flex items-center gap-2 rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Phone className="size-4" aria-hidden="true" />
-          Call {order.store.name}
+          {t.call(order.store.name)}
         </a>
       </Card>
 
@@ -378,7 +383,7 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
       ) : null}
       {mayCancel ? (
         <Button variant="secondary" fullWidth className="mt-6" onClick={onCancel}>
-          Cancel order
+          {t.cancel}
         </Button>
       ) : null}
       {/* A finished order can be had again; one still on its way cannot be doubled by a slip of the thumb. */}

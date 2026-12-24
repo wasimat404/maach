@@ -732,3 +732,41 @@ The owner asked for a voice assistant to search by voice.
 - It listens in English as spoken in India (`en-IN`) for now. Listening in Bengali or Hindi returns text in those scripts; Bengali names are in the catalogue and Hindi ones are not, so this follows the language setting when that is built.
 - It searches, and does nothing else. Adding to the cart or ordering by voice was left out: a misheard search costs a second, a misheard order costs somebody money.
 - Checked in a browser with the recogniser replaced by a stand-in, because a headless browser has none that works: that covers our side (the button, the field, the search, each failure's wording), not a real microphone. It needs trying on a phone.
+
+## English, Bengali and Hindi (2026-12-24)
+
+The owner asked for the app in full English, Bengali and Hindi.
+
+**What is translated**
+
+- Everything a customer sees: every screen under the customer's routes, the browser-tab titles, error sentences, and the words read out by a screen reader. The store's and the admin's screens stay in English; they are staff tools and were not asked for.
+- Fish and cuts have a Hindi name beside their English and Bengali ones (`names.hi`, migration 19), so they are read, and found by search, in Hindi. Most Bengal fish have no Hindi name of their own; a Hindi speaker at a Kolkata stall asks for them by the Bengali name, so that is what is written, in Devanagari, with Hindi's own word where one is in common use (हिल्सा, बांगड़ा, केकड़ा, झींगा).
+- A fish is shown under its name in the customer's language with a second name beside it: Bengali under English, as before, and English under Bengali and Hindi.
+- Shop names, shop descriptions, addresses, a shop's reason for declining and review text are what somebody typed, and are shown as typed.
+- Digits stay Latin in all three languages. Prices are chalked up that way at the stalls, and two notations for one number on one screen would be worse than either.
+
+**How**
+
+- The choice is a cookie (`maach.lang`), not localStorage like the theme, because the server has to know it: every page is already rendered per request for its content policy, so it is rendered in the right language and does not arrive in English and change. Someone who has not chosen gets the first of the three languages their browser asks for.
+- No library. A dictionary is a typed object per part of the app (`apps/web/src/messages/<language>/<part>.ts`), a value being a string or a function where something has to be fitted in. Bengali and Hindi are typed against English, so a missing sentence is a compile error; a test fails on a sentence left in English or written in the wrong script.
+- The unit is the sentence. Nothing on screen is joined from translated pieces, because the three languages order their words differently.
+- All three dictionaries are in the JavaScript every customer downloads. They are small next to the rest of it, and loading one on demand would mean a moment with no words.
+- The API's error messages are English. The app chooses its own sentence by the error's code, in the customer's language, and never shows the API's wording outside English.
+- The language setting is on the account screen and on the first screen a new visitor sees, each language named in itself so that it can be found by someone who cannot read the one showing.
+- Voice search listens in the chosen language.
+- A neighbourhood from the list, and a place found from the device's position, are stored under fixed names and worded on screen, so a place chosen in one language is the same place in another.
+- A problem with a line of the cart reaches the app as the API's English phrase ("has only 2 kg left"). English shows it as it comes. The other two recognise the five phrases the API writes by their shape and say the same in a sentence of their own, with one general sentence for anything else. The API should send a code and the figures instead; until it does, a new phrase there shows as the general sentence here.
+
+**Left as it is**
+
+- A notification is stored in the words it was written in when it happened, which are English. On screen the app rewords it by its kind for Bengali and Hindi; the push notification the phone shows, and the SMS with the sign-in code, are still English. Sending those in the customer's language needs the account to remember a language, which is a small change to the API not made here.
+- For the same reason a translated notification says less than the English one: which shop, and why an order was declined or cancelled, are in the English sentence and not in the data beside it. The order it opens says both.
+- Shop owners write their shop's description in whatever language they like, once. There is no way to give it in three.
+- The translations were written by the same hand as the code and checked for completeness by test, not by a native reader of each language. They should be read by one before launch.
+
+## A located place is named after its neighbourhood (2026-12-24)
+
+The owner asked for location to be part of a smooth experience. Finding the device's position and listing who delivers there was already built.
+
+- A place found from the device's position used to be called "Current location" and nothing more. It is now called after the neighbourhood it is in ("Near Gariahat"), when it is within 2.5 km of the middle of one of the fifteen on the list; elsewhere it is still "Current location". It tells someone the app has understood roughly where they are.
+- This is a name for a pin, never an address. Turning a position into a street address needs a geocoding service: Google's needs the key that is still owed, and the free ones either forbid this kind of use or would be sent every customer's position. That is the owner's decision to make, and the address form still asks for the address to be typed.

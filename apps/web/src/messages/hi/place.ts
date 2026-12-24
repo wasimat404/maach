@@ -1,0 +1,37 @@
+import type { place as source } from "../en/place.ts";
+
+export const place: typeof source = {
+  deliverTo: "डिलीवरी यहां",
+  pickerTitle: "डिलीवरी कहां करनी है?",
+  pickerLine: "इसी जगह की दुकानें और दाम दिखाए जाते हैं।",
+  useCurrent: "मेरी अभी की जगह इस्तेमाल करें",
+  finding: "आपको ढूंढा जा रहा है…",
+  currentLocation: "अभी की जगह",
+  near: (area) => `${area} के पास`,
+  yourAddresses: "आपके पते",
+  manage: "बदलें",
+  pickArea: "या कोई इलाका चुनें",
+  signInToSave: { before: "अगली बार के लिए अपना पता सेव करने को ", link: "साइन इन", after: " करें।" },
+  locating: {
+    unsupported: "यह ब्राउज़र अपनी जगह नहीं बता सकता। इसकी जगह कोई इलाका चुनें।",
+    denied: "जगह जानने की अनुमति नहीं दी गई। ब्राउज़र में अनुमति दें, या कोई इलाका चुनें।",
+    unavailable: "आपकी जगह का पता नहीं चल सका। फिर कोशिश करें, या कोई इलाका चुनें।",
+  },
+  localities: {
+    Alipore: "अलीपुर",
+    Ballygunge: "बालीगंज",
+    Behala: "बेहाला",
+    "Dum Dum": "दमदम",
+    Garia: "गड़िया",
+    Gariahat: "गड़ियाहाट",
+    Howrah: "हावड़ा",
+    Jadavpur: "जादवपुर",
+    Kasba: "कसबा",
+    "New Town": "न्यू टाउन",
+    "Park Street": "पार्क स्ट्रीट",
+    "Salt Lake": "सॉल्ट लेक",
+    "Salt Lake Sector V": "सॉल्ट लेक सेक्टर फ़ाइव",
+    Shyambazar: "श्यामबाज़ार",
+    Tollygunge: "टॉलीगंज",
+  },
+};
