@@ -13,6 +13,7 @@ import { OrderPlaced } from "@/components/order-placed";
 import { OrderIssue } from "@/components/order-issue";
 import { OrderReview } from "@/components/order-review";
 import { statusTone } from "@/components/order-status";
+import { UsualDelivery } from "@/components/shop-status";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -278,6 +279,8 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
         <h2 className="mt-5 text-2xl text-text" aria-live="polite">
           {words.orders.status[order.status].label}
         </h2>
+        {/* While it is on its way: how long this shop's deliveries usually take, from order to door. */}
+        {moving ? <UsualDelivery shop={order.store} full className="mt-2 text-left" /> : null}
       </div>
 
       {fellThrough ? (

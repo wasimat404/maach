@@ -3,7 +3,7 @@
 import * as React from "react";
 import type { ApiError, Schemas } from "@maach/api-client";
 
-import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
+import { deliveryTerms, ShopRating, ShopStatus, UsualDelivery } from "@/components/shop-status";
 import { Button } from "@/components/ui/button";
 import { Card, CardLink } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -156,6 +156,7 @@ function NearbyStores({ place }: { place: Place }) {
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <ShopStatus shop={shop} />
                   <ShopRating shop={shop} />
+                  <UsualDelivery shop={shop} />
                 </div>
                 <p className="tabular mt-2 text-sm text-text-secondary">
                   {shop.distance_m !== null ? `${f.distance(shop.distance_m)} · ` : ""}

@@ -9,4 +9,14 @@ export const shopStatus: typeof source = {
   delivery: (fee) => `ডেলিভারি ${fee}`,
   freeAbove: (amount) => `${amount}-এর বেশি হলে ফ্রি`,
   minOrder: (amount) => `ন্যূনতম অর্ডার ${amount}`,
+  usually: (hours, minutes) =>
+    hours === 0 ? `প্রায় ${minutes} মিনিট` : minutes === 0 ? `প্রায় ${hours} ঘণ্টা` : `প্রায় ${hours} ঘণ্টা ${minutes} মিনিট`,
+  usuallyDelivers: (shop, hours, minutes) =>
+    `${shop} সাধারণত ${
+      hours === 0
+        ? `প্রায় ${minutes} মিনিটের`
+        : minutes === 0
+          ? `প্রায় ${hours} ঘণ্টার`
+          : `প্রায় ${hours} ঘণ্টা ${minutes} মিনিটের`
+    } মধ্যে ডেলিভারি দেয়।`,
 };

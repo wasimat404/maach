@@ -2,11 +2,13 @@
 
 import type { Schemas } from "@maach/api-client";
 
-import { Star } from "lucide-react";
+import { Clock, Star } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { hoursAndMinutes } from "@/lib/delivery-time";
 import { rupees } from "@/lib/format";
 import { useFormat, useT } from "@/lib/i18n/provider";
+import { cn } from "@/lib/utils";
 import type { Messages } from "@/messages";
 
 type Shop = Schemas["Shop"];
@@ -53,6 +55,44 @@ function ShopRating({ shop }: { shop: Pick<Shop, "rating_avg" | "rating_count"> 
 }
 
 /**
+ * How long the shop usually takes to deliver: "about 45 min" beside a clock
+ * in a list, or with `full` the whole sentence, "Gariahat Fish Centre usually
+ * delivers in about 45 minutes." The figure is the API's, measured from the
+ * shop's own recent deliveries; a shop without enough of them shows nothing.
+ */
+function UsualDelivery({
+  shop,
+  full = false,
+  className,
+}: {
+  shop: { name: string; usual_delivery_minutes: number | null };
+  full?: boolean;
+  className?: string;
+}) {
+  const t = useT().shopStatus;
+  if (shop.usual_delivery_minutes === null) {
+    return null;
+  }
+  const { hours, minutes } = hoursAndMinutes(shop.usual_delivery_minutes);
+  const sentence = t.usuallyDelivers(shop.name, hours, minutes);
+  return (
+    <span className={cn("inline-flex items-center gap-1 text-sm text-text-secondary", full && "items-start gap-2", className)}>
+      <Clock className={cn("size-4 shrink-0 text-primary", full && "mt-0.5")} aria-hidden="true" />
+      {full ? (
+        sentence
+      ) : (
+        <>
+          <span aria-hidden="true" className="tabular">
+            {t.usually(hours, minutes)}
+          </span>
+          <span className="sr-only">{sentence}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
  * "₹30 delivery · free above ₹500 · min order ₹200", leaving out what does not
  * apply, in the words given (`useT().shopStatus`).
  */
@@ -75,4 +115,4 @@ function deliveryTerms(
   return terms.join(" · ");
 }
 
-export { deliveryTerms, ShopRating, ShopStatus };
+export { deliveryTerms, ShopRating, ShopStatus, UsualDelivery };

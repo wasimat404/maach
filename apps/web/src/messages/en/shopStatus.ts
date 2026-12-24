@@ -11,4 +11,19 @@ export const shopStatus = {
   delivery: (fee: string) => `${fee} delivery`,
   freeAbove: (amount: string) => `free above ${amount}`,
   minOrder: (amount: string) => `min order ${amount}`,
+  // How long the shop usually takes to deliver, measured from its recent
+  // deliveries, as hours and the minutes over. Short, beside its rating:
+  // "about 45 min", "about 1 hr 15 min".
+  usually: (hours: number, minutes: number) =>
+    hours === 0 ? `about ${minutes} min` : minutes === 0 ? `about ${hours} hr` : `about ${hours} hr ${minutes} min`,
+  // The same in full, in the cart and on an order that is on its way, and
+  // read out in place of the short form.
+  usuallyDelivers: (shop: string, hours: number, minutes: number) =>
+    `${shop} usually delivers in ${
+      hours === 0
+        ? `about ${minutes} minutes`
+        : minutes === 0
+          ? `about ${hours === 1 ? "an hour" : `${hours} hours`}`
+          : `about ${hours} hr ${minutes} min`
+    }.`,
 };
