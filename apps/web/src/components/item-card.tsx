@@ -16,10 +16,12 @@ interface ItemCardProps {
    */
   controls?: React.ReactNode;
   footer?: React.ReactNode;
+  /** The heart that puts the fish on the customer's wish list, where there is one. */
+  save?: React.ReactNode;
 }
 
 /** One fish a store sells: its names, price per kilogram and the cuts on offer. */
-function ItemCard({ item, controls, footer }: ItemCardProps) {
+function ItemCard({ item, controls, footer, save }: ItemCardProps) {
   const photo = photoFor(item.fish);
   return (
     <Card elevation="raised">
@@ -45,6 +47,7 @@ function ItemCard({ item, controls, footer }: ItemCardProps) {
           <span className="text-xl font-heading text-text">{rupees(item.price_per_kg_paise)}</span>
           <span className="text-sm text-text-secondary"> /kg</span>
         </p>
+        {save}
       </div>
 
       {item.grade || item.tags.length > 0 ? (

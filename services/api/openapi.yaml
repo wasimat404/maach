@@ -1172,6 +1172,80 @@ paths:
                     description: A P-256 point, uncompressed, in unpadded base64url.
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/me/saved:
+    get:
+      tags: [account]
+      operationId: listSaved
+      summary: What the caller has saved
+      description: |
+        The fish on the caller's wish list and the shops that are their
+        favourites, each list with the most recently saved first. Neither
+        holds more than 100, so both come whole.
+
+        A fish the catalogue has retired, and a shop that is no longer
+        approved, are left out while that lasts. They are not forgotten.
+      responses:
+        "200":
+          description: Both lists.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Saved" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me/saved/fish/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A fish's id.
+        schema: { type: string, format: uuid }
+    put:
+      tags: [account]
+      operationId: saveFish
+      summary: Put a fish on the wish list
+      description: |
+        Saves a fish of the catalogue, not one shop's listing of it. Saving a
+        fish that is already saved succeeds and changes nothing.
+      responses:
+        "204": { description: The fish is on the list. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SavedLimitReached" }
+    delete:
+      tags: [account]
+      operationId: unsaveFish
+      summary: Take a fish off the wish list
+      responses:
+        "204": { description: The fish is not on the list. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/me/saved/shops/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A shop's id.
+        schema: { type: string, format: uuid }
+    put:
+      tags: [account]
+      operationId: saveShop
+      summary: Make a shop a favourite
+      description: Only an approved shop can be saved. Saving one again changes nothing.
+      responses:
+        "204": { description: The shop is a favourite. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SavedLimitReached" }
+    delete:
+      tags: [account]
+      operationId: unsaveShop
+      summary: Stop a shop being a favourite
+      responses:
+        "204": { description: The shop is not a favourite. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/me/push-subscriptions:
     post:
       tags: [account]
@@ -1924,6 +1998,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    SavedLimitReached:
+      description: The caller already has 100 of these saved (`saved_limit_reached`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     DocumentsLocked:
       description: |
         `documents_locked`: the store has been approved or suspended. Its
@@ -2651,6 +2730,35 @@ components:
       type: string
       enum: [cod, razorpay]
       description: Only `cod` can be used today.
+
+    Saved:
+      type: object
+      required: [fish, shops]
+      properties:
+        fish:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/Fish" }
+        shops:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/SavedShop" }
+
+    SavedShop:
+      type: object
+      description: |
+        A favourite shop: enough to name it and link to its page. Whether it
+        is open and how far away it is depend on where the caller is, which
+        `GET /v1/vendors` answers.
+      required: [id, slug, name, rating_avg, rating_count]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        rating_avg:
+          type: [number, "null"]
+          description: Null until someone has reviewed the shop.
+        rating_count: { type: integer }
 
     NewOrder:
       allOf:

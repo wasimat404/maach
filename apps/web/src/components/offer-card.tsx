@@ -6,6 +6,7 @@ import Link from "next/link";
 import { BadgeIndianRupee, Check, Plus, Star } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { SaveButton } from "@/components/save-button";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { addToCart, belongsToAnotherStore, getCart } from "@/lib/cart";
@@ -157,6 +158,7 @@ function OfferTile({ offer }: { offer: Offer }) {
           <span className="tabular mt-2 block text-lg font-heading text-text">{rupees(pack.pricePaise)}</span>
         </span>
       </Link>
+      <SaveButton fish={item.fish} className="absolute right-3.5 top-3.5" />
       <QuickAdd offer={offer} pack={pack} className="absolute bottom-3 right-3" />
     </div>
   );
@@ -217,6 +219,7 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
           <span className="tabular mt-auto block pt-1.5 text-lg font-heading text-text">{rupees(pack.pricePaise)}</span>
         </span>
       </Link>
+      <SaveButton fish={item.fish} className="absolute right-3 top-3" />
       <QuickAdd offer={offer} pack={pack} className="absolute bottom-3 right-3" />
     </div>
   );

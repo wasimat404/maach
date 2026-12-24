@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
 	"maach/services/api/internal/addresses"
@@ -24,6 +26,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/saved"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -64,6 +67,7 @@ func probeDeps(checks map[string]httpx.Check) routerDeps {
 		catalogAdmin: catalog.NewHandler(nil, zap.NewNop()),
 		storefront:   storefront.NewHandler(nil, zap.NewNop(), time.Now),
 		inventory:    inventory.NewHandler(nil, zap.NewNop()),
+		saved:        saved.NewHandler(nil, zap.NewNop()),
 		admin:        admin.NewHandler(nil, nil, func(context.Context, string) {}, zap.NewNop()),
 	}
 }
@@ -114,6 +118,44 @@ func TestRouterProbes(t *testing.T) {
 			t.Fatalf("got %d %v", rec.Code, body)
 		}
 	})
+}
+
+// The web app is on another origin, so a browser asks permission before any
+// call that is not a plain GET. A route whose method the CORS policy leaves
+// out answers every handler test and still cannot be reached from a browser,
+// which is how saving a fish (the first PUT) was broken once. This asks that
+// permission for every route the API serves.
+func TestTheWebAppMayCallEveryRoute(t *testing.T) {
+	h := newApp(t).h
+	routes, ok := h.(chi.Routes)
+	if !ok {
+		t.Fatalf("the router is a %T, which cannot be walked", h)
+	}
+	param := regexp.MustCompile(`\{[^}]+\}`)
+	asked := 0
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.HasPrefix(route, "/v1/") {
+			return nil
+		}
+		path := strings.TrimSuffix(param.ReplaceAllString(route, "x"), "/")
+		req := httptest.NewRequest(http.MethodOptions, path, nil)
+		req.Header.Set("Origin", testOrigin)
+		req.Header.Set("Access-Control-Request-Method", method)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != testOrigin {
+			t.Errorf("%s %s: a browser on the web origin is refused the call", method, route)
+		}
+		asked++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Guards the test itself: a walk that finds nothing would pass.
+	if asked < 40 {
+		t.Fatalf("only %d routes were found under /v1", asked)
+	}
 }
 
 // Handoff section 8: CORS is locked to the web origin.

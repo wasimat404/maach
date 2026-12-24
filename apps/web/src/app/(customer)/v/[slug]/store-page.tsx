@@ -8,6 +8,7 @@ import { AddToCart } from "@/components/add-to-cart";
 import { InfoBanner } from "@/components/info-banner";
 import { ItemCard } from "@/components/item-card";
 import { ListSkeleton } from "@/components/list-skeleton";
+import { SaveButton } from "@/components/save-button";
 import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
@@ -130,6 +131,16 @@ function StorePage({ slug }: { slug: string }) {
                     <ShopRating shop={page.shop} />
                   </div>
                 </div>
+                <SaveButton
+                  shop={{
+                    id: page.shop.id,
+                    slug: page.shop.slug,
+                    name: page.shop.name,
+                    rating_avg: page.shop.rating_avg,
+                    rating_count: page.shop.rating_count,
+                  }}
+                  className="shrink-0 self-start"
+                />
               </div>
 
               <ul className="mt-4 grid gap-3 border-t border-border pt-4 text-sm text-text-secondary">
@@ -189,6 +200,7 @@ function StorePage({ slug }: { slug: string }) {
                     <li key={item.id} className="animate-rise" style={stagger(index)}>
                       <ItemCard
                         item={item}
+                        save={<SaveButton fish={item.fish} />}
                         controls={
                           // Nothing can be ordered to a place the shop does not reach.
                           page.shop.delivers === false ? undefined : (
