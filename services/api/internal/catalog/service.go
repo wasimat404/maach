@@ -124,10 +124,35 @@ func (s *Service) Fish(ctx context.Context, f FishFilter) ([]dbgen.Fish, error) 
 // for "100%" does not match everything.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
+// fishWords are the words that mean only "fish", in the three languages and
+// the ways mach is spelt. People put one after the name ("rui mach", "koi
+// fish", "ইলিশ মাছ") and it names nothing: left in, it drags the search
+// towards every alias with "fish" in it and away from the fish that was
+// meant.
+var fishWords = map[string]bool{
+	"fish": true, "fishes": true,
+	"mach": true, "maach": true, "machh": true, "maachh": true, "macher": true, "machher": true,
+	"machli": true, "machhli": true, "machchli": true,
+	"মাছ": true, "মাছের": true,
+	"मछली": true, "माछ": true,
+}
+
 // NormaliseQuery prepares what a user typed for matching against
-// fish.search_text: lower case, single spaces, bounded length.
+// fish.search_text: lower case, single spaces, bounded length, and without
+// the words that only say it is a fish, as long as something else is left to
+// search for. "macher" on its own is searched as it is, and finds nothing.
 func NormaliseQuery(raw string) (string, error) {
-	query := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+	words := strings.Fields(strings.ToLower(raw))
+	named := make([]string, 0, len(words))
+	for _, word := range words {
+		if !fishWords[word] {
+			named = append(named, word)
+		}
+	}
+	if rest := strings.Join(named, " "); utf8.RuneCountInString(rest) >= MinQueryLength {
+		words = named
+	}
+	query := strings.Join(words, " ")
 	if utf8.RuneCountInString(query) < MinQueryLength {
 		return "", ErrQueryTooShort
 	}

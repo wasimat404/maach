@@ -165,6 +165,35 @@ func TestFishSearch(t *testing.T) {
 		"chin":       "chingri-shutki", // a prefix of a name, alphabetical among equals
 		"কাঁকড়া":    "crab",
 		"  rohu  ":   "rohu",
+
+		// A word that only says it is a fish is not searched for.
+		"rui mach":   "rohu",
+		"koi fish":   "koi", // "fish" alone used to find surmai ("seer fish") and topse ("mango fish")
+		"aar mach":   "aar",
+		"ইলিশ মাছ":   "ilish",
+		"Rohu Fish":  "rohu",
+		"seer fish":  "surmai", // still found by the rest of its alias
+		"tuna fish":  "tuna",
+		"machli koi": "koi",
+
+		// Spellings too far from the name to be caught as typos; each is an alias.
+		"pomplet":      "pomfret",
+		"paplet":       "pomfret",
+		"pamplet":      "pomfret", //nolint:misspell // a spelling people type; as near to parshe's "pashe" as to "pamphlet", so the alias decides
+		"पापलेट":       "pomfret",
+		"इलिश":         "ilish",
+		"rahu":         "rohu",
+		"pafda":        "pabda",
+		"magoor":       "magur",
+		"bowal":        "boal",
+		"chetol":       "chitol",
+		"pashe":        "parshe",
+		"kekda":        "crab",
+		"makrel":       "mackerel",
+		"bangra":       "mackerel", // one letter from tangra as well; the alias decides
+		"toona":        "tuna",
+		"tiger shrimp": "tiger-prawn",
+		"small prawn":  "kucho-chingri",
 	}
 	for query, want := range first {
 		got := a.fishSlugs("q=" + url.QueryEscape(query))
