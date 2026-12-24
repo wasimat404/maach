@@ -1337,12 +1337,14 @@ export interface components {
          * @description A display name per locale. English is always present.
          * @example {
          *       "en": "Rohu",
-         *       "bn": "রুই"
+         *       "bn": "রুই",
+         *       "hi": "रोहू"
          *     }
          */
         Names: {
             en: string;
             bn?: string;
+            hi?: string;
         };
         /**
          * @description Other spellings and trade names that search should match. Stored lower-case.
