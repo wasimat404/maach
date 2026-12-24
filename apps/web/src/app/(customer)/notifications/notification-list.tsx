@@ -41,8 +41,21 @@ type Listing =
  * languages have their own for each kind the app knows, built from the
  * order's number; a kind added since is shown in the API's words.
  */
-function wordsOf(item: Notification, language: Language, notices: Notices): { title: string; body: string } {
+function wordsOf(
+  item: Notification,
+  language: Language,
+  notices: Notices,
+  regular: Messages["regular"],
+): { title: string; body: string } {
   const { audience, order_number: number } = item.data;
+  // A regular order's two notices are made from other things: the order that
+  // was placed, or the reason none was.
+  if (language !== "en" && item.kind === "regular_order_placed" && number) {
+    return { title: regular.notices.placedTitle, body: regular.notices.placedBody(number) };
+  }
+  if (language !== "en" && item.kind === "regular_order_skipped" && item.data.reason) {
+    return { title: regular.notices.skippedTitle, body: regular.notices.skippedBody(regular.reasons[item.data.reason]) };
+  }
   if (language !== "en" && audience && number && Object.hasOwn(notices, audience)) {
     const written: Record<string, Notice> = notices[audience];
     const notice = Object.hasOwn(written, item.kind) ? written[item.kind] : undefined;
@@ -142,7 +155,10 @@ function NotificationList() {
                   // order page here would not find them.
                   const orderId = item.data.audience === "customer" ? item.data.order_id : undefined;
                   const tint = cn(unread && "border-primary/40 bg-primary-soft");
-                  const said = wordsOf(item, language, t.notices);
+                  const said = wordsOf(item, language, t.notices, words.regular);
+                  // A day of a regular order that was not placed has no order
+                  // to open; it leads to the regular orders instead.
+                  const regularOnly = !orderId && item.data.audience === "customer" && item.data.regular_order_id !== undefined;
                   const body = (
                     <>
                       <div className="flex items-start justify-between gap-3">
@@ -162,6 +178,10 @@ function NotificationList() {
                     <li key={item.id} className="animate-rise" style={stagger(index)}>
                       {orderId ? (
                         <CardLink href={`/orders/${orderId}`} className={tint}>
+                          {body}
+                        </CardLink>
+                      ) : regularOnly ? (
+                        <CardLink href="/account/regular" className={tint}>
                           {body}
                         </CardLink>
                       ) : (

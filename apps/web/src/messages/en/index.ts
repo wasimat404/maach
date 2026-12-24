@@ -15,6 +15,7 @@ import { offers } from "./offers.ts";
 import { orders } from "./orders.ts";
 import { pages } from "./pages.ts";
 import { place } from "./place.ts";
+import { regular } from "./regular.ts";
 import { reviews } from "./reviews.ts";
 import { saved } from "./saved.ts";
 import { shop } from "./shop.ts";
@@ -37,6 +38,7 @@ export const en = {
   orders,
   pages,
   place,
+  regular,
   reviews,
   saved,
   shop,

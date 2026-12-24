@@ -8,6 +8,7 @@ export const pages: typeof source = {
   explore: "খুঁজুন",
   notifications: "নোটিফিকেশন",
   orders: "আমার অর্ডার",
+  regular: "নিয়মিত অর্ডার",
   saved: "সেভ করা",
   signIn: "সাইন ইন",
 };

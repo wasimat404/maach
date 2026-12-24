@@ -7,6 +7,7 @@ export const account: typeof source = {
   rows: {
     orders: { title: "অর্ডার", subtitle: "অর্ডার কোথায় আছে দেখুন, বা পুরনো অর্ডার দেখুন" },
     saved: { title: "সেভ করা", subtitle: "আপনার পছন্দের মাছ ও প্রিয় দোকান" },
+    regular: { title: "নিয়মিত অর্ডার", subtitle: "আপনার বেছে নেওয়া দিনে আপনার হয়ে মাছের অর্ডার" },
     notifications: { title: "নোটিফিকেশন", subtitle: "আপনার অর্ডারের খবর" },
     addresses: { title: "ঠিকানা", subtitle: "যেখানে আপনার মাছ পৌঁছে দেওয়া হয়" },
   },

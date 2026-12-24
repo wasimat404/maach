@@ -6,6 +6,7 @@ export const account = {
   rows: {
     orders: { title: "Orders", subtitle: "Track an order or look back at old ones" },
     saved: { title: "Saved", subtitle: "Your wish list and favourite shops" },
+    regular: { title: "Regular orders", subtitle: "Fish ordered for you on the days you choose" },
     notifications: { title: "Notifications", subtitle: "News of your orders" },
     addresses: { title: "Addresses", subtitle: "Where your fish is delivered" },
   },

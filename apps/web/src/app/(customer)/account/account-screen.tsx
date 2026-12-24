@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, ChevronRight, Heart, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
+import { Bell, CalendarClock, ChevronRight, Heart, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
 import { InstallSetting } from "@/components/install-setting";
@@ -22,11 +22,12 @@ interface Row {
   href: string;
   icon: LucideIcon;
   /** Which of the rows in the dictionary this one is. */
-  name: "orders" | "saved" | "notifications" | "addresses";
+  name: "orders" | "regular" | "saved" | "notifications" | "addresses";
 }
 
 const ROWS: readonly Row[] = [
   { href: "/orders", icon: ReceiptIndianRupee, name: "orders" },
+  { href: "/account/regular", icon: CalendarClock, name: "regular" },
   { href: "/account/saved", icon: Heart, name: "saved" },
   { href: "/notifications", icon: Bell, name: "notifications" },
   { href: "/account/addresses", icon: MapPin, name: "addresses" },

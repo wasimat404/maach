@@ -8,6 +8,7 @@ import type { Schemas } from "@maach/api-client";
 
 import { AfterCut } from "@/components/after-cut";
 import { InfoBanner } from "@/components/info-banner";
+import { RegularSetup } from "@/components/regular-setup";
 import { UsualDelivery } from "@/components/shop-status";
 import { Stepper } from "@/components/stepper";
 import { TopBar } from "@/components/top-bar";
@@ -478,6 +479,14 @@ function CartScreen() {
             <Button fullWidth className="mt-4" disabled={!ready || placing} onClick={() => void place()}>
               {placing ? t.placing : quote ? t.placeFor(rupees(quote.total_paise)) : t.place}
             </Button>
+            {/* The same cart on the days the customer chooses. The shop need not be open now for that. */}
+            {quote && addressId && quote.meets_minimum && canPay ? (
+              <RegularSetup
+                cart={{ vendor_id: cart.store.id, address_id: addressId, items: cartLines(cart) }}
+                shop={cart.store.name}
+                totalPaise={quote.total_paise}
+              />
+            ) : null}
           </>
         ) : null}
       </div>
