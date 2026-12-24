@@ -28,11 +28,13 @@ export SMS_PROVIDER ?= smtp
 export SMTP_ADDR ?= localhost:1025
 # Where the web app reaches the API.
 export NEXT_PUBLIC_API_URL ?= http://localhost:8080
-# KYC documents go to LocalStack. It only accepts presigned URLs signed with the
-# credentials "test", so these override whatever AWS identity the shell carries.
+# KYC documents and review photographs go to LocalStack, each to a bucket of
+# its own. It only accepts presigned URLs signed with the credentials "test",
+# so these override whatever AWS identity the shell carries.
 export AWS_REGION ?= ap-south-1
 export S3_ENDPOINT ?= http://localhost:4566
 export S3_KYC_BUCKET ?= maach-kyc-dev
+export S3_MEDIA_BUCKET ?= maach-media-dev
 export AWS_ACCESS_KEY_ID := test
 export AWS_SECRET_ACCESS_KEY := test
 unexport AWS_SESSION_TOKEN AWS_PROFILE
@@ -56,7 +58,7 @@ help: ## List targets
 # --- local stack -------------------------------------------------------------
 
 .PHONY: up
-up: ## Start Postgres, Redis, LocalStack and the mail catcher; create the bucket, migrate and seed
+up: ## Start Postgres, Redis, LocalStack and the mail catcher; create the buckets, migrate and seed
 	$(COMPOSE) up -d
 	COMPOSE="$(COMPOSE)" ./scripts/wait-for-stack.sh
 	COMPOSE="$(COMPOSE)" ./scripts/init-localstack.sh

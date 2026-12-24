@@ -178,6 +178,7 @@ jobs:
       SMS_PROVIDER: smtp
       # Nothing the smoke test calls touches S3.
       S3_KYC_BUCKET: maach-kyc-ci
+      S3_MEDIA_BUCKET: maach-media-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
