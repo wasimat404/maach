@@ -97,7 +97,7 @@ func (s *Service) PresignReviewPhoto(ctx context.Context, customerID, orderID uu
 	if _, err := s.reviewable(ctx, customerID, orderID); err != nil {
 		return PhotoUpload{}, err
 	}
-	return s.photos.presign(ctx, customerID, orderID, size, s.now())
+	return s.photos.presign(ctx, customerID, reviewUploads(orderID), size, s.now())
 }
 
 // Review records what the customer thought of a delivered order, once, and
@@ -120,7 +120,7 @@ func (s *Service) Review(ctx context.Context, customerID, orderID uuid.UUID, in 
 		return Detail{}, err
 	}
 	reviewID := uuid.New()
-	photos, err := s.photos.file(ctx, orderID, seen.VendorID, reviewID, in.Photos)
+	photos, err := s.photos.file(ctx, reviewAlbum(orderID, seen.VendorID, reviewID), in.Photos)
 	if err != nil {
 		return Detail{}, err
 	}

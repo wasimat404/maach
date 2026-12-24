@@ -3,7 +3,9 @@ import { test } from "node:test";
 
 import { MESSAGES } from "./index.ts";
 
-type Tree = { [key: string]: Tree | string | ((...args: never[]) => string) };
+// A leaf may be null: a sentence the dictionary deliberately does not have,
+// such as the body of a notice that is somebody's own words.
+type Tree = { [key: string]: Tree | string | null | ((...args: never[]) => string) };
 
 /** Every string in a dictionary, by its path: "account.rows.orders.title". */
 function strings(tree: Tree, path = ""): Map<string, string> {
@@ -12,7 +14,7 @@ function strings(tree: Tree, path = ""): Map<string, string> {
     const at = path ? `${path}.${key}` : key;
     if (typeof value === "string") {
       found.set(at, value);
-    } else if (typeof value === "object") {
+    } else if (typeof value === "object" && value !== null) {
       for (const [inner, text] of strings(value, at)) {
         found.set(inner, text);
       }

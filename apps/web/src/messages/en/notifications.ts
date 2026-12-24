@@ -43,6 +43,12 @@ export const notifications = {
         title: () => "Order cancelled",
         body: (number: string) => `Order ${number} was cancelled by MAACH support.`,
       },
+      // The answer to a problem the customer reported. Its body is what
+      // whoever answered wrote, and is shown as they wrote it in every language.
+      issue_resolved: {
+        title: (number: string) => `About your report on order ${number}`,
+        body: null,
+      },
     },
     // Someone who owns a shop and also buys has these in the same inbox.
     store: {
@@ -57,6 +63,10 @@ export const notifications = {
       order_cancelled: {
         title: (number: string) => `Order ${number} cancelled`,
         body: () => "This order has been cancelled.",
+      },
+      issue_reported: {
+        title: (number: string) => `Problem reported with order ${number}`,
+        body: () => "The customer has reported a problem. MAACH support will look at it and may ring you.",
       },
     },
   },

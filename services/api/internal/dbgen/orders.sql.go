@@ -14,6 +14,30 @@ import (
 	"maach/services/api/internal/i18n"
 )
 
+const addOrderIssuePhoto = `-- name: AddOrderIssuePhoto :exec
+INSERT INTO order_issue_photos (issue_id, position, key, width, height)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddOrderIssuePhotoParams struct {
+	IssueID  uuid.UUID
+	Position int16
+	Key      string
+	Width    int32
+	Height   int32
+}
+
+func (q *Queries) AddOrderIssuePhoto(ctx context.Context, arg AddOrderIssuePhotoParams) error {
+	_, err := q.db.Exec(ctx, addOrderIssuePhoto,
+		arg.IssueID,
+		arg.Position,
+		arg.Key,
+		arg.Width,
+		arg.Height,
+	)
+	return err
+}
+
 const addReviewPhoto = `-- name: AddReviewPhoto :exec
 INSERT INTO review_photos (review_id, position, key, width, height)
 VALUES ($1, $2, $3, $4, $5)
@@ -193,6 +217,50 @@ func (q *Queries) CreateOrderEvent(ctx context.Context, arg CreateOrderEventPara
 	return i, err
 }
 
+const createOrderIssue = `-- name: CreateOrderIssue :one
+INSERT INTO order_issues (id, order_id, customer_id, vendor_id, kind, note)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, order_id, customer_id, vendor_id, kind, note, status, resolution, resolved_by, resolved_at, created_at, updated_at
+`
+
+type CreateOrderIssueParams struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	CustomerID uuid.UUID
+	VendorID   uuid.UUID
+	Kind       string
+	Note       *string
+}
+
+// The id is chosen by the caller, because a report's photographs are written
+// to the bucket under it before the row exists.
+func (q *Queries) CreateOrderIssue(ctx context.Context, arg CreateOrderIssueParams) (OrderIssue, error) {
+	row := q.db.QueryRow(ctx, createOrderIssue,
+		arg.ID,
+		arg.OrderID,
+		arg.CustomerID,
+		arg.VendorID,
+		arg.Kind,
+		arg.Note,
+	)
+	var i OrderIssue
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Kind,
+		&i.Note,
+		&i.Status,
+		&i.Resolution,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createReview = `-- name: CreateReview :one
 INSERT INTO reviews (id, order_id, customer_id, vendor_id, rating, fish_rating, delivery_rating, text)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -321,6 +389,30 @@ func (q *Queries) GetOrderByIdempotencyKey(ctx context.Context, arg GetOrderById
 		&i.CancelledAt,
 		&i.IdempotencyKey,
 		&i.RequestHash,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getOrderIssueByOrder = `-- name: GetOrderIssueByOrder :one
+SELECT id, order_id, customer_id, vendor_id, kind, note, status, resolution, resolved_by, resolved_at, created_at, updated_at FROM order_issues WHERE order_id = $1
+`
+
+func (q *Queries) GetOrderIssueByOrder(ctx context.Context, orderID uuid.UUID) (OrderIssue, error) {
+	row := q.db.QueryRow(ctx, getOrderIssueByOrder, orderID)
+	var i OrderIssue
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Kind,
+		&i.Note,
+		&i.Status,
+		&i.Resolution,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -460,6 +552,43 @@ func (q *Queries) ListBoughtBefore(ctx context.Context, arg ListBoughtBeforePara
 			&i.CutCode,
 			&i.QuantityGrams,
 			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssuesForOrders = `-- name: ListIssuesForOrders :many
+SELECT id, order_id, customer_id, vendor_id, kind, note, status, resolution, resolved_by, resolved_at, created_at, updated_at FROM order_issues WHERE order_id = ANY ($1::uuid[])
+`
+
+func (q *Queries) ListIssuesForOrders(ctx context.Context, orderIds []uuid.UUID) ([]OrderIssue, error) {
+	rows, err := q.db.Query(ctx, listIssuesForOrders, orderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OrderIssue{}
+	for rows.Next() {
+		var i OrderIssue
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.CustomerID,
+			&i.VendorID,
+			&i.Kind,
+			&i.Note,
+			&i.Status,
+			&i.Resolution,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -690,14 +819,17 @@ func (q *Queries) ListOrdersAwaitingVendor(ctx context.Context, arg ListOrdersAw
 const listOrdersForAdmin = `-- name: ListOrdersForAdmin :many
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
   FROM orders
- WHERE ($1::uuid IS NULL OR vendor_id = $1::uuid)
-   AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
-   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
-   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
-   AND ($5::timestamptz IS NULL
-        OR (created_at, id) < ($5::timestamptz, $6::uuid))
- ORDER BY created_at DESC, id DESC
- LIMIT $7
+ WHERE ($1::uuid IS NULL OR orders.vendor_id = $1::uuid)
+   AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
+   AND ($3::timestamptz IS NULL OR orders.created_at >= $3::timestamptz)
+   AND ($4::timestamptz IS NULL OR orders.created_at < $4::timestamptz)
+   AND ($5::text IS NULL
+        OR EXISTS (SELECT 1 FROM order_issues i
+                    WHERE i.order_id = orders.id AND i.status = $5::text))
+   AND ($6::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
+ LIMIT $8
 `
 
 type ListOrdersForAdminParams struct {
@@ -705,6 +837,7 @@ type ListOrdersForAdminParams struct {
 	Statuses        []string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
+	IssueStatus     *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -716,6 +849,7 @@ func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdmin
 		arg.Statuses,
 		arg.MadeFrom,
 		arg.MadeBefore,
+		arg.IssueStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -771,21 +905,24 @@ func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdmin
 const listOrdersForCustomer = `-- name: ListOrdersForCustomer :many
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
   FROM orders
- WHERE customer_id = $1
-   AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
+ WHERE orders.customer_id = $1
+   AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
    AND ($3::text IS NULL
-        OR number ILIKE $3::text
+        OR orders.number ILIKE $3::text
         OR EXISTS (SELECT 1
                      FROM order_items oi
                     WHERE oi.order_id = orders.id
                       AND (oi.fish_name_snapshot ->> 'en' ILIKE $3::text
                            OR oi.fish_name_snapshot ->> 'bn' ILIKE $3::text)))
-   AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-   AND ($5::timestamptz IS NULL OR created_at < $5::timestamptz)
-   AND ($6::timestamptz IS NULL
-        OR (created_at, id) < ($6::timestamptz, $7::uuid))
- ORDER BY created_at DESC, id DESC
- LIMIT $8
+   AND ($4::timestamptz IS NULL OR orders.created_at >= $4::timestamptz)
+   AND ($5::timestamptz IS NULL OR orders.created_at < $5::timestamptz)
+   AND ($6::text IS NULL
+        OR EXISTS (SELECT 1 FROM order_issues i
+                    WHERE i.order_id = orders.id AND i.status = $6::text))
+   AND ($7::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($7::timestamptz, $8::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
+ LIMIT $9
 `
 
 type ListOrdersForCustomerParams struct {
@@ -794,18 +931,22 @@ type ListOrdersForCustomerParams struct {
 	SearchPattern   *string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
+	IssueStatus     *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
 }
 
 // Newest first, keyset-paginated on (created_at, id). The three lists take the
-// same optional narrowing: to some statuses, and to orders made from one
-// moment up to another.
+// same optional narrowing: to some statuses, to orders made from one moment up
+// to another, and to orders with a problem reported that is open or resolved.
 //
 // A customer can also look for an order by part of its number or of the name
 // of a fish in it. search_pattern is a LIKE pattern, already escaped. One
 // customer's orders are few, so this is a filter over them, not an index.
+//
+// The columns are written with their table because the narrowing to reported
+// problems looks into order_issues, which has columns of the same names.
 func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCustomerParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrdersForCustomer,
 		arg.CustomerID,
@@ -813,6 +954,7 @@ func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCu
 		arg.SearchPattern,
 		arg.MadeFrom,
 		arg.MadeBefore,
+		arg.IssueStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -868,14 +1010,17 @@ func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCu
 const listOrdersForVendor = `-- name: ListOrdersForVendor :many
 SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
   FROM orders
- WHERE vendor_id = $1
-   AND ($2::text[] IS NULL OR status = ANY ($2::text[]))
-   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
-   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
-   AND ($5::timestamptz IS NULL
-        OR (created_at, id) < ($5::timestamptz, $6::uuid))
- ORDER BY created_at DESC, id DESC
- LIMIT $7
+ WHERE orders.vendor_id = $1
+   AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
+   AND ($3::timestamptz IS NULL OR orders.created_at >= $3::timestamptz)
+   AND ($4::timestamptz IS NULL OR orders.created_at < $4::timestamptz)
+   AND ($5::text IS NULL
+        OR EXISTS (SELECT 1 FROM order_issues i
+                    WHERE i.order_id = orders.id AND i.status = $5::text))
+   AND ($6::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
+ LIMIT $8
 `
 
 type ListOrdersForVendorParams struct {
@@ -883,6 +1028,7 @@ type ListOrdersForVendorParams struct {
 	Statuses        []string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
+	IssueStatus     *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -894,6 +1040,7 @@ func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVend
 		arg.Statuses,
 		arg.MadeFrom,
 		arg.MadeBefore,
+		arg.IssueStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -980,6 +1127,41 @@ func (q *Queries) ListPartiesForOrders(ctx context.Context, orderIds []uuid.UUID
 			&i.VendorSlug,
 			&i.VendorPhone,
 			&i.CustomerPhone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPhotosForOrderIssues = `-- name: ListPhotosForOrderIssues :many
+SELECT id, issue_id, position, key, width, height, created_at, updated_at FROM order_issue_photos
+ WHERE issue_id = ANY ($1::uuid[])
+ ORDER BY issue_id, position
+`
+
+func (q *Queries) ListPhotosForOrderIssues(ctx context.Context, issueIds []uuid.UUID) ([]OrderIssuePhoto, error) {
+	rows, err := q.db.Query(ctx, listPhotosForOrderIssues, issueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OrderIssuePhoto{}
+	for rows.Next() {
+		var i OrderIssuePhoto
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.Position,
+			&i.Key,
+			&i.Width,
+			&i.Height,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1290,6 +1472,48 @@ UPDATE vendors v
 func (q *Queries) RefreshVendorRating(ctx context.Context, vendorID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, refreshVendorRating, vendorID)
 	return err
+}
+
+const resolveOrderIssue = `-- name: ResolveOrderIssue :one
+UPDATE order_issues
+   SET status = 'resolved', resolution = $1, resolved_by = $2, resolved_at = $3
+ WHERE order_id = $4 AND status = 'open'
+RETURNING id, order_id, customer_id, vendor_id, kind, note, status, resolution, resolved_by, resolved_at, created_at, updated_at
+`
+
+type ResolveOrderIssueParams struct {
+	Resolution *string
+	ResolvedBy uuid.NullUUID
+	ResolvedAt *time.Time
+	OrderID    uuid.UUID
+}
+
+// Closes the report on an order with what was decided. It matches only an
+// open report, so of two admins answering at once the second finds no row and
+// the first one's words stand.
+func (q *Queries) ResolveOrderIssue(ctx context.Context, arg ResolveOrderIssueParams) (OrderIssue, error) {
+	row := q.db.QueryRow(ctx, resolveOrderIssue,
+		arg.Resolution,
+		arg.ResolvedBy,
+		arg.ResolvedAt,
+		arg.OrderID,
+	)
+	var i OrderIssue
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Kind,
+		&i.Note,
+		&i.Status,
+		&i.Resolution,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const returnStock = `-- name: ReturnStock :exec

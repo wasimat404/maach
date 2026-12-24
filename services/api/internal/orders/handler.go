@@ -51,6 +51,8 @@ func (h *Handler) CustomerRoutes(r chi.Router, placing func(http.Handler) http.H
 	r.Post("/{id}/cancel", h.move(customer, StatusCancelled, false))
 	r.Post("/{id}/review", h.review)
 	r.Post("/{id}/review/photos", h.presignReviewPhoto)
+	r.Post("/{id}/issue", h.reportIssue)
+	r.Post("/{id}/issue/photos", h.presignIssuePhoto)
 }
 
 // VendorRoutes mounts a store's orders. The caller is behind RequireStore.
@@ -71,6 +73,7 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	r.Get("/", h.listAll)
 	r.Get("/{id}", h.get(admin))
 	r.Post("/{id}/cancel", h.move(admin, StatusCancelled, true))
+	r.Post("/{id}/issue/resolve", h.resolveIssue)
 }
 
 // AdminReviewRoutes mounts what an admin can do to a review. The caller is an admin.
@@ -304,6 +307,19 @@ func (h *Handler) actorAndOrder(w http.ResponseWriter, r *http.Request, as actor
 	return who, id, true
 }
 
+// wordsOrNil returns text someone typed without the space around it, or nil
+// if there is nothing else: words that are only spaces are no words.
+func wordsOrNil(text *string) *string {
+	if text == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*text)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
 // reviewBody is what a customer says about a delivered order. The overall
 // rating is asked of everyone; the rest is theirs to add.
 type reviewBody struct {
@@ -325,18 +341,9 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Bind(w, r, &body) {
 		return
 	}
-	// Words that are only spaces are no words.
-	text := body.Text
-	if text != nil {
-		trimmed := strings.TrimSpace(*text)
-		text = &trimmed
-		if trimmed == "" {
-			text = nil
-		}
-	}
 	order, err := h.svc.Review(r.Context(), who.UserID, id, NewReview{
 		Rating: body.Rating, FishRating: body.FishRating, DeliveryRating: body.DeliveryRating,
-		Text: text, Photos: body.Photos,
+		Text: wordsOrNil(body.Text), Photos: body.Photos,
 	})
 	if err != nil {
 		h.fail(w, r, "review order", err)
@@ -417,6 +424,8 @@ const dateLayout = "2006-01-02"
 //     parameters.
 //   - from, to: the first and the last day, both included, on which the
 //     orders were made. A day is a day in India, like the store's hours.
+//   - issue: "open" or "resolved", for the orders with a problem reported
+//     that is still waiting for an answer, or has had one.
 //
 // It returns the code and message of the 400 to answer with when one of them
 // is not what it should be.
@@ -435,6 +444,12 @@ func filterFrom(query url.Values) (f Filter, code, message string) {
 				f.Statuses = append(f.Statuses, status)
 			}
 		}
+	}
+	switch issue := query.Get("issue"); issue {
+	case "", IssueOpen, IssueResolved:
+		f.Issue = issue
+	default:
+		return Filter{}, "invalid_issue", "issue must be open or resolved"
 	}
 	day := func(name string) (*time.Time, bool) {
 		raw := query.Get(name)
@@ -548,8 +563,22 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, op string, err er
 		httpx.WriteError(w, r, http.StatusConflict, "order_not_delivered", "an order can be reviewed once it has been delivered")
 	case errors.Is(err, ErrAlreadyReviewed):
 		httpx.WriteError(w, r, http.StatusConflict, "already_reviewed", "this order has been reviewed already")
+	case errors.Is(err, ErrIssueNotDelivered):
+		httpx.WriteError(w, r, http.StatusConflict, "order_not_delivered", "a problem can be reported once the order has been delivered")
+	case errors.Is(err, ErrIssueTooLate):
+		httpx.WriteError(w, r, http.StatusConflict, "issue_window_closed", "a problem can be reported for a day after delivery")
+	case errors.Is(err, ErrAlreadyReported):
+		httpx.WriteError(w, r, http.StatusConflict, "already_reported", "a problem has been reported with this order already")
+	case errors.Is(err, ErrIssueNeedsPhoto):
+		httpx.WriteInvalidField(w, r, "photos", "must hold at least one photograph for this kind of problem")
+	case errors.Is(err, ErrIssueNeedsNote):
+		httpx.WriteInvalidField(w, r, "note", "must say what the problem was")
+	case errors.Is(err, ErrNoIssue):
+		httpx.WriteError(w, r, http.StatusNotFound, "no_issue", "no problem has been reported with this order")
+	case errors.Is(err, ErrIssueResolved):
+		httpx.WriteError(w, r, http.StatusConflict, "issue_resolved", "this report has been answered already")
 	case errors.Is(err, ErrPhotoMissing):
-		httpx.WriteInvalidField(w, r, "photos", "names a photograph that was not uploaded for this review")
+		httpx.WriteInvalidField(w, r, "photos", "names a photograph that was not uploaded for this")
 	case errors.Is(err, ErrPhotoInvalid):
 		httpx.WriteInvalidField(w, r, "photos", "must be JPEG photographs of at most 1.5 MB and 2048 pixels a side")
 	case errors.Is(err, ErrTooManyPhotos):
@@ -579,6 +608,11 @@ func (h *Handler) presignReviewPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upload, err := h.svc.PresignReviewPhoto(r.Context(), who.UserID, id, body.SizeBytes)
+	h.writeUpload(w, r, "presign review photo", upload, err)
+}
+
+// writeUpload answers a request for somewhere to upload a photograph.
+func (h *Handler) writeUpload(w http.ResponseWriter, r *http.Request, op string, upload PhotoUpload, err error) {
 	var limit *PhotoUploadLimitError
 	if errors.As(err, &limit) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limit.RetryAfter.Seconds()))))
@@ -586,10 +620,86 @@ func (h *Handler) presignReviewPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.fail(w, r, "presign review photo", err)
+		h.fail(w, r, op, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, upload)
+}
+
+// issueBody is what a customer says was wrong with a delivered order.
+type issueBody struct {
+	Kind string  `json:"kind" validate:"required,oneof=short_weight not_fresh wrong_item wrong_cut missing_item damaged other"`
+	Note *string `json:"note" validate:"omitempty,max=1000"`
+	// Photos are keys from POST /v1/orders/{id}/issue/photos, in the order
+	// they are to be shown.
+	Photos []string `json:"photos" validate:"omitempty,max=3,dive,min=1,max=200"`
+}
+
+// reportIssue handles POST /v1/orders/{id}/issue: the customer says something
+// was wrong with a delivered order.
+func (h *Handler) reportIssue(w http.ResponseWriter, r *http.Request) {
+	who, id, ok := h.actorAndOrder(w, r, customer)
+	if !ok {
+		return
+	}
+	var body issueBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	order, err := h.svc.ReportIssue(r.Context(), who.UserID, id, NewIssue{
+		Kind: body.Kind, Note: wordsOrNil(body.Note), Photos: body.Photos,
+	})
+	if err != nil {
+		h.fail(w, r, "report a problem with an order", err)
+		return
+	}
+	httpx.AddLogField(r.Context(), "order_id", id.String())
+	httpx.WriteJSON(w, http.StatusCreated, NewDetailResponse(order))
+}
+
+// presignIssuePhoto handles POST /v1/orders/{id}/issue/photos: where to
+// upload one photograph for a report of a problem.
+func (h *Handler) presignIssuePhoto(w http.ResponseWriter, r *http.Request) {
+	who, id, ok := h.actorAndOrder(w, r, customer)
+	if !ok {
+		return
+	}
+	var body presignPhotoBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	upload, err := h.svc.PresignIssuePhoto(r.Context(), who.UserID, id, body.SizeBytes)
+	h.writeUpload(w, r, "presign issue photo", upload, err)
+}
+
+// resolveBody is what an admin decided about a report, in words the customer
+// will read.
+type resolveBody struct {
+	Resolution string `json:"resolution" validate:"required,max=400"`
+}
+
+// resolveIssue handles POST /v1/admin/orders/{id}/issue/resolve.
+func (h *Handler) resolveIssue(w http.ResponseWriter, r *http.Request) {
+	who, id, ok := h.actorAndOrder(w, r, admin)
+	if !ok {
+		return
+	}
+	var body resolveBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	resolution := strings.TrimSpace(body.Resolution)
+	if resolution == "" {
+		httpx.WriteInvalidField(w, r, "resolution", "must say what was decided")
+		return
+	}
+	order, err := h.svc.ResolveIssue(r.Context(), who.UserID, id, resolution)
+	if err != nil {
+		h.fail(w, r, "resolve the report on an order", err)
+		return
+	}
+	httpx.AddLogField(r.Context(), "order_id", id.String())
+	httpx.WriteJSON(w, http.StatusOK, NewDetailResponse(order))
 }
 
 // hideReview handles POST /v1/admin/reviews/{id}/hide and /unhide.

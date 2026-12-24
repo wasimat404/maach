@@ -7,6 +7,7 @@ import { chrome } from "./chrome.ts";
 import { errors } from "./errors.ts";
 import { explore } from "./explore.ts";
 import { home } from "./home.ts";
+import { issues } from "./issues.ts";
 import { notifications } from "./notifications.ts";
 import { offers } from "./offers.ts";
 import { orders } from "./orders.ts";
@@ -28,6 +29,7 @@ export const hi: Messages = {
   errors,
   explore,
   home,
+  issues,
   notifications,
   offers,
   orders,

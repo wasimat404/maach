@@ -15,6 +15,7 @@ import { dateTime, rupees, weight } from "@/lib/format";
 import { isFinal } from "@/lib/order-stream";
 import { cn } from "@/lib/utils";
 
+import { IssueDesk } from "./issue-desk";
 import { ReviewModeration } from "./review-moderation";
 
 type Order = Schemas["Order"];
@@ -34,11 +35,17 @@ const FILTERS: readonly Status[] = [
   "cancelled",
 ];
 
+/**
+ * What the list is narrowed to: nothing, one status, or the orders with a
+ * problem reported that nobody has answered yet.
+ */
+type Narrowing = Status | "all" | "problems";
+
 const MAX_REASON_LENGTH = 200;
 
 /** The platform's view of orders: every store's, filterable, cancellable. */
 function OrderDesk() {
-  const [filter, setFilter] = React.useState<Status | "all">("all");
+  const [filter, setFilter] = React.useState<Narrowing>("all");
   const [orders, setOrders] = React.useState<Order[]>([]);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -53,7 +60,13 @@ function OrderDesk() {
       setError(null);
       try {
         const { data, error: failure, response } = await api.GET("/v1/admin/orders", {
-          params: { query: { status: filter === "all" ? undefined : [filter], cursor: cursor ?? undefined } },
+          params: {
+            query: {
+              status: filter === "all" || filter === "problems" ? undefined : [filter],
+              issue: filter === "problems" ? "open" : undefined,
+              cursor: cursor ?? undefined,
+            },
+          },
         });
         if (request !== latestRequest.current) {
           return;
@@ -87,7 +100,7 @@ function OrderDesk() {
       <p className="mt-1 text-sm text-text-secondary">Every store&apos;s orders, newest first.</p>
 
       <div role="group" aria-label="Filter by status" className="mt-6 flex flex-wrap gap-2">
-        {(["all", ...FILTERS] as const).map((option) => (
+        {(["all", "problems", ...FILTERS] as const).map((option) => (
           <button
             key={option}
             type="button"
@@ -100,7 +113,7 @@ function OrderDesk() {
                 : "border-border bg-surface text-text-secondary hover:bg-primary-soft",
             )}
           >
-            {option === "all" ? "All" : statusLabel(option)}
+            {option === "all" ? "All" : option === "problems" ? "Problems waiting" : statusLabel(option)}
           </button>
         ))}
       </div>
@@ -135,13 +148,24 @@ function OrderDesk() {
                 <TableCell className="text-right">{rupees(order.total_paise)}</TableCell>
                 <TableCell>
                   <OrderStatusBadge status={order.status} />
+                  {order.issue?.status === "open" ? (
+                    <span className="ml-2 inline-flex h-6 items-center rounded-chip bg-warning-soft px-2 text-xs font-heading text-warning">
+                      Problem reported
+                    </span>
+                  ) : null}
                 </TableCell>
               </TableRow>
             ))}
             {orders.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={5} className="py-10 text-center text-text-secondary">
-                  {loading ? "Loading…" : filter === "all" ? "No orders yet." : `No orders are ${statusLabel(filter).toLowerCase()}.`}
+                  {loading
+                    ? "Loading…"
+                    : filter === "all"
+                      ? "No orders yet."
+                      : filter === "problems"
+                        ? "No reported problem is waiting for an answer."
+                        : `No orders are ${statusLabel(filter).toLowerCase()}.`}
                 </TableCell>
               </TableRow>
             ) : null}
@@ -175,7 +199,7 @@ interface OrderDetailProps {
   onClose: () => void;
 }
 
-/** One order in full, with its history and the admin's one action: cancel. */
+/** One order in full, with its history and what an admin can do to it: cancel it, answer a reported problem. */
 function OrderDetail({ id, onChanged, onClose }: OrderDetailProps) {
   const [order, setOrder] = React.useState<Order | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -300,6 +324,14 @@ function OrderDetail({ id, onChanged, onClose }: OrderDetailProps) {
               ))}
             </ol>
           </section>
+
+          <IssueDesk
+            order={order}
+            onChanged={(changed) => {
+              setOrder(changed);
+              onChanged(changed);
+            }}
+          />
 
           {order.review ? (
             <ReviewModeration review={order.review} onChanged={(review) => setOrder({ ...order, review })} />

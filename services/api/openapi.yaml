@@ -1425,6 +1425,7 @@ paths:
             ignored. Longer than 60 characters is a 400 `invalid_query`.
           schema: { type: string, maxLength: 60 }
         - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/OrderIssueFilter"
         - $ref: "#/components/parameters/OrderMadeFrom"
         - $ref: "#/components/parameters/OrderMadeTo"
         - $ref: "#/components/parameters/Limit"
@@ -1672,6 +1673,91 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /v1/orders/{id}/issue:
+    post:
+      tags: [orders]
+      operationId: reportMyOrder
+      summary: Report a problem with a delivered order
+      description: |
+        One report per order, by the customer who placed it, within a day of
+        its delivery: what kind of problem it was, some words if they wish,
+        and up to three photographs uploaded beforehand through
+        `POST /v1/orders/{id}/issue/photos`.
+
+        A photograph is required for the problems one shows (`not_fresh`,
+        `wrong_item`, `wrong_cut`, `damaged`), and words for `other`.
+        Photographs are kept as a review's are: written out again without
+        their metadata, the upload deleted.
+
+        The store's owner is notified (`issue_reported`). The report stays
+        `open` until an admin answers it. Nothing is refunded or changed by
+        reporting.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewIssue" }
+      responses:
+        "201":
+          description: The order, now carrying the report in `issue`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/CannotReport" }
+        "422":
+          description: |
+            `validation_failed`. Under `photos`: none where the kind of problem
+            needs one, or any of what a review's photographs can be refused
+            for. Under `note`: none for `other`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/orders/{id}/issue/photos:
+    post:
+      tags: [orders]
+      operationId: uploadIssuePhoto
+      summary: Get a URL to upload one photograph of a problem
+      description: |
+        For a delivered order of the caller's own that a problem can still be
+        reported with. It works as `POST /v1/orders/{id}/review/photos` does
+        and shares its limit of thirty URLs an hour. A key from one cannot be
+        used for the other.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size_bytes]
+              properties:
+                size_bytes: { type: integer, minimum: 1, maximum: 1500000 }
+      responses:
+        "201":
+          description: Where to send the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, upload_url, expires_at]
+                properties:
+                  key: { type: string }
+                  upload_url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/CannotReport" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /v1/orders/{id}/events:
     get:
       tags: [orders]
@@ -1722,6 +1808,7 @@ paths:
       summary: The store's orders, newest first
       parameters:
         - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/OrderIssueFilter"
         - $ref: "#/components/parameters/OrderMadeFrom"
         - $ref: "#/components/parameters/OrderMadeTo"
         - $ref: "#/components/parameters/Limit"
@@ -1875,6 +1962,7 @@ paths:
       summary: Orders across the platform, newest first
       parameters:
         - $ref: "#/components/parameters/OrderStatusFilter"
+        - $ref: "#/components/parameters/OrderIssueFilter"
         - $ref: "#/components/parameters/OrderMadeFrom"
         - $ref: "#/components/parameters/OrderMadeTo"
         - name: vendor_id
@@ -1925,6 +2013,50 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/admin/orders/{id}/issue/resolve:
+    post:
+      tags: [admin]
+      operationId: adminResolveIssue
+      summary: Answer the problem reported with an order
+      description: |
+        Closes the report with what was decided, in words written for the
+        customer, who is notified with exactly those words
+        (`issue_resolved`). A report is answered once.
+
+        Nothing else happens: if the decision is to give money back or to send
+        the fish again, that is done by whoever decided, and said here.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution]
+              properties:
+                resolution:
+                  type: string
+                  minLength: 1
+                  maxLength: 400
+                  description: Leading and trailing spaces are dropped; something must be left.
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such order (`not_found`), or no problem was reported with it (`no_issue`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The report has been answered already (`issue_resolved`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/admin/reviews/{id}/hide:
@@ -2032,6 +2164,14 @@ components:
       description: Only orders made on or before this day, the whole of it. Not earlier than `from`.
       schema: { type: string, format: date }
       example: "2026-12-15"
+    OrderIssueFilter:
+      name: issue
+      in: query
+      description: |
+        Only orders with a problem reported that is still waiting for an answer
+        (`open`) or has had one (`resolved`). Anything else is a 400
+        `invalid_issue`.
+      schema: { $ref: "#/components/schemas/IssueStatus" }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -2120,6 +2260,15 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Order" }
+    CannotReport:
+      description: |
+        A problem cannot be reported with the order: it has not been delivered
+        (`order_not_delivered`), it was delivered more than a day ago
+        (`issue_window_closed`), or one has been reported already
+        (`already_reported`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     OrderPage:
       description: A page of orders with their lines, without their histories.
       content:
@@ -3307,9 +3456,11 @@ components:
           description: |
             What happened, for a client that wants its own icon or wording:
             `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
-            `order_out_for_delivery`, `order_delivered`, `order_declined` or
-            `order_cancelled`. More kinds will be added; treat an unknown one
-            as a plain message.
+            `order_out_for_delivery`, `order_delivered`, `order_declined`,
+            `order_cancelled`, `issue_reported` (to a store, when a customer
+            reports a problem) or `issue_resolved` (to the customer, whose
+            `body` is the answer). More kinds will be added; treat an unknown
+            one as a plain message.
           example: order_accepted
         title: { type: string, maxLength: 100 }
         body: { type: string, maxLength: 400 }
@@ -3360,6 +3511,54 @@ components:
             Keys from `POST /v1/orders/{id}/review/photos`, each uploaded, in
             the order they are to be shown.
           items: { type: string, minLength: 1, maxLength: 200 }
+
+    IssueKind:
+      type: string
+      enum: [short_weight, not_fresh, wrong_item, wrong_cut, missing_item, damaged, other]
+      description: |
+        What was wrong: less fish than was paid for, fish that was not fresh,
+        a different fish, a different cut, a line that did not arrive, fish
+        that arrived damaged, or something else.
+
+    IssueStatus:
+      type: string
+      enum: [open, resolved]
+
+    NewIssue:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: "#/components/schemas/IssueKind" }
+        note:
+          type: string
+          maxLength: 1000
+          description: The customer's own words. Required for `other`. Leading and trailing spaces are dropped.
+        photos:
+          type: array
+          maxItems: 3
+          description: |
+            Keys from `POST /v1/orders/{id}/issue/photos`, each uploaded, in
+            the order they are to be shown. At least one for `not_fresh`,
+            `wrong_item`, `wrong_cut` and `damaged`.
+          items: { type: string, minLength: 1, maxLength: 200 }
+
+    Issue:
+      type: object
+      description: A problem reported with a delivered order, and what came of it.
+      required: [id, kind, note, photos, status, resolution, resolved_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/IssueKind" }
+        note: { type: [string, "null"] }
+        photos:
+          type: array
+          items: { $ref: "#/components/schemas/ReviewPhoto" }
+        status: { $ref: "#/components/schemas/IssueStatus" }
+        resolution:
+          type: [string, "null"]
+          description: What was decided, in words written for the customer. Null while the report is open.
+        resolved_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
 
     ReviewPhoto:
       type: object
@@ -3416,7 +3615,7 @@ components:
         [id, number, store, customer_phone, status, payment_method, payment_status, subtotal_paise,
          cutting_paise, delivery_fee_paise, discount_paise, total_paise, address, customer_note,
          decline_reason, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at,
-         created_at, items, review]
+         created_at, items, review, issue]
       properties:
         id: { type: string, format: uuid }
         number:
@@ -3461,6 +3660,11 @@ components:
             - $ref: "#/components/schemas/Review"
             - type: "null"
           description: What the customer thought of it, once they have said.
+        issue:
+          oneOf:
+            - $ref: "#/components/schemas/Issue"
+            - type: "null"
+          description: The problem the customer reported with it, if they did.
         events:
           type: array
           description: Oldest first. Present on a single order, absent in lists.

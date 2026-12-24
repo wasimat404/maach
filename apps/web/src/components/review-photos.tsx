@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 /** The most photographs one review may carry (orders.MaxReviewPhotos in the API). */
 const MAX_PHOTOS = 3;
 
-/** A photograph chosen for a review and made ready, not yet sent. */
+/** A photograph chosen for a review or a report and made ready, not yet sent. */
 interface ChosenPhoto {
   /** The JPEG that will be uploaded. */
   file: Blob;
@@ -23,14 +23,22 @@ interface PhotoPickerProps {
   photos: ChosenPhoto[];
   onChange: (photos: ChosenPhoto[]) => void;
   disabled?: boolean;
+  /**
+   * What the picker says of itself, when the photographs are not a review's:
+   * its heading, the line under it, and what a chosen photograph is called.
+   */
+  words?: { heading: string; hint: string; yours: (position: number) => string };
 }
 
 /**
- * Choosing up to three photographs for a review. Each is made smaller as soon
- * as it is chosen, so what is shown here is what will be sent.
+ * Choosing up to three photographs, for a review or for a report of a
+ * problem. Each is made smaller as soon as it is chosen, so what is shown
+ * here is what will be sent.
  */
-function PhotoPicker({ photos, onChange, disabled = false }: PhotoPickerProps) {
+function PhotoPicker({ photos, onChange, disabled = false, words }: PhotoPickerProps) {
   const t = useT().reviews.photos;
+  const said = words ?? t;
+  const headingId = React.useId();
   const input = React.useRef<HTMLInputElement>(null);
   const [preparing, setPreparing] = React.useState(false);
   const [problem, setProblem] = React.useState<PhotoProblem | null>(null);
@@ -65,16 +73,16 @@ function PhotoPicker({ photos, onChange, disabled = false }: PhotoPickerProps) {
 
   return (
     <div>
-      <p id="review-photos-heading" className="text-sm font-heading text-text">
-        {t.heading}
+      <p id={headingId} className="text-sm font-heading text-text">
+        {said.heading}
       </p>
-      <p className="mt-1 text-xs text-text-secondary">{t.hint}</p>
-      <ul aria-labelledby="review-photos-heading" className="mt-3 flex flex-wrap gap-3">
+      <p className="mt-1 text-xs text-text-secondary">{said.hint}</p>
+      <ul aria-labelledby={headingId} className="mt-3 flex flex-wrap gap-3">
         {photos.map((photo, index) => (
           <li key={photo.preview} className="relative animate-pop">
             {/* A picture held in this page's memory; there is nothing for next/image to fetch or resize. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo.preview} alt={t.yours(index + 1)} className="size-20 rounded-card object-cover" />
+            <img src={photo.preview} alt={said.yours(index + 1)} className="size-20 rounded-card object-cover" />
             <button
               type="button"
               aria-label={t.remove(index + 1)}
@@ -130,7 +138,7 @@ interface StoredPhoto {
 }
 
 /**
- * The photographs of a review, small, each opening larger. They are served
+ * The photographs of a review or a report, small, each opening larger. They are served
  * from the media bucket through links that last a quarter of an hour, so
  * there is nothing for next/image to cache or resize; they are already small.
  */

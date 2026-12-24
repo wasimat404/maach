@@ -1009,6 +1009,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orders/{id}/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a problem with a delivered order
+         * @description One report per order, by the customer who placed it, within a day of
+         *     its delivery: what kind of problem it was, some words if they wish,
+         *     and up to three photographs uploaded beforehand through
+         *     `POST /v1/orders/{id}/issue/photos`.
+         *
+         *     A photograph is required for the problems one shows (`not_fresh`,
+         *     `wrong_item`, `wrong_cut`, `damaged`), and words for `other`.
+         *     Photographs are kept as a review's are: written out again without
+         *     their metadata, the upload deleted.
+         *
+         *     The store's owner is notified (`issue_reported`). The report stays
+         *     `open` until an admin answers it. Nothing is refunded or changed by
+         *     reporting.
+         */
+        post: operations["reportMyOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders/{id}/issue/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a URL to upload one photograph of a problem
+         * @description For a delivered order of the caller's own that a problem can still be
+         *     reported with. It works as `POST /v1/orders/{id}/review/photos` does
+         *     and shares its limit of thirty URLs an hour. A key from one cannot be
+         *     used for the other.
+         */
+        post: operations["uploadIssuePhoto"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orders/{id}/events": {
         parameters: {
             query?: never;
@@ -1265,6 +1320,31 @@ export interface paths {
          *     history. The fish goes back into stock.
          */
         post: operations["adminCancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/orders/{id}/issue/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer the problem reported with an order
+         * @description Closes the report with what was decided, in words written for the
+         *     customer, who is notified with exactly those words
+         *     (`issue_resolved`). A report is answered once.
+         *
+         *     Nothing else happens: if the decision is to give money back or to send
+         *     the fish again, that is done by whoever decided, and said here.
+         */
+        post: operations["adminResolveIssue"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2026,9 +2106,11 @@ export interface components {
             /**
              * @description What happened, for a client that wants its own icon or wording:
              *     `order_placed`, `order_accepted`, `order_preparing`, `order_ready`,
-             *     `order_out_for_delivery`, `order_delivered`, `order_declined` or
-             *     `order_cancelled`. More kinds will be added; treat an unknown one
-             *     as a plain message.
+             *     `order_out_for_delivery`, `order_delivered`, `order_declined`,
+             *     `order_cancelled`, `issue_reported` (to a store, when a customer
+             *     reports a problem) or `issue_resolved` (to the customer, whose
+             *     `body` is the answer). More kinds will be added; treat an unknown
+             *     one as a plain message.
              * @example order_accepted
              */
             kind: string;
@@ -2067,6 +2149,41 @@ export interface components {
              *     the order they are to be shown.
              */
             photos?: string[];
+        };
+        /**
+         * @description What was wrong: less fish than was paid for, fish that was not fresh,
+         *     a different fish, a different cut, a line that did not arrive, fish
+         *     that arrived damaged, or something else.
+         * @enum {string}
+         */
+        IssueKind: "short_weight" | "not_fresh" | "wrong_item" | "wrong_cut" | "missing_item" | "damaged" | "other";
+        /** @enum {string} */
+        IssueStatus: "open" | "resolved";
+        NewIssue: {
+            kind: components["schemas"]["IssueKind"];
+            /** @description The customer's own words. Required for `other`. Leading and trailing spaces are dropped. */
+            note?: string;
+            /**
+             * @description Keys from `POST /v1/orders/{id}/issue/photos`, each uploaded, in
+             *     the order they are to be shown. At least one for `not_fresh`,
+             *     `wrong_item`, `wrong_cut` and `damaged`.
+             */
+            photos?: string[];
+        };
+        /** @description A problem reported with a delivered order, and what came of it. */
+        Issue: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["IssueKind"];
+            note: string | null;
+            photos: components["schemas"]["ReviewPhoto"][];
+            status: components["schemas"]["IssueStatus"];
+            /** @description What was decided, in words written for the customer. Null while the report is open. */
+            resolution: string | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         ReviewPhoto: {
             /**
@@ -2155,6 +2272,8 @@ export interface components {
             items: components["schemas"]["OrderItem"][];
             /** @description What the customer thought of it, once they have said. */
             review: components["schemas"]["Review"] | null;
+            /** @description The problem the customer reported with it, if they did. */
+            issue: components["schemas"]["Issue"] | null;
             /** @description Oldest first. Present on a single order, absent in lists. */
             events?: components["schemas"]["OrderEvent"][];
         };
@@ -2245,6 +2364,20 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Order"];
+            };
+        };
+        /**
+         * @description A problem cannot be reported with the order: it has not been delivered
+         *     (`order_not_delivered`), it was delivered more than a day ago
+         *     (`issue_window_closed`), or one has been reported already
+         *     (`already_reported`).
+         */
+        CannotReport: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
             };
         };
         /** @description A page of orders with their lines, without their histories. */
@@ -2456,6 +2589,12 @@ export interface components {
          * @example 2026-12-15
          */
         OrderMadeTo: string;
+        /**
+         * @description Only orders with a problem reported that is still waiting for an answer
+         *     (`open`) or has had one (`resolved`). Anything else is a 400
+         *     `invalid_issue`.
+         */
+        OrderIssueFilter: components["schemas"]["IssueStatus"];
         /** @description The client's name for this attempt, new for each order. A UUID is the usual choice. */
         IdempotencyKey: string;
         /**
@@ -3938,6 +4077,12 @@ export interface operations {
                  */
                 status?: components["parameters"]["OrderStatusFilter"];
                 /**
+                 * @description Only orders with a problem reported that is still waiting for an answer
+                 *     (`open`) or has had one (`resolved`). Anything else is a 400
+                 *     `invalid_issue`.
+                 */
+                issue?: components["parameters"]["OrderIssueFilter"];
+                /**
                  * @description Only orders made on or after this day. A day is a day in India.
                  * @example 2026-12-01
                  */
@@ -4228,6 +4373,89 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    reportMyOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIssue"];
+            };
+        };
+        responses: {
+            /** @description The order, now carrying the report in `issue`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CannotReport"];
+            /**
+             * @description `validation_failed`. Under `photos`: none where the kind of problem
+             *     needs one, or any of what a review's photographs can be refused
+             *     for. Under `note`: none for `other`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    uploadIssuePhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    size_bytes: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the file. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        key: string;
+                        /** Format: uri */
+                        upload_url: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CannotReport"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     followMyOrder: {
         parameters: {
             query?: {
@@ -4284,6 +4512,12 @@ export interface operations {
                  *     the parameter does the same.
                  */
                 status?: components["parameters"]["OrderStatusFilter"];
+                /**
+                 * @description Only orders with a problem reported that is still waiting for an answer
+                 *     (`open`) or has had one (`resolved`). Anything else is a 400
+                 *     `invalid_issue`.
+                 */
+                issue?: components["parameters"]["OrderIssueFilter"];
                 /**
                  * @description Only orders made on or after this day. A day is a day in India.
                  * @example 2026-12-01
@@ -4473,6 +4707,12 @@ export interface operations {
                  */
                 status?: components["parameters"]["OrderStatusFilter"];
                 /**
+                 * @description Only orders with a problem reported that is still waiting for an answer
+                 *     (`open`) or has had one (`resolved`). Anything else is a 400
+                 *     `invalid_issue`.
+                 */
+                issue?: components["parameters"]["OrderIssueFilter"];
+                /**
                  * @description Only orders made on or after this day. A day is a day in India.
                  * @example 2026-12-01
                  */
@@ -4538,6 +4778,49 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrderMovedOn"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    adminResolveIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Leading and trailing spaces are dropped; something must be left. */
+                    resolution: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["Order"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such order (`not_found`), or no problem was reported with it (`no_issue`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The report has been answered already (`issue_resolved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["ValidationFailed"];
         };
     };

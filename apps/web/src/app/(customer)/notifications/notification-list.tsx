@@ -19,10 +19,14 @@ import type { Messages } from "@/messages";
 
 type Notification = Schemas["Notification"];
 type Notices = Messages["notifications"]["notices"];
-/** One kind of notification: its title and its body, each made from the order's number. */
+/**
+ * One kind of notification: its title and its body, each made from the
+ * order's number. A kind whose body is somebody's own words (the answer to a
+ * report) has none here, and is shown as it was written.
+ */
 interface Notice {
   title: (number: string) => string;
-  body: (number: string) => string;
+  body: ((number: string) => string) | null;
 }
 
 type Listing =
@@ -42,7 +46,7 @@ function wordsOf(item: Notification, language: Language, notices: Notices): { ti
     const written: Record<string, Notice> = notices[audience];
     const notice = Object.hasOwn(written, item.kind) ? written[item.kind] : undefined;
     if (notice) {
-      return { title: notice.title(number), body: notice.body(number) };
+      return { title: notice.title(number), body: notice.body ? notice.body(number) : item.body };
     }
   }
   return { title: item.title, body: item.body };
