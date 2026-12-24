@@ -10,7 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { api, describeError } from "@/lib/api";
 import { useT } from "@/lib/i18n/provider";
-import { PHOTO_TYPE } from "@/lib/photo";
+import { PhotoNotSent, sendPhoto } from "@/lib/photo-upload";
 import { cn } from "@/lib/utils";
 
 type Order = Schemas["Order"];
@@ -24,29 +24,6 @@ type Rating = (typeof STARS)[number];
 // The two things a customer may rate on their own, beside the order as a whole.
 const PARTS = ["fish", "delivery"] as const;
 type Part = (typeof PARTS)[number];
-
-/** What sending a review failed at, when it was not the API refusing. */
-class PhotoNotSent extends Error {}
-
-/**
- * Sends one photograph to the bucket and returns the key the review names it
- * by. The API says where to send it; the file itself never passes through
- * the API on its way in.
- */
-async function upload(orderId: string, photo: Blob): Promise<string> {
-  const { data } = await api.POST("/v1/orders/{id}/review/photos", {
-    params: { path: { id: orderId } },
-    body: { size_bytes: photo.size },
-  });
-  if (!data) {
-    throw new PhotoNotSent();
-  }
-  const sent = await fetch(data.upload_url, { method: "PUT", headers: { "Content-Type": PHOTO_TYPE }, body: photo });
-  if (!sent.ok) {
-    throw new PhotoNotSent();
-  }
-  return data.key;
-}
 
 function Stars({ rating }: { rating: number }) {
   const t = useT().orders.review;
@@ -108,7 +85,7 @@ function OrderReview({ order, onReviewed }: { order: Order; onReviewed: (order: 
       const keys: string[] = [];
       for (const [index, photo] of photos.entries()) {
         setUploading(index + 1);
-        keys.push(await upload(order.id, photo.file));
+        keys.push(await sendPhoto("review", order.id, photo.file));
       }
       setUploading(0);
 

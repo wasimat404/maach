@@ -10,6 +10,7 @@ import { InfoBanner } from "@/components/info-banner";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderAgain } from "@/components/order-again";
 import { OrderPlaced } from "@/components/order-placed";
+import { OrderIssue } from "@/components/order-issue";
 import { OrderReview } from "@/components/order-review";
 import { statusTone } from "@/components/order-status";
 import { TopBar } from "@/components/top-bar";
@@ -385,6 +386,9 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
           {t.call(order.store.name)}
         </a>
       </Card>
+
+      {/* The report of a problem and its answer, or the way to make one. */}
+      <OrderIssue order={order} onReported={onReviewed} />
 
       {error ? (
         <p role="alert" className="mt-4 rounded-card bg-danger-soft p-4 text-sm text-danger">

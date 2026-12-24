@@ -36,6 +36,10 @@ export const notifications: typeof source = {
         title: () => "অর্ডার বাতিল",
         body: (number) => `MAACH সহায়তা দল অর্ডার ${number} বাতিল করেছে।`,
       },
+      issue_resolved: {
+        title: (number) => `অর্ডার ${number} নিয়ে আপনার অভিযোগের উত্তর`,
+        body: null,
+      },
     },
     store: {
       order_placed: {
@@ -49,6 +53,10 @@ export const notifications: typeof source = {
       order_cancelled: {
         title: (number) => `অর্ডার ${number} বাতিল`,
         body: () => "এই অর্ডারটি বাতিল করা হয়েছে।",
+      },
+      issue_reported: {
+        title: (number) => `অর্ডার ${number} নিয়ে সমস্যা জানানো হয়েছে`,
+        body: () => "ক্রেতা একটি সমস্যা জানিয়েছেন। MAACH সহায়তা দল বিষয়টি দেখবে এবং আপনাকে ফোন করতে পারে।",
       },
     },
   },
