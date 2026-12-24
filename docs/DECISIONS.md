@@ -911,3 +911,10 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - **Times are on the half hour from six to eight in the evening**; five regular orders a person. What one orders cannot be edited: end it and set up another from the cart, which is the screen that knows how to choose fish.
 - **An address that has been removed pauses it** the first day it comes due, since it can never be placed again as it is.
 - Not built: the shop seeing that an order is a regular one (it is an ordinary order to them), skipping a single day in advance, and anything by the month.
+
+## A receipt for an order (2026-12-24)
+
+- **An order has a receipt**: one page with both parties, each line's weight, rate and amount, and the totals, that prints or saves as a PDF. It is offered from the moment the shop accepts the order; an order that was declined or cancelled has none.
+- **Every amount on it is the order's own.** The page adds nothing up: the line totals, the fish and cutting subtotals, the delivery fee and the total are the figures the API stored when the order was placed. A receipt that recomputed them could one day disagree with the order by a paisa.
+- **It is not a tax invoice and says so.** It shows no GST, no rate and no registration number. Fresh fish, cutting and delivery are taxed differently from one another, and whether the shop or the platform is the supplier decides who would issue an invoice at all. Those are the owner's accountant's to settle; until they are, a document that looked like a tax invoice would be a false one. When they are settled, the tax lines belong on the order (worked out by the API and stored), and this page will show them like any other amount.
+- **Printing is the browser's.** "Print or save as PDF" calls the browser's own print, which on a phone offers saving as a PDF. No PDF is generated on the server. What is round a page on screen (the bars, the cart, the connection notice, the button itself) is left off the paper.
