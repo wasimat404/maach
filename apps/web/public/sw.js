@@ -1,14 +1,59 @@
-// The MAACH service worker. It does one thing: show the notifications the API
-// pushes to this browser, and open the right screen when one is tapped. It
-// caches nothing and answers no requests.
+// The MAACH service worker. It does two things. It shows the notifications
+// the API pushes to this browser and opens the right screen when one is
+// tapped. And when a page is asked for with no connection, it shows a page
+// that says so, kept on the device, in place of the browser's own error.
+//
+// It keeps nothing else. A shop's prices and stock are only worth showing
+// fresh, and an order or an address is somebody's own: neither belongs in a
+// cache that outlives the tab.
 
-self.addEventListener("install", () => {
-  // There is no cache to migrate, so a new version can take over at once.
-  self.skipWaiting();
+// The name carries a version: a change to offline.html needs a new one, and
+// the old cache is dropped when the new worker takes over.
+const OFFLINE_CACHE = "maach-offline-v1";
+const OFFLINE_PAGE = "/offline.html";
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(OFFLINE_CACHE);
+      // "reload" goes past the browser's own cache, so what is kept is what the server has now.
+      await cache.add(new Request(OFFLINE_PAGE, { cache: "reload" }));
+      // Nothing of the last version is in use by a page, so this one can take over at once.
+      await self.skipWaiting();
+    })(),
+  );
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      for (const name of await caches.keys()) {
+        if (name !== OFFLINE_CACHE) {
+          await caches.delete(name);
+        }
+      }
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  // Only a page being opened. Everything else (scripts, pictures, the API)
+  // goes to the network untouched, and fails as it would have.
+  if (event.request.mode !== "navigate") {
+    return;
+  }
+  event.respondWith(
+    (async () => {
+      try {
+        return await fetch(event.request);
+      } catch {
+        // No connection, or none that reached us.
+        const kept = await caches.match(OFFLINE_PAGE);
+        return kept ?? Response.error();
+      }
+    })(),
+  );
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

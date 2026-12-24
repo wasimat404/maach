@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
+import { keyFor, recall, remember } from "@/lib/remembered";
 
 type Review = Schemas["ShopReview"];
 
@@ -18,6 +19,8 @@ type Listing =
   | { status: "loading" }
   | { status: "failed" }
   | { status: "ready"; reviews: Review[]; nextCursor: string | null; loadingMore: boolean };
+
+type Shown = Extract<Listing, { status: "ready" }>;
 
 /**
  * What customers have said of a shop, newest first, at the foot of its page.
@@ -27,25 +30,35 @@ function ShopReviews({ slug, count }: { slug: string; count: number }) {
   const words = useT();
   const t = words.reviews.shop;
   const f = useFormat();
-  const [listing, setListing] = React.useState<Listing>({ status: "loading" });
+  // Reviews seen before are shown at once and asked for behind it. A link to a
+  // photograph lasts fifteen minutes, three times as long as this memory does.
+  const key = keyFor("reviews", { slug });
+  const [listing, setListing] = React.useState<Listing>(() => recall<Shown>(key) ?? { status: "loading" });
 
   const load = React.useCallback(
     async (cursor: string | null, shown: Review[]) => {
-      setListing(cursor ? { status: "ready", reviews: shown, nextCursor: cursor, loadingMore: true } : { status: "loading" });
+      const seen = cursor ? undefined : recall<Shown>(key);
+      setListing(cursor ? { status: "ready", reviews: shown, nextCursor: cursor, loadingMore: true } : (seen ?? { status: "loading" }));
       try {
         const { data } = await api.GET("/v1/vendors/{slug}/reviews", {
           params: { path: { slug }, query: { cursor: cursor ?? undefined } },
         });
-        setListing(
-          data
-            ? { status: "ready", reviews: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false }
-            : { status: "failed" },
-        );
+        if (data) {
+          const next: Shown = { status: "ready", reviews: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false };
+          if (!cursor) {
+            remember(key, next);
+          }
+          setListing(next);
+        } else if (!seen) {
+          setListing({ status: "failed" });
+        }
       } catch {
-        setListing({ status: "failed" });
+        if (!seen) {
+          setListing({ status: "failed" });
+        }
       }
     },
-    [slug],
+    [slug, key],
   );
 
   React.useEffect(() => {

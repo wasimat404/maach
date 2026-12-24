@@ -12,6 +12,7 @@ import { initials } from "@/lib/format";
 import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import type { Place } from "@/lib/place";
+import { keyFor, recall, remember } from "@/lib/remembered";
 import { usePlaceName } from "@/lib/use-place-name";
 
 type Shop = Schemas["Shop"];
@@ -25,9 +26,14 @@ type Listing =
   // kept so that the sentence follows the language if that is changed.
   | { status: "failed"; refusal: { error: ApiError | undefined; response: Response } | null };
 
+/** A list that is on screen. */
+type Shown = Extract<Listing, { status: "ready" }>;
+
 /** The stores that deliver to a place: open ones first, then nearest first. */
 function NearbyStores({ place }: { place: Place }) {
-  const [listing, setListing] = React.useState<Listing>({ status: "loading" });
+  // A list shown before is shown again at once and asked for behind it.
+  const key = keyFor("shops", { lat: place.lat, lng: place.lng });
+  const [listing, setListing] = React.useState<Listing>(() => recall<Shown>(key) ?? { status: "loading" });
   // Only the latest request may write to state; one for a previous place is dropped.
   const latestRequest = React.useRef(0);
   const words = useT();
@@ -38,7 +44,8 @@ function NearbyStores({ place }: { place: Place }) {
   const load = React.useCallback(
     async (cursor: string | null, shown: Shop[]) => {
       const request = ++latestRequest.current;
-      setListing(cursor ? { status: "ready", shops: shown, nextCursor: cursor, loadingMore: true } : { status: "loading" });
+      const seen = cursor ? undefined : recall<Shown>(key);
+      setListing(cursor ? { status: "ready", shops: shown, nextCursor: cursor, loadingMore: true } : (seen ?? { status: "loading" }));
       try {
         const { data, error, response } = await api.GET("/v1/vendors", {
           params: { query: { lat: place.lat, lng: place.lng, cursor: cursor ?? undefined } },
@@ -47,19 +54,24 @@ function NearbyStores({ place }: { place: Place }) {
           return;
         }
         if (data) {
-          setListing({ status: "ready", shops: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false });
+          const next: Shown = { status: "ready", shops: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false };
+          if (!cursor) {
+            remember(key, next);
+          }
+          setListing(next);
         } else if (error?.error.code === "outside_service_area") {
           setListing({ status: "elsewhere" });
-        } else {
+        } else if (!seen) {
           setListing({ status: "failed", refusal: { error, response } });
         }
+        // A refresh that fails leaves the list that was showing.
       } catch {
-        if (request === latestRequest.current) {
+        if (request === latestRequest.current && !seen) {
           setListing({ status: "failed", refusal: null });
         }
       }
     },
-    [place.lat, place.lng],
+    [place.lat, place.lng, key],
   );
 
   React.useEffect(() => {

@@ -798,3 +798,25 @@ The owner asked for customer reviews with photographs, and feedback on the food 
 **Caching**
 
 - The first page of a shop's reviews is cached per shop for thirty seconds and dropped when a review is written or taken down. Later pages are read each time: a cursor is the caller's to invent, and a cache keyed on one would be theirs to fill. The cache holds a photograph's key, not its link, so a cached review never carries a link that has run out.
+
+## What the quick apps do, and what was taken from them (2026-12-24)
+
+The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Licious and the like) feel smooth to be built here. Their own engineering posts and help pages were read for it; where a practice could only be found in a third party's teardown, or was an inference, it was treated as a suggestion and not as evidence. What follows in this file under later headings came out of that. Two things said plainly:
+
+- Several things commonly credited to those apps had no source from the companies themselves: skeleton screens, haptics, carts kept on the device, free-delivery progress bars. They are judged here on their own merits.
+- Much of what those companies describe is about a fleet of riders and thousands of items: live maps, ETA models, stress-based throttling by locality. MAACH's shops deliver their own orders. Those parts are not copied.
+
+## A screen seen before comes back at once (2026-12-24)
+
+- The lists the storefront shows (what is on sale, the shops, a shop's page, its reviews) are remembered in the tab's memory for five minutes, eighty answers at most, least recently used out first (`lib/remembered.ts`). A screen that has an answer shows it immediately and asks the API again behind it; the screen changes if the answer did. Going from the home screen into a shop and back used to be two waits with grey boxes; now neither is.
+- Only a first page is remembered, and only what is the same for everybody. Nothing of the person's own (orders, addresses, the cart's price) goes in, so there is nothing to clear when they sign out, and nothing remembered is trusted for more than showing: the cart is priced and the order placed by the API.
+- If the refresh fails and there is something on screen, it stays, with no error over it. A list a minute old is more use than a message where it was. A screen with nothing to fall back on still says it could not be loaded.
+- No data-fetching library was added for this. It is about seventy lines and the four places that use it.
+
+## On the home screen, and with no connection (2026-12-24)
+
+- MAACH can be put on a phone's home screen: a manifest, icons at the sizes asked for and a maskable one, drawn from the mark the app already uses (the owner's logo, when it comes, replaces them). The account screen offers it while the browser is willing, and never nags: Chrome's own banner is held back, and the card is gone once the offer is used.
+- The service worker, which until now only showed order notifications, also answers a page request that cannot reach the network with a page of our own, kept on the device, that says so in the three languages. It keeps nothing else. Prices and stock are only worth showing fresh, and an order is somebody's own; neither belongs in a cache that outlives the tab.
+- The worker is now registered for every visitor, not only those who switch notifications on.
+- Pictures go out as AVIF or WebP at widths that stop at what a phone's column can show, and are kept by browsers for a month.
+- Not done: adjusting picture quality to the connection, as Swiggy describes. The pictures here are few and already small; it would be effort with nothing to measure it against until there are real users on slow phones.

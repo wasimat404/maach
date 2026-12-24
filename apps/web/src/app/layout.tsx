@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { DM_Sans, Noto_Sans_Bengali, Noto_Sans_Devanagari } from "next/font/google";
 import { headers } from "next/headers";
 
+import { AppKeeper } from "@/components/app-keeper";
 import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
 import { ThemeKeeper } from "@/components/theme-keeper";
@@ -41,6 +42,9 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { default: "MAACH", template: "%s · MAACH" },
     description: (await requestMessages()).pages.description,
+    // For a phone's home screen. app/manifest.ts is linked by Next itself.
+    icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
+    appleWebApp: { capable: true, title: "MAACH", statusBarStyle: "default" },
   };
 }
 
@@ -68,6 +72,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         {/* First in the body, so the theme is chosen before anything is painted. */}
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <LanguageProvider initial={language}>{children}</LanguageProvider>
+        <AppKeeper />
         <PushKeeper />
         <PressFeedback />
         <ThemeKeeper />

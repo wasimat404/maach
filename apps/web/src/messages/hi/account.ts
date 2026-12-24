@@ -12,6 +12,11 @@ export const account: typeof source = {
   },
   signOut: "साइन आउट",
   signingOut: "साइन आउट हो रहा है…",
+  install: {
+    heading: "होम स्क्रीन पर MAACH",
+    line: "ऐप की तरह खुलता है, सीधे आज की मछली पर, ब्राउज़र की पट्टियों के बिना।",
+    action: "होम स्क्रीन पर जोड़ें",
+  },
   language: {
     heading: "भाषा",
     line: "MAACH हिन्दी में दिखाया जा रहा है।",
