@@ -527,6 +527,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vendors/{slug}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What customers have said of a store
+         * @description The store's reviews, newest first, ten at a time, without who wrote
+         *     them or which order each was for. A review an admin has taken down is
+         *     not among them. Each photograph's `url` works for fifteen minutes.
+         */
+        get: operations["listShopReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/search": {
         parameters: {
             query?: never;
@@ -918,12 +940,45 @@ export interface paths {
         /**
          * Review a delivered order
          * @description One review per order, by the customer who placed it, once it has been
-         *     delivered. The store's `rating_avg` and `rating_count` take it into
+         *     delivered: an overall rating, and if they wish a rating each for the
+         *     fish and the delivery, some words, and up to three photographs
+         *     uploaded beforehand through `POST /v1/orders/{id}/review/photos`.
+         *
+         *     Each photograph is decoded and written out again before it is kept, so
+         *     what is stored and shown carries no trace of where or when it was
+         *     taken. The customer's own upload is then deleted.
+         *
+         *     The store's `rating_avg` and `rating_count` take the review into
          *     account at once. A client that has just loaded the store's page, and
          *     lists of stores, may show the old figures for up to half a minute, as
          *     with any change to a store.
          */
         post: operations["reviewMyOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orders/{id}/review/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a URL to upload one photograph for a review
+         * @description For a delivered order of the caller's own that has no review yet.
+         *     Returns a URL that accepts one `PUT` of exactly `size_bytes` bytes with
+         *     `Content-Type: image/jpeg`, for five minutes, and the `key` to name
+         *     the photograph by in the review. The app shrinks a photograph to 1600
+         *     pixels on its longer side before sending it; the API accepts at most
+         *     2048 pixels a side and 1.5 MB. Thirty URLs an hour per account.
+         */
+        post: operations["uploadReviewPhoto"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1186,6 +1241,47 @@ export interface paths {
          *     history. The fish goes back into stock.
          */
         post: operations["adminCancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/reviews/{id}/hide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a review down
+         * @description For abuse, or a photograph of something other than the order. A hidden
+         *     review is not shown to the public and does not count towards the
+         *     store's rating, which is recomputed at once. Its author still sees it
+         *     on their order, with `hidden_at` set. Hiding a hidden review changes
+         *     nothing.
+         */
+        post: operations["adminHideReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/reviews/{id}/unhide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a review back */
+        post: operations["adminUnhideReview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1880,14 +1976,55 @@ export interface components {
             created_at: string;
         };
         NewReview: {
-            /** @description Stars, one to five. */
+            /** @description Stars for the order as a whole, one to five. */
             rating: number;
+            /** @description Optional. What the customer thought of the fish itself. */
+            fish_rating?: number;
+            /** @description Optional. What the customer thought of the delivery. */
+            delivery_rating?: number;
             /** @description Optional words. Leading and trailing spaces are dropped. */
             text?: string;
+            /**
+             * @description Keys from `POST /v1/orders/{id}/review/photos`, each uploaded, in
+             *     the order they are to be shown.
+             */
+            photos?: string[];
         };
+        ReviewPhoto: {
+            /**
+             * Format: uri
+             * @description A link that shows the photograph for fifteen minutes.
+             */
+            url: string;
+            width: number;
+            height: number;
+        };
+        /** @description A review as it appears on its order. */
         Review: {
+            /** Format: uuid */
+            id: string;
             rating: number;
+            fish_rating: number | null;
+            delivery_rating: number | null;
             text: string | null;
+            photos: components["schemas"]["ReviewPhoto"][];
+            /**
+             * Format: date-time
+             * @description When an admin took the review down, if one has.
+             */
+            hidden_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description A review as anyone may read it on a store's page. */
+        ShopReview: {
+            /** Format: uuid */
+            id: string;
+            rating: number;
+            fish_rating: number | null;
+            delivery_rating: number | null;
+            text: string | null;
+            photos: components["schemas"]["ReviewPhoto"][];
             /** Format: date-time */
             created_at: string;
         };
@@ -3165,6 +3302,46 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    listShopReviews: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of reviews. Empty for a store nobody has reviewed. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ShopReview"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description No approved store has this slug. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
     searchItems: {
         parameters: {
             query: {
@@ -3881,7 +4058,72 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /**
+             * @description `validation_failed`. Under `photos`: a key that was not handed out
+             *     for this order or has no upload behind it, an upload that is not a
+             *     JPEG photograph within the limits, more than three, or one named
+             *     twice.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    uploadReviewPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    size_bytes: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the file. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        key: string;
+                        /** Format: uri */
+                        upload_url: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The order cannot be reviewed: it has not been delivered
+             *     (`order_not_delivered`) or it has a review already
+             *     (`already_reviewed`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["RateLimited"];
         };
     };
     followMyOrder: {
@@ -4195,6 +4437,56 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrderMovedOn"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    adminHideReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The review as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminUnhideReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The review as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

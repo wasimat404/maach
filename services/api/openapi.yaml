@@ -899,6 +899,46 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+
+  /v1/vendors/{slug}/reviews:
+    get:
+      tags: [storefront]
+      operationId: listShopReviews
+      summary: What customers have said of a store
+      description: |
+        The store's reviews, newest first, ten at a time, without who wrote
+        them or which order each was for. A review an admin has taken down is
+        not among them. Each photograph's `url` works for fifteen minutes.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of reviews. Empty for a store nobody has reviewed.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=30" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ShopReview" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404":
+          description: No approved store has this slug.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/search:
     get:
       tags: [storefront]
@@ -1511,7 +1551,15 @@ paths:
       summary: Review a delivered order
       description: |
         One review per order, by the customer who placed it, once it has been
-        delivered. The store's `rating_avg` and `rating_count` take it into
+        delivered: an overall rating, and if they wish a rating each for the
+        fish and the delivery, some words, and up to three photographs
+        uploaded beforehand through `POST /v1/orders/{id}/review/photos`.
+
+        Each photograph is decoded and written out again before it is kept, so
+        what is stored and shown carries no trace of where or when it was
+        taken. The customer's own upload is then deleted.
+
+        The store's `rating_avg` and `rating_count` take the review into
         account at once. A client that has just loaded the store's page, and
         lists of stores, may show the old figures for up to half a minute, as
         with any change to a store.
@@ -1539,7 +1587,64 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            `validation_failed`. Under `photos`: a key that was not handed out
+            for this order or has no upload behind it, an upload that is not a
+            JPEG photograph within the limits, more than three, or one named
+            twice.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/orders/{id}/review/photos:
+    post:
+      tags: [orders]
+      operationId: uploadReviewPhoto
+      summary: Get a URL to upload one photograph for a review
+      description: |
+        For a delivered order of the caller's own that has no review yet.
+        Returns a URL that accepts one `PUT` of exactly `size_bytes` bytes with
+        `Content-Type: image/jpeg`, for five minutes, and the `key` to name
+        the photograph by in the review. The app shrinks a photograph to 1600
+        pixels on its longer side before sending it; the API accepts at most
+        2048 pixels a side and 1.5 MB. Thirty URLs an hour per account.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size_bytes]
+              properties:
+                size_bytes: { type: integer, minimum: 1, maximum: 1500000 }
+      responses:
+        "201":
+          description: Where to send the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, upload_url, expires_at]
+                properties:
+                  key: { type: string }
+                  upload_url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            The order cannot be reviewed: it has not been delivered
+            (`order_not_delivered`) or it has a review already
+            (`already_reviewed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/orders/{id}/events:
     get:
@@ -1795,6 +1900,52 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/admin/reviews/{id}/hide:
+    post:
+      tags: [admin]
+      operationId: adminHideReview
+      summary: Take a review down
+      description: |
+        For abuse, or a photograph of something other than the order. A hidden
+        review is not shown to the public and does not count towards the
+        store's rating, which is recomputed at once. Its author still sees it
+        on their order, with `hidden_at` set. Hiding a hidden review changes
+        nothing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The review as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Review" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/admin/reviews/{id}/unhide:
+    post:
+      tags: [admin]
+      operationId: adminUnhideReview
+      summary: Put a review back
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The review as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Review" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
 security:
   - bearerAuth: []
@@ -3084,18 +3235,72 @@ components:
           type: integer
           minimum: 1
           maximum: 5
-          description: Stars, one to five.
+          description: Stars for the order as a whole, one to five.
+        fish_rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Optional. What the customer thought of the fish itself.
+        delivery_rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Optional. What the customer thought of the delivery.
         text:
           type: string
           maxLength: 1000
           description: Optional words. Leading and trailing spaces are dropped.
+        photos:
+          type: array
+          maxItems: 3
+          description: |
+            Keys from `POST /v1/orders/{id}/review/photos`, each uploaded, in
+            the order they are to be shown.
+          items: { type: string, minLength: 1, maxLength: 200 }
+
+    ReviewPhoto:
+      type: object
+      required: [url, width, height]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: A link that shows the photograph for fifteen minutes.
+        width: { type: integer }
+        height: { type: integer }
 
     Review:
       type: object
-      required: [rating, text, created_at]
+      description: A review as it appears on its order.
+      required: [id, rating, fish_rating, delivery_rating, text, photos, hidden_at, created_at]
       properties:
+        id: { type: string, format: uuid }
         rating: { type: integer, minimum: 1, maximum: 5 }
+        fish_rating: { type: [integer, "null"], minimum: 1, maximum: 5 }
+        delivery_rating: { type: [integer, "null"], minimum: 1, maximum: 5 }
         text: { type: [string, "null"], maxLength: 1000 }
+        photos:
+          type: array
+          items: { $ref: "#/components/schemas/ReviewPhoto" }
+        hidden_at:
+          type: [string, "null"]
+          format: date-time
+          description: When an admin took the review down, if one has.
+        created_at: { type: string, format: date-time }
+
+    ShopReview:
+      type: object
+      description: A review as anyone may read it on a store's page.
+      required: [id, rating, fish_rating, delivery_rating, text, photos, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        fish_rating: { type: [integer, "null"], minimum: 1, maximum: 5 }
+        delivery_rating: { type: [integer, "null"], minimum: 1, maximum: 5 }
+        text: { type: [string, "null"], maxLength: 1000 }
+        photos:
+          type: array
+          items: { $ref: "#/components/schemas/ReviewPhoto" }
         created_at: { type: string, format: date-time }
 
     Order:
