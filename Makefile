@@ -122,9 +122,13 @@ migrate-status: ## Show applied and pending migrations
 .PHONY: test
 test: test-api ## Run every test suite
 
+# The API's own package gives every test a database of its own and runs for
+# several minutes under the race detector. Go stops a package at ten minutes
+# unless told otherwise, which a slow or busy machine can reach; twenty is the
+# limit here and in CI, so that a timeout means something is stuck.
 .PHONY: test-api
 test-api: ## Go tests against the real Postgres and Redis (run `make up` first)
-	cd $(API_DIR) && go test -race -count=1 ./...
+	cd $(API_DIR) && go test -race -count=1 -timeout 20m ./...
 
 .PHONY: test-api-short
 test-api-short: ## Go unit tests only, no services needed
