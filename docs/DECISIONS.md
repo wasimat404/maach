@@ -692,3 +692,32 @@ The owner asked for a wish list and favourites. The handoff has neither.
 - Signed out, the heart leads to sign-in and back to the same screen. A list kept in the browser until sign-in was considered and left out: it would have to be merged on sign-in, and a shared phone would hand one person's list to the next.
 - The heart changes at once and is put back, with a sentence, if the API refuses or cannot be reached. The lists are dropped from the browser when the session ends, like the cart.
 - The API's CORS policy now allows `PUT`. These are its first `PUT` routes, and every handler test passed while a browser was refused at the preflight; it showed up in the browser walkthrough. `TestTheWebAppMayCallEveryRoute` now asks the preflight for every route the router serves, so a method the policy leaves out fails in CI.
+
+## Deals, fresh today, new in the market (2026-12-24)
+
+The owner asked for a deals and offers section, "fresh today" and "new in the market". The handoff has none of them.
+
+**What each one is**
+
+- A deal is a lower price per kilogram on one listing until a time the store names. It is the store's own markdown on its own fish; there are no coupons, no platform-funded discounts and no codes, which would each need a ledger of who pays for what.
+- A deal may run at most seven days from when it is set. A price that is lower for a month is the price. The usual price is shown struck through beside the deal's, so it has to be a price the store really charges; a week is short enough that it mostly will be. Nothing stops a store raising its price and then "marking it down". An admin view of price history would, and is not built.
+- The table refuses a deal that is not below the listing's price, whichever of the two is being changed (`vendor_items_deal_is_below_price`). A deal whose time has passed is not applied, and is cleared by the listing's next edit, so that it cannot stand in the way of a later price cut. No job runs at the moment a deal ends.
+- "Fresh today" means the store added to the listing's stock today, by the calendar in India, and still has some. It is read from `vendor_items.stocked_at`, which moves only when a store raises the stock: not when stock returns from a cancelled order, and not on any other edit. It is the store's word that fish came in, as the stock figure itself is.
+- "New" is a listing's first seven days (`created_at`). A store that removes a fish and lists it again gets the label again; for a fish back in season that is right, and it is not worth more than a label.
+
+**Where the time is applied**
+
+- An order is charged the deal's price while the deal runs and the listing's own from the instant it ends, by the API's clock, in the one function every price is read through (`inventory.PayPerKgPaise`). `order_items` keeps the price charged, as before, and nothing else: an order does not record that it was a deal.
+- A customer whose cart was priced during a deal and who orders after it gets `price_changed`, through `expected_total_paise` from the security review. They are shown the new total and may agree to it.
+- The storefront's cache holds only what is true until the store changes something, so that one entry serves everybody nearby. A deal's end and both labels are ages, so they are settled per request on the way out (`storefront.Item.At`). The cached shape changed, so the cache key prefix went from `sf2:` to `sf3:`.
+- A response may sit in a browser for half a minute, so the web app checks a deal's end again before showing it. What is charged never depends on that.
+- Price filters and price sorting go by what a kilogram costs today. So does "Best price" on Explore.
+
+**In the app**
+
+- A tile or a row carries one small label. Money off comes first, then fresh today, then new, then the store's own tag; on a row "Best price" sits between the first two. The store's page has room for all of them, and says when the deal ends.
+- The percentage is rounded down, and a deal of under one percent has no label, only the two prices.
+- Home has three more rails: Today's deals (every shop's, deepest first), Just in today and New in the market (one per fish). A rail with nothing in it is not shown.
+- Explore has three switches, On offer, Fresh today and New, any number on at once, and two more orders, biggest saving and newest. They live in the address bar like the rest (`deals=1`, `fresh=1`, `new=1`).
+- Stores set a deal through the API (`deal` on a listing). The store-side screens are not built yet; when they are, this needs a control there.
+- `seed-demo` gives the demo stores the day's deals and arrivals each day it is run, so a local demo has something in these rails.
