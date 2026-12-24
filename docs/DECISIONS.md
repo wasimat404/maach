@@ -678,3 +678,17 @@ How it was done: three separate readings of the code (sign-in and the HTTP layer
 - Bucket policy, encryption and lifecycle rules, and the edge that will add the proxy hop, do not exist in this repository yet. They are part of M6 and need their own review then.
 - CI's service images are tags, not digests.
 
+
+## Wish list and favourite shops (2026-12-24)
+
+The owner asked for a wish list and favourites. The handoff has neither.
+
+- A customer saves fish, not listings: "ilish", whoever has it today. A listing comes and goes with a shop's morning; the fish someone is waiting for does not. The Saved screen answers who has each one near them today and from what price, out of the one list of what is on sale near the place they chose.
+- Shops are saved separately, as favourites. The two lists come back in one response (`GET /v1/me/saved`), since every screen with a heart on it needs both.
+- Saving is `PUT` and unsaving is `DELETE` on the thing's own address (`/v1/me/saved/fish/{id}`, `/v1/me/saved/shops/{id}`), both answering 204 whether or not anything changed. A heart tapped on a bad connection is sent twice; the second must not be an error.
+- 100 of each per account (`saved_limit_reached`). The lists are returned whole, with no pages, so they need an end. The count is taken under a lock on the user's row, or two phones could pass 100 together. Saving something already saved succeeds on a full list.
+- Only a fish the catalogue still offers and an approved shop can be saved; anything else is a 404, the same answer as a shop that does not exist, so the endpoint cannot be used to ask which stores are awaiting review.
+- A fish that is later retired, or a shop that is later suspended, stays on the list in the database and is left out of the answer; if it comes back, so does the heart.
+- Signed out, the heart leads to sign-in and back to the same screen. A list kept in the browser until sign-in was considered and left out: it would have to be merged on sign-in, and a shared phone would hand one person's list to the next.
+- The heart changes at once and is put back, with a sentence, if the API refuses or cannot be reached. The lists are dropped from the browser when the session ends, like the cart.
+- The API's CORS policy now allows `PUT`. These are its first `PUT` routes, and every handler test passed while a browser was refused at the preflight; it showed up in the browser walkthrough. `TestTheWebAppMayCallEveryRoute` now asks the preflight for every route the router serves, so a method the policy leaves out fails in CI.
