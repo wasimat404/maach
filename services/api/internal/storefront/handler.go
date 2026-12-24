@@ -166,6 +166,28 @@ func (h *Handler) Shop(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, ShopPageResponse{Shop: detail, Items: items, NextCursor: next})
 }
 
+// Reviews handles GET /v1/vendors/{slug}/reviews: what customers have said of
+// a store, newest first, ten at a time.
+func (h *Handler) Reviews(w http.ResponseWriter, r *http.Request) {
+	_, after, err := httpx.PageParams(r)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_page", "cursor must come from next_cursor")
+		return
+	}
+	reviews, next, err := h.svc.Reviews(r.Context(), chi.URLParam(r, "slug"), after, h.now())
+	if errors.Is(err, ErrShopNotFound) {
+		httpx.WriteError(w, r, http.StatusNotFound, "not_found", "no such store")
+		return
+	}
+	if err != nil {
+		httpx.WriteInternal(w, r, h.log, "list reviews", err)
+		return
+	}
+	// A link to a photograph works for far longer than this.
+	w.Header().Set("Cache-Control", cacheControl)
+	httpx.WriteJSON(w, http.StatusOK, httpx.Page[Review]{Items: reviews, NextCursor: next})
+}
+
 // Search handles GET /v1/search?lat=&lng=[&q=][&category=]: what is on sale
 // at stores that deliver to the point. With q it is a search for a fish;
 // without, it is everything, for browsing. Either can be kept to one category.

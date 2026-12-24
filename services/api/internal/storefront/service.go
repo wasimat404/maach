@@ -60,15 +60,17 @@ type Service struct {
 	cache   *redis.Cache
 	// meanings remembers which fish recent searches turned out to mean.
 	meanings *meanings
-	log      *zap.Logger
+	// photos makes the links to the photographs of reviews.
+	photos PhotoLinker
+	log    *zap.Logger
 }
 
 // NewService returns the storefront service. browse is the read-only pool, and
 // cat must be a catalogue service on that same pool.
-func NewService(browse *pgxpool.Pool, cat *catalog.Service, cache *redis.Cache, log *zap.Logger) *Service {
+func NewService(browse *pgxpool.Pool, cat *catalog.Service, cache *redis.Cache, photos PhotoLinker, log *zap.Logger) *Service {
 	return &Service{
 		queries: dbgen.New(browse), catalog: cat, cache: cache,
-		meanings: newMeanings(rememberedQueries, cacheTTL, time.Now), log: log,
+		meanings: newMeanings(rememberedQueries, cacheTTL, time.Now), photos: photos, log: log,
 	}
 }
 
@@ -210,15 +212,18 @@ func (s *Service) Shop(ctx context.Context, slug string, now time.Time) (Shop, [
 
 func shopKey(slug string) string { return keyPrefix + "shop:" + slug }
 
-// Forget drops a store's cached page, so that a change its owner or an admin
-// just made is visible on the next request instead of in half a minute. The
-// nearby list and search are keyed by place, not by store, and catch up when
-// their entries expire.
+// Forget drops a store's cached page and its first page of reviews, so that a
+// change its owner or an admin just made, or a review just written, is
+// visible on the next request instead of in half a minute. The nearby list
+// and search are keyed by place, not by store, and catch up when their
+// entries expire.
 //
-// A failure is logged and otherwise ignored: the entry expires by itself.
+// A failure is logged and otherwise ignored: the entries expire by themselves.
 func (s *Service) Forget(ctx context.Context, slug string) {
-	if err := s.cache.Delete(ctx, shopKey(slug)); err != nil {
-		s.log.Warn("could not drop a store's cached page", zap.String("slug", slug), zap.Error(err))
+	for _, key := range []string{shopKey(slug), reviewsKey(slug)} {
+		if err := s.cache.Delete(ctx, key); err != nil {
+			s.log.Warn("could not drop a store's cached page", zap.String("slug", slug), zap.Error(err))
+		}
 	}
 }
 

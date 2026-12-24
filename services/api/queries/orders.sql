@@ -225,18 +225,54 @@ SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone A
 SELECT 1 FROM vendors WHERE id = @id FOR NO KEY UPDATE;
 
 -- name: CreateReview :one
-INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
-VALUES (@order_id, @customer_id, @vendor_id, @rating, @text)
+-- The id is chosen by the caller, because a review's photographs are written
+-- to the bucket under it before the row exists.
+INSERT INTO reviews (id, order_id, customer_id, vendor_id, rating, fish_rating, delivery_rating, text)
+VALUES (@id, @order_id, @customer_id, @vendor_id, @rating, @fish_rating, @delivery_rating, @text)
 RETURNING *;
+
+-- name: AddReviewPhoto :exec
+INSERT INTO review_photos (review_id, position, key, width, height)
+VALUES (@review_id, @position, @key, @width, @height);
+
+-- name: ListPhotosForReviews :many
+SELECT * FROM review_photos
+ WHERE review_id = ANY (@review_ids::uuid[])
+ ORDER BY review_id, position;
+
+-- name: GetReviewByOrder :one
+SELECT * FROM reviews WHERE order_id = @order_id;
 
 -- name: RefreshVendorRating :exec
 -- The store's rating is the mean of its reviews, to two places as the column
--- holds it. Recomputed from the reviews themselves, so it cannot drift.
+-- holds it. Recomputed from the reviews themselves, so it cannot drift. A
+-- review an admin has taken down is not one of them.
 UPDATE vendors v
    SET rating_avg = r.average, rating_count = r.reviews
   FROM (SELECT round(avg(rating), 2) AS average, count(*)::integer AS reviews
-          FROM reviews WHERE vendor_id = @vendor_id) r
+          FROM reviews WHERE vendor_id = @vendor_id AND hidden_at IS NULL) r
  WHERE v.id = @vendor_id;
+
+-- name: ListPublicReviews :many
+-- A store's reviews as anyone may read them, newest first, keyset-paginated on
+-- (created_at, id). Walks reviews_public_idx.
+SELECT *
+  FROM reviews
+ WHERE vendor_id = @vendor_id
+   AND hidden_at IS NULL
+   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY created_at DESC, id DESC
+ LIMIT @page_limit;
+
+-- name: LockReview :one
+-- For an admin taking a review down or putting it back.
+SELECT * FROM reviews WHERE id = @id FOR UPDATE;
+
+-- name: SetReviewHidden :exec
+UPDATE reviews
+   SET hidden_at = CASE WHEN @hidden::boolean THEN coalesce(hidden_at, @at::timestamptz) END
+ WHERE id = @id;
 
 -- name: ListReviewsForOrders :many
 SELECT * FROM reviews WHERE order_id = ANY (@order_ids::uuid[]);

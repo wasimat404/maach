@@ -134,14 +134,28 @@ type PushSubscription struct {
 }
 
 type Review struct {
-	ID         uuid.UUID
-	OrderID    uuid.UUID
-	CustomerID uuid.UUID
-	VendorID   uuid.UUID
-	Rating     int16
-	Text       *string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID             uuid.UUID
+	OrderID        uuid.UUID
+	CustomerID     uuid.UUID
+	VendorID       uuid.UUID
+	Rating         int16
+	Text           *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	FishRating     *int16
+	DeliveryRating *int16
+	HiddenAt       *time.Time
+}
+
+type ReviewPhoto struct {
+	ID        uuid.UUID
+	ReviewID  uuid.UUID
+	Position  int16
+	Key       string
+	Width     int32
+	Height    int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type SavedFish struct {

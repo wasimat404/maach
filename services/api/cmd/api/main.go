@@ -142,11 +142,16 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err != nil {
 		return err
 	}
+	media, err := storage.Open(ctx, storage.Options{Region: cfg.AWSRegion, Bucket: cfg.MediaBucket, Endpoint: cfg.S3Endpoint})
+	if err != nil {
+		return err
+	}
 	limiter := redis.NewLimiter(rdb, "")
 	documents := vendors.NewDocuments(pool, kyc, limiter, log)
+	photos := orders.NewPhotos(media, limiter, log)
 	catalogSvc := catalog.NewService(pool)
 	browseCatalog := catalog.NewService(browse)
-	storefrontSvc := storefront.NewService(browse, browseCatalog, redis.NewCache(rdb, "", log), log)
+	storefrontSvc := storefront.NewService(browse, browseCatalog, redis.NewCache(rdb, "", log), photos, log)
 
 	// The hub stops when ctx does, which ends the live order streams and lets
 	// the server shut down without waiting on them.
@@ -161,7 +166,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		notified = push.NewQueue(rdb, push.QueueName, log).Notified
 		pushHandler = push.NewHandler(push.NewSubscriptions(pool, *pushKeys, nil), log)
 	}
-	ordersSvc := newOrders(pool, hub, storefrontSvc, notified, log, time.Now)
+	ordersSvc := newOrders(pool, hub, storefrontSvc, notified, photos, log, time.Now)
 
 	tokens := auth.NewTokens(auth.DeriveKey(cfg.AuthSecret, "access-token"), auth.AccessTTL)
 	authSvc := auth.NewService(
