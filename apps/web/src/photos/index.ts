@@ -1,15 +1,31 @@
 import type { StaticImageData } from "next/image";
 import type { Schemas } from "@maach/api-client";
 
+import bhetki from "./bhetki.jpg";
+import chingriShutki from "./chingri-shutki.jpg";
 import crab from "./crab.jpg";
 import dried from "./dried.jpg";
 import fisherman from "./fisherman.jpg";
 import freshwater from "./freshwater.jpg";
+import goldaChingri from "./golda-chingri.jpg";
 import ilishBasket from "./ilish-basket.jpg";
 import ilishOnIce from "./ilish-on-ice.jpg";
+import koi from "./koi.jpg";
+import lote from "./lote.jpg";
+import mackerel from "./mackerel.jpg";
+import magur from "./magur.jpg";
+import pangas from "./pangas.jpg";
+import pomfret from "./pomfret.jpg";
 import prawn from "./prawn.jpg";
 import prawnsOnLeaf from "./prawns-on-leaf.jpg";
+import rohu from "./rohu.jpg";
 import sea from "./sea.jpg";
+import seaCrab from "./sea-crab.jpg";
+import shol from "./shol.jpg";
+import surmai from "./surmai.jpg";
+import tigerPrawn from "./tiger-prawn.jpg";
+import tilapia from "./tilapia.jpg";
+import tuna from "./tuna.jpg";
 
 type Fish = Schemas["Fish"];
 
@@ -57,11 +73,46 @@ const KINDS: readonly { value: Kind; photo: Photo }[] = [
  * someone who cannot see it, is in the dictionary under the same name
  * (`catalogue.pictures`).
  */
-type Pictured = "ilish";
+type Pictured =
+  | "ilish"
+  | "rohu"
+  | "koi"
+  | "magur"
+  | "shol"
+  | "pangas"
+  | "tilapia"
+  | "bhetki"
+  | "pomfret"
+  | "mackerel"
+  | "surmai"
+  | "tuna"
+  | "lote"
+  | "golda-chingri"
+  | "tiger-prawn"
+  | "sea-crab"
+  | "chingri-shutki";
 
-// The catalogue has no pictures yet, so this is a short list.
+// A fish is here only when the photograph is of that fish and nobody else's
+// to object to: see SOURCES.md for where each came from and why a picture of
+// a near relation is not good enough. The rest are shown by their kind.
 const BY_SLUG: Record<Pictured, Photo> = {
   ilish: { image: ilishOnIce },
+  rohu: { image: rohu },
+  koi: { image: koi },
+  magur: { image: magur },
+  shol: { image: shol },
+  pangas: { image: pangas },
+  tilapia: { image: tilapia },
+  bhetki: { image: bhetki },
+  pomfret: { image: pomfret },
+  mackerel: { image: mackerel },
+  surmai: { image: surmai },
+  tuna: { image: tuna },
+  lote: { image: lote },
+  "golda-chingri": { image: goldaChingri },
+  "tiger-prawn": { image: tigerPrawn },
+  "sea-crab": { image: seaCrab },
+  "chingri-shutki": { image: chingriShutki },
 };
 
 /**
