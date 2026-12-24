@@ -837,3 +837,13 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - Each is declared with the range of characters it covers, so a browser fetches a file only when a page has a character from it: an English page fetches DM Sans alone, a Bengali page one more, a Hindi page one more.
 - Bengali and Hindi share the sentence-ending danda, and both fonts have it. The font list is ordered per language so that a Hindi page draws it from the Devanagari font it already has.
 - No font package was added as a dependency; four files that change once in years are not worth a place in the lockfile.
+
+## Ordering on a bad connection (2026-12-24)
+
+- **An order that gets no answer is sent again by the app**, twice at most, a moment apart, under the same idempotency key, so however many arrive one order is made. Only if all three get no answer is the person told, and told the thing they are wondering: "We could not tell whether your order went through. Press the button again: it will not be placed twice." The key was already reused on a second press; what is new is not making the person press, and not answering a lost connection with a sentence about their connection.
+- Only a request that got no answer at all is sent again. A refusal from the API is an answer and is shown.
+- **An order page whose live stream cannot get through still moves.** After two failures in a row the order is also asked for in the ordinary way each time round, and its steps applied, until the stream works again. Some networks hold back a response that never ends; on those the page used to sit still.
+- **Reconnecting is spread out.** The wait before trying the stream again doubles with each failure up to fifteen seconds, and within that has an element of chance (`lib/backoff.ts`). When the API restarts, every open order page loses its stream at once; without the chance they would all come back in the same instant, and again a second later.
+- The wait ends early when the phone comes back online or the tab is brought to the front, which is when someone is looking again.
+- **The rule for cancelling is said.** While an order can be cancelled the page says until when (the shop starting to prepare the fish) and that nothing is owed. Once it cannot, the page says so and says to call the shop, instead of the button simply not being there.
+- Taken from the research with a correction: Swiggy's own documentation says its checkout is not idempotent and tells callers to look at the order list before retrying after an error. Ours has been idempotent since M4, so the retry is safe to do without asking.
