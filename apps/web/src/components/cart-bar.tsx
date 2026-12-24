@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { ShoppingBag } from "lucide-react";
 
 import { hasTabBar } from "@/components/tab-bar";
+import { useT } from "@/lib/i18n/provider";
 import { useCart } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +13,7 @@ import { cn } from "@/lib/utils";
 function CartBar() {
   const cart = useCart();
   const pathname = usePathname();
+  const t = useT().chrome.cartBar;
   // The cart screen is where the bar leads; it does not need it.
   if (!cart || pathname === "/cart") {
     return null;
@@ -43,11 +45,9 @@ function CartBar() {
             >
               <ShoppingBag className="size-5" aria-hidden="true" />
             </span>
-            <span className="truncate">
-              {count} {count === 1 ? "item" : "items"} from {cart.store.name}
-            </span>
+            <span className="truncate">{t.summary(count, cart.store.name)}</span>
           </span>
-          <span className="shrink-0 font-heading">View cart</span>
+          <span className="shrink-0 font-heading">{t.view}</span>
         </Link>
       </div>
     </>

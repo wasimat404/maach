@@ -4,25 +4,27 @@ import * as React from "react";
 import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
+import { useT } from "@/lib/i18n/provider";
 import { getServerTheme, getTheme, setTheme, subscribeToTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-const CHOICES: readonly { value: Theme; label: string; icon: LucideIcon }[] = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+const CHOICES: readonly { value: Theme; icon: LucideIcon }[] = [
+  { value: "system", icon: Monitor },
+  { value: "light", icon: Sun },
+  { value: "dark", icon: Moon },
 ];
 
 /** Light, dark, or the same as the device. */
 function ThemeSetting() {
   const theme = React.useSyncExternalStore(subscribeToTheme, getTheme, getServerTheme);
+  const t = useT().account.theme;
   return (
     <Card elevation="raised" className="mt-card-gap">
       <h2 id="theme-heading" className="font-heading text-text">
-        Appearance
+        {t.heading}
       </h2>
       <p className="mt-1 text-sm text-text-secondary">
-        {theme === "system" ? "Following this device’s light or dark setting." : `Always ${theme}.`}
+        {theme === "system" ? t.following : t.always[theme]}
       </p>
       <div
         role="radiogroup"
@@ -47,7 +49,7 @@ function ThemeSetting() {
               )}
             >
               <choice.icon className="size-4" aria-hidden="true" />
-              {choice.label}
+              {t.choices[choice.value]}
             </button>
           );
         })}

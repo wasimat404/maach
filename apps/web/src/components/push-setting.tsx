@@ -5,14 +5,8 @@ import { BellRing } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useT } from "@/lib/i18n/provider";
 import { disablePush, enablePush, pushState, type PushState } from "@/lib/push";
-
-const EXPLANATION: Record<Exclude<PushState, "unavailable">, string> = {
-  on: "This device shows a notification at each step of your orders, even when MAACH is closed.",
-  off: "Get a notification on this device at each step of your orders, even when MAACH is closed.",
-  blocked: "Notifications are blocked for MAACH in this browser. Allow them in the browser's site settings, then come back here.",
-  unsupported: "This browser cannot show notifications from websites.",
-};
 
 /**
  * Switches order notifications on or off for this browser. It shows nothing
@@ -23,6 +17,7 @@ function PushSetting() {
   const [state, setState] = React.useState<PushState | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
+  const t = useT().account.push;
 
   React.useEffect(() => {
     let cancelled = false;
@@ -67,16 +62,16 @@ function PushSetting() {
           <BellRing className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="font-heading text-text">Order alerts on this device</h2>
-          <p className="mt-1 text-sm text-text-secondary">{EXPLANATION[state]}</p>
+          <h2 className="font-heading text-text">{t.heading}</h2>
+          <p className="mt-1 text-sm text-text-secondary">{t.explanation[state]}</p>
           {failed ? (
             <p role="alert" className="mt-2 text-sm text-danger">
-              Could not change this just now. Try again.
+              {t.failed}
             </p>
           ) : null}
           {state === "on" || state === "off" ? (
             <Button variant="secondary" size="sm" className="mt-3" disabled={busy} onClick={() => void change()}>
-              {state === "on" ? "Turn off" : "Turn on"}
+              {state === "on" ? t.turnOff : t.turnOn}
             </Button>
           ) : null}
         </div>
