@@ -8,7 +8,7 @@
  * colour exists outside packages/design-tokens/tokens.json.
  */
 @theme inline {
-  --font-sans: var(--font-dm-sans), "DM Sans", var(--font-bengali), var(--font-devanagari), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-dm-sans), var(--font-dm-sans-ext), "DM Sans", var(--font-bengali), var(--font-devanagari), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --color-background: var(--color-bg);
   --color-foreground: var(--color-text);
@@ -54,6 +54,16 @@
     font-family: var(--font-sans);
     font-weight: var(--font-weight-body);
     -webkit-font-smoothing: antialiased;
+  }
+
+  /*
+   * Bengali and Hindi end a sentence with the same mark, the danda, and both
+   * fonts have it. The font that comes first in the list draws it, and is
+   * fetched to do so. On a Hindi page that should be the Devanagari font,
+   * which the page needs anyway, and not the Bengali one, which it does not.
+   */
+  html[lang="hi"] body {
+    font-family: var(--font-dm-sans), var(--font-dm-sans-ext), "DM Sans", var(--font-devanagari), var(--font-bengali), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   }
 
   h1,
