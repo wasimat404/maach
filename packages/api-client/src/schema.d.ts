@@ -1391,6 +1391,19 @@ export interface components {
          * @enum {string}
          */
         ItemStatus: "in_stock" | "out_of_stock" | "sold_out" | "hidden";
+        /**
+         * @description A lower price per kilogram that a store offers on a listing until a
+         *     time it names. While it runs, it is what a customer is charged.
+         */
+        Deal: {
+            /** @description Must be below the listing's own `price_per_kg_paise`. */
+            price_per_kg_paise: number;
+            /**
+             * Format: date-time
+             * @description When set, this must be in the future and at most seven days away.
+             */
+            ends_at: string;
+        };
         ItemCut: {
             code: components["schemas"]["CutCode"];
             /**
@@ -1407,7 +1420,17 @@ export interface components {
             /** @description The store's own name for the fish, shown in place of the catalogue name. */
             names_override: components["schemas"]["Names"] | null;
             price_per_kg_paise: number;
+            /**
+             * @description The deal as the store set it. One whose `ends_at` has passed is no
+             *     longer applied, and is cleared the next time the listing is edited.
+             */
+            deal: components["schemas"]["Deal"] | null;
             stock_grams: number;
+            /**
+             * Format: date-time
+             * @description When the store last added to the stock. Null if it has not since this began to be recorded.
+             */
+            stocked_at: string | null;
             status: components["schemas"]["ItemStatus"];
             /** @description The smallest quantity that can be ordered. */
             min_order_grams: number;
@@ -1443,6 +1466,8 @@ export interface components {
             status?: "in_stock" | "out_of_stock" | "hidden";
             /** @description Each cut at most once. */
             cuts: components["schemas"]["ItemCut"][];
+            /** @description A listing can start out on a deal. */
+            deal?: components["schemas"]["Deal"];
         };
         ItemPatch: {
             sku?: string | null;
@@ -1456,6 +1481,12 @@ export interface components {
             /** @enum {string} */
             status?: "in_stock" | "out_of_stock" | "hidden";
             cuts?: components["schemas"]["ItemCut"][];
+            /**
+             * @description Puts the listing on this deal, replacing any it is on; `null` ends
+             *     the deal. Left out, the deal is not touched. While a deal runs,
+             *     `price_per_kg_paise` cannot be lowered to it or below.
+             */
+            deal?: components["schemas"]["Deal"] | null;
         };
         /** @description One weekday of opening hours, in India Standard Time. */
         StoreHours: {
@@ -1595,7 +1626,29 @@ export interface components {
             fish: components["schemas"]["Fish"];
             /** @description What the store calls the item; the catalogue's names unless the store set its own. */
             names: components["schemas"]["Names"];
+            /** @description The store's usual price. While `deal` is not null the customer pays the deal's price instead. */
             price_per_kg_paise: number;
+            /**
+             * @description The deal running on this item when the response was made, or null.
+             *     A response may be reused for half a minute, so a client showing a
+             *     deal should stop once `ends_at` has passed. What is charged is
+             *     decided when the cart is priced and the order placed, not here.
+             */
+            deal: components["schemas"]["Deal"] | null;
+            /**
+             * Format: date-time
+             * @description When the store last added stock; null if that is not known.
+             */
+            stocked_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the store first listed this fish.
+             */
+            listed_at: string;
+            /** @description The store added stock today, by the calendar in India, and has some left. */
+            fresh_today: boolean;
+            /** @description The store first listed this within the last seven days. */
+            new: boolean;
             /** @description False for an item the store lists but cannot sell right now. */
             available: boolean;
             /** @description The most that can be ordered. Zero when not available. */
@@ -3124,21 +3177,30 @@ export interface operations {
                 habitat?: components["schemas"]["FishHabitat"];
                 /** @description Only items the store will prepare in this cut. */
                 cut?: components["schemas"]["CutCode"];
-                /** @description Only items at this price per kilogram or more. */
+                /** @description Only items that cost this much per kilogram or more today, a deal counted. */
                 min_price_paise?: number;
-                /** @description Only items at this price per kilogram or less. Zero is no maximum. */
+                /** @description Only items that cost this much per kilogram or less today, a deal counted. Zero is no maximum. */
                 max_price_paise?: number;
                 /** @description Only items from stores rated at least this. A store nobody has reviewed is left out. */
                 min_rating?: number;
+                /** @description With `true`, only items on a deal that is running now. */
+                on_deal?: boolean;
+                /** @description With `true`, only items whose store added stock today, by the calendar in India. */
+                fresh_today?: boolean;
+                /** @description With `true`, only items their store first listed within the last seven days. */
+                new?: boolean;
                 /**
                  * @description How the results are ordered. `relevance`, the default, is the order
-                 *     described above. `price_asc` and `price_desc` are by price per
-                 *     kilogram. `rating` puts the best-rated stores' fish first and
-                 *     stores without reviews last. `distance` is nearest store first.
-                 *     Ties fall back to the default order. A `cursor` is only good for
-                 *     the `sort` it was handed out with.
+                 *     described above. `price_asc` and `price_desc` are by what a
+                 *     kilogram costs today, a deal counted. `rating` puts the best-rated
+                 *     stores' fish first and stores without reviews last. `distance` is
+                 *     nearest store first. `discount` is the deepest deal first, by how
+                 *     far below the usual price it is, with what is on no deal after.
+                 *     `newest` is the most recently listed first. Ties fall back to the
+                 *     default order. A `cursor` is only good for the `sort` it was
+                 *     handed out with.
                  */
-                sort?: "relevance" | "price_asc" | "price_desc" | "rating" | "distance";
+                sort?: "relevance" | "price_asc" | "price_desc" | "rating" | "distance" | "discount" | "newest";
                 /**
                  * @description Latitude of the delivery point, in decimal degrees.
                  * @example 22.5177
@@ -3177,7 +3239,8 @@ export interface operations {
              *     sent but shorter than 2 characters (`query_too_short`), one of the
              *     narrowing parameters is not what it should be (`invalid_category`,
              *     `invalid_habitat`, `invalid_cut`, `invalid_price`, `invalid_rating`,
-             *     `invalid_sort`), or `limit` or `cursor` is invalid (`invalid_page`).
+             *     `invalid_filter`, `invalid_sort`), or `limit` or `cursor` is invalid
+             *     (`invalid_page`).
              */
             400: {
                 headers: {

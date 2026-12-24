@@ -9,6 +9,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/geo"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/dbtest"
@@ -69,6 +70,60 @@ func TestSeedDemoCommand(t *testing.T) {
 			t.Errorf("%s: %+v", it.Fish.Slug, it)
 		}
 	}
+
+	t.Run("the store has today's deals and this morning's catch", func(t *testing.T) {
+		now := time.Now()
+		for _, it := range items {
+			percent, marked := demoShops[0].deals[it.Fish.Slug]
+			switch {
+			case !marked && it.Deal != nil:
+				t.Errorf("%s has a deal nobody gave it: %+v", it.Fish.Slug, it.Deal)
+			case marked && (it.Deal == nil || !it.Deal.EndsAt.After(now.Add(time.Hour-time.Minute)) || it.Deal.EndsAt.After(now.Add(25*time.Hour))):
+				t.Errorf("%s: deal %+v, want one ending between an hour and a day from now", it.Fish.Slug, it.Deal)
+			case marked:
+				if want := it.PricePerKgPaise * (100 - percent) / 100; it.Deal.PricePerKgPaise > want || it.Deal.PricePerKgPaise <= want-100 || it.Deal.PricePerKgPaise%100 != 0 {
+					t.Errorf("%s: deal at %d paise, want %d%% off %d to the rupee below", it.Fish.Slug, it.Deal.PricePerKgPaise, percent, it.PricePerKgPaise)
+				}
+			}
+			// Listed with stock a moment ago, so stocked today, and the second
+			// run took nothing more in.
+			var seeded int32
+			for _, l := range demoListings {
+				if l.fish == it.Fish.Slug {
+					seeded = l.stockKg * 1000
+				}
+			}
+			if it.StockedAt == nil || it.StockGrams != seeded {
+				t.Errorf("%s: stocked %v, %d g, want stocked today and still %d g", it.Fish.Slug, it.StockedAt, it.StockGrams, seeded)
+			}
+		}
+
+		// The next morning the day's catch comes in, once.
+		store, err := dbgen.New(a.pool).GetVendorByID(ctx, store.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tomorrow := now.AddDate(0, 0, 1)
+		for range 2 {
+			if err := openDemoStoreForTheDay(ctx, a.pool, store, demoShops[0], tomorrow); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, it := range a.items(token, "limit=100").Items {
+			var seeded int32
+			for _, l := range demoListings {
+				if l.fish == it.Fish.Slug {
+					seeded = l.stockKg * 1000
+				}
+			}
+			if slices.Contains(demoShops[0].fresh, it.Fish.Slug) {
+				seeded += 1000
+			}
+			if it.StockGrams != seeded {
+				t.Errorf("%s the next day: %d g, want %d", it.Fish.Slug, it.StockGrams, seeded)
+			}
+		}
+	})
 
 	t.Run("the neighbourhood is on the storefront", func(t *testing.T) {
 		var approved int

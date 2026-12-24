@@ -1,5 +1,5 @@
 // How a customer has arranged Explore: which water, which kind, which cut,
-// what price, how well-rated a shop, and in what order. It lives in the
+// what price, how well-rated a shop, what is special today, and in what order. It lives in the
 // address bar, so a filtered list can be linked to, reloaded and gone back to.
 
 import type { Schemas } from "@maach/api-client";
@@ -9,7 +9,22 @@ import { KINDS, WATERS, type Category, type Habitat } from "@/photos";
 
 type Cut = Schemas["CutCode"];
 
+/**
+ * What can be true of a fish today and not tomorrow: a shop has marked it
+ * down, a shop took it in this morning, a shop has just started selling it.
+ * In the address bar each is its own word set to 1.
+ */
+const TODAY = [
+  { value: "deals", label: "On offer" },
+  { value: "fresh", label: "Fresh today" },
+  { value: "new", label: "New" },
+] as const;
+
+type Today = (typeof TODAY)[number]["value"];
+
 interface Arrangement {
+  /** Any of TODAY, in that order; a fish has to be all of those chosen. */
+  today: Today[];
   habitat?: Habitat;
   /** A category other than plain fish: prawns, crab or dry fish. */
   kind?: Category;
@@ -20,7 +35,7 @@ interface Arrangement {
   sort: Sort;
 }
 
-const NOTHING: Arrangement = { price: null, sort: "relevance" };
+const NOTHING: Arrangement = { today: [], price: null, sort: "relevance" };
 
 /** The ends and the step of the price slider, in rupees per kilogram. */
 const PRICE = { min: 100, max: 3000, step: 50 } as const;
@@ -31,6 +46,8 @@ const SORTS: readonly { value: Sort; label: string; short: string }[] = [
   { value: "price_desc", label: "Price: high to low", short: "Price: high" },
   { value: "rating", label: "Top-rated shops first", short: "Top rated" },
   { value: "distance", label: "Nearest shops first", short: "Nearest" },
+  { value: "discount", label: "Biggest saving first", short: "Saving" },
+  { value: "newest", label: "Newest first", short: "Newest" },
 ];
 
 /** The cuts a shop may offer, in the catalogue's order, by their English names. */
@@ -69,6 +86,7 @@ function arrangementFrom(params: URLSearchParams): Arrangement {
   const priced = (params.has("min") || params.has("max")) && low >= PRICE.min && high <= PRICE.max && low < high;
   const rating = Number(params.get("rating"));
   return {
+    today: TODAY.filter((option) => params.get(option.value) === "1").map((option) => option.value),
     habitat: one("habitat", WATERS),
     kind: one("kind", KINDS),
     cut: one("cut", CUTS),
@@ -86,6 +104,9 @@ function toParams(arrangement: Arrangement, query: string): URLSearchParams {
       params.set(name, String(value));
     }
   };
+  for (const today of arrangement.today) {
+    put(today, 1);
+  }
   put("habitat", arrangement.habitat);
   put("kind", arrangement.kind);
   put("cut", arrangement.cut);
@@ -111,7 +132,19 @@ function toOfferFilter(arrangement: Arrangement, query: string): OfferFilter {
     minPrice: low > PRICE.min ? low : undefined,
     maxPrice: high < PRICE.max ? high : undefined,
     minRating: arrangement.minRating,
+    onDeal: arrangement.today.includes("deals"),
+    freshToday: arrangement.today.includes("fresh"),
+    justListed: arrangement.today.includes("new"),
     sort: arrangement.sort,
+  };
+}
+
+/** The arrangement with one of TODAY switched on if it was off, and off if on. */
+function toggleToday(arrangement: Arrangement, value: Today): Arrangement {
+  const on = arrangement.today.includes(value);
+  return {
+    ...arrangement,
+    today: TODAY.map((option) => option.value).filter((v) => (v === value ? !on : arrangement.today.includes(v))),
   };
 }
 
@@ -122,6 +155,11 @@ function toOfferFilter(arrangement: Arrangement, query: string): OfferFilter {
  */
 function narrowings(arrangement: Arrangement): { label: string; without: Arrangement }[] {
   const chips: { label: string; without: Arrangement }[] = [];
+  for (const option of TODAY) {
+    if (arrangement.today.includes(option.value)) {
+      chips.push({ label: option.label, without: toggleToday(arrangement, option.value) });
+    }
+  }
   const water = WATERS.find((w) => w.value === arrangement.habitat);
   if (water) {
     chips.push({ label: water.label, without: { ...arrangement, habitat: undefined } });
@@ -143,5 +181,18 @@ function narrowings(arrangement: Arrangement): { label: string; without: Arrange
   return chips;
 }
 
-export { arrangementFrom, CUTS, narrowings, NOTHING, PRICE, priceLabel, RATINGS, SORTS, toOfferFilter, toParams };
-export type { Arrangement };
+export {
+  arrangementFrom,
+  CUTS,
+  narrowings,
+  NOTHING,
+  PRICE,
+  priceLabel,
+  RATINGS,
+  SORTS,
+  TODAY,
+  toggleToday,
+  toOfferFilter,
+  toParams,
+};
+export type { Arrangement, Today };

@@ -136,7 +136,8 @@ func (h *Handler) Shop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	shop, items, err := h.svc.Shop(r.Context(), chi.URLParam(r, "slug"))
+	now := h.now()
+	shop, items, err := h.svc.Shop(r.Context(), chi.URLParam(r, "slug"), now)
 	if errors.Is(err, ErrShopNotFound) {
 		httpx.WriteError(w, r, http.StatusNotFound, "not_found", "no such store")
 		return
@@ -159,7 +160,7 @@ func (h *Handler) Shop(w http.ResponseWriter, r *http.Request) {
 		d, delivers := shop.DistanceTo(at), shop.Covers(at)
 		distance, detail.Delivers = &d, &delivers
 	}
-	detail.ShopResponse = newShopResponse(shop, h.now(), distance)
+	detail.ShopResponse = newShopResponse(shop, now, distance)
 
 	w.Header().Set("Cache-Control", cacheControl)
 	httpx.WriteJSON(w, http.StatusOK, ShopPageResponse{Shop: detail, Items: items, NextCursor: next})
@@ -235,9 +236,13 @@ const maxPricePaise = 10_000_000
 //
 //   - habitat: pond, river, estuary or sea.
 //   - cut: a cut the store must offer the fish in.
-//   - min_price_paise, max_price_paise: the price per kilogram, both included.
+//   - min_price_paise, max_price_paise: what a kilogram costs today, both
+//     included.
 //   - min_rating: the least a store's rating may be, from 1 to 5.
-//   - sort: relevance (the default), price_asc, price_desc, rating or distance.
+//   - on_deal, fresh_today, new: true to keep only what is on a deal now, what
+//     its store stocked today, or what was listed in the last week.
+//   - sort: relevance (the default), price_asc, price_desc, rating, distance,
+//     discount or newest.
 //
 // There is no "in stock only": what a store has run out of is not listed here
 // in the first place.
@@ -276,9 +281,19 @@ func arrangementFrom(query url.Values) (n Narrowing, order Order, code, message 
 		n.MinRating = rating
 	}
 
+	for name, keep := range map[string]*bool{"on_deal": &n.OnDeal, "fresh_today": &n.FreshToday, "new": &n.New} {
+		switch query.Get(name) {
+		case "true":
+			*keep = true
+		case "", "false":
+		default:
+			return n, order, "invalid_filter", "on_deal, fresh_today and new must each be true or false"
+		}
+	}
+
 	order, ok := ParseOrder(query.Get("sort"))
 	if !ok {
-		return n, order, "invalid_sort", "sort must be one of relevance, price_asc, price_desc, rating, distance"
+		return n, order, "invalid_sort", "sort must be one of relevance, price_asc, price_desc, rating, distance, discount, newest"
 	}
 	return n, order, "", ""
 }

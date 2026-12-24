@@ -350,7 +350,7 @@ func (q *Queries) GetStoreForCheckout(ctx context.Context, arg GetStoreForChecko
 }
 
 const listItemsForQuote = `-- name: ListItemsForQuote :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, i.deal_price_per_kg_paise, i.deal_ends_at, i.stocked_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = ANY ($1::uuid[])
@@ -398,6 +398,9 @@ func (q *Queries) ListItemsForQuote(ctx context.Context, arg ListItemsForQuotePa
 			&i.VendorItem.DeletedAt,
 			&i.VendorItem.CreatedAt,
 			&i.VendorItem.UpdatedAt,
+			&i.VendorItem.DealPricePerKgPaise,
+			&i.VendorItem.DealEndsAt,
+			&i.VendorItem.StockedAt,
 			&i.Fish.ID,
 			&i.Fish.Slug,
 			&i.Fish.Names,
@@ -896,7 +899,7 @@ func (q *Queries) ListReviewsForOrders(ctx context.Context, orderIds []uuid.UUID
 }
 
 const lockItemsForOrder = `-- name: LockItemsForOrder :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, i.deal_price_per_kg_paise, i.deal_ends_at, i.stocked_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = ANY ($1::uuid[])
@@ -947,6 +950,9 @@ func (q *Queries) LockItemsForOrder(ctx context.Context, arg LockItemsForOrderPa
 			&i.VendorItem.DeletedAt,
 			&i.VendorItem.CreatedAt,
 			&i.VendorItem.UpdatedAt,
+			&i.VendorItem.DealPricePerKgPaise,
+			&i.VendorItem.DealEndsAt,
+			&i.VendorItem.StockedAt,
 			&i.Fish.ID,
 			&i.Fish.Slug,
 			&i.Fish.Names,

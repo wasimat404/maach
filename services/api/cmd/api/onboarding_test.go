@@ -128,7 +128,7 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 		catalog:      catalog.NewHandler(catalogSvc, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, clock),
-		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc, clock), log),
 		orders:       orders.NewHandler(a.orders, a.hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
 	}

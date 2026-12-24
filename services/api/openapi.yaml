@@ -937,26 +937,41 @@ paths:
           schema: { $ref: "#/components/schemas/CutCode" }
         - name: min_price_paise
           in: query
-          description: Only items at this price per kilogram or more.
+          description: Only items that cost this much per kilogram or more today, a deal counted.
           schema: { type: integer, minimum: 0, maximum: 10000000 }
         - name: max_price_paise
           in: query
-          description: Only items at this price per kilogram or less. Zero is no maximum.
+          description: Only items that cost this much per kilogram or less today, a deal counted. Zero is no maximum.
           schema: { type: integer, minimum: 0, maximum: 10000000 }
         - name: min_rating
           in: query
           description: Only items from stores rated at least this. A store nobody has reviewed is left out.
           schema: { type: number, minimum: 1, maximum: 5 }
+        - name: on_deal
+          in: query
+          description: With `true`, only items on a deal that is running now.
+          schema: { type: boolean, default: false }
+        - name: fresh_today
+          in: query
+          description: With `true`, only items whose store added stock today, by the calendar in India.
+          schema: { type: boolean, default: false }
+        - name: new
+          in: query
+          description: With `true`, only items their store first listed within the last seven days.
+          schema: { type: boolean, default: false }
         - name: sort
           in: query
           description: |
             How the results are ordered. `relevance`, the default, is the order
-            described above. `price_asc` and `price_desc` are by price per
-            kilogram. `rating` puts the best-rated stores' fish first and
-            stores without reviews last. `distance` is nearest store first.
-            Ties fall back to the default order. A `cursor` is only good for
-            the `sort` it was handed out with.
-          schema: { type: string, enum: [relevance, price_asc, price_desc, rating, distance], default: relevance }
+            described above. `price_asc` and `price_desc` are by what a
+            kilogram costs today, a deal counted. `rating` puts the best-rated
+            stores' fish first and stores without reviews last. `distance` is
+            nearest store first. `discount` is the deepest deal first, by how
+            far below the usual price it is, with what is on no deal after.
+            `newest` is the most recently listed first. Ties fall back to the
+            default order. A `cursor` is only good for the `sort` it was
+            handed out with.
+          schema: { type: string, enum: [relevance, price_asc, price_desc, rating, distance, discount, newest], default: relevance }
         - $ref: "#/components/parameters/Lat"
         - $ref: "#/components/parameters/Lng"
         - $ref: "#/components/parameters/Limit"
@@ -983,7 +998,8 @@ paths:
             sent but shorter than 2 characters (`query_too_short`), one of the
             narrowing parameters is not what it should be (`invalid_category`,
             `invalid_habitat`, `invalid_cut`, `invalid_price`, `invalid_rating`,
-            `invalid_sort`), or `limit` or `cursor` is invalid (`invalid_page`).
+            `invalid_filter`, `invalid_sort`), or `limit` or `cursor` is invalid
+            (`invalid_page`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2326,6 +2342,23 @@ components:
         `sold_out`: ran out of stock; restocking puts it back on sale.
         `hidden`: not shown to customers.
 
+    Deal:
+      type: object
+      description: |
+        A lower price per kilogram that a store offers on a listing until a
+        time it names. While it runs, it is what a customer is charged.
+      required: [price_per_kg_paise, ends_at]
+      properties:
+        price_per_kg_paise:
+          type: integer
+          minimum: 100
+          maximum: 5000000
+          description: Must be below the listing's own `price_per_kg_paise`.
+        ends_at:
+          type: string
+          format: date-time
+          description: When set, this must be in the future and at most seven days away.
+
     ItemCut:
       type: object
       required: [code]
@@ -2346,7 +2379,9 @@ components:
         - sku
         - names_override
         - price_per_kg_paise
+        - deal
         - stock_grams
+        - stocked_at
         - status
         - min_order_grams
         - step_grams
@@ -2365,7 +2400,18 @@ components:
             - type: "null"
           description: The store's own name for the fish, shown in place of the catalogue name.
         price_per_kg_paise: { type: integer }
+        deal:
+          oneOf:
+            - $ref: "#/components/schemas/Deal"
+            - type: "null"
+          description: |
+            The deal as the store set it. One whose `ends_at` has passed is no
+            longer applied, and is cleared the next time the listing is edited.
         stock_grams: { type: integer }
+        stocked_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the store last added to the stock. Null if it has not since this began to be recorded.
         status: { $ref: "#/components/schemas/ItemStatus" }
         min_order_grams:
           type: integer
@@ -2419,6 +2465,9 @@ components:
           maxItems: 6
           description: Each cut at most once.
           items: { $ref: "#/components/schemas/ItemCut" }
+        deal:
+          $ref: "#/components/schemas/Deal"
+          description: A listing can start out on a deal.
 
     ItemPatch:
       type: object
@@ -2447,6 +2496,14 @@ components:
           minItems: 1
           maxItems: 6
           items: { $ref: "#/components/schemas/ItemCut" }
+        deal:
+          oneOf:
+            - $ref: "#/components/schemas/Deal"
+            - type: "null"
+          description: |
+            Puts the listing on this deal, replacing any it is on; `null` ends
+            the deal. Left out, the deal is not touched. While a deal runs,
+            `price_per_kg_paise` cannot be lowered to it or below.
 
     StoreHours:
       type: object
@@ -2656,6 +2713,11 @@ components:
         - fish
         - names
         - price_per_kg_paise
+        - deal
+        - stocked_at
+        - listed_at
+        - fresh_today
+        - new
         - available
         - available_grams
         - min_order_grams
@@ -2669,7 +2731,32 @@ components:
         names:
           $ref: "#/components/schemas/Names"
           description: What the store calls the item; the catalogue's names unless the store set its own.
-        price_per_kg_paise: { type: integer }
+        price_per_kg_paise:
+          type: integer
+          description: The store's usual price. While `deal` is not null the customer pays the deal's price instead.
+        deal:
+          oneOf:
+            - $ref: "#/components/schemas/Deal"
+            - type: "null"
+          description: |
+            The deal running on this item when the response was made, or null.
+            A response may be reused for half a minute, so a client showing a
+            deal should stop once `ends_at` has passed. What is charged is
+            decided when the cart is priced and the order placed, not here.
+        stocked_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the store last added stock; null if that is not known.
+        listed_at:
+          type: string
+          format: date-time
+          description: When the store first listed this fish.
+        fresh_today:
+          type: boolean
+          description: The store added stock today, by the calendar in India, and has some left.
+        new:
+          type: boolean
+          description: The store first listed this within the last seven days.
         available:
           type: boolean
           description: False for an item the store lists but cannot sell right now.

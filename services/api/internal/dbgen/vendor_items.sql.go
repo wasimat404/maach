@@ -15,33 +15,41 @@ import (
 
 const createVendorItem = `-- name: CreateVendorItem :one
 INSERT INTO vendor_items (vendor_id, fish_id, sku, names_override, price_per_kg_paise, stock_grams,
-                          min_order_grams, step_grams, grade, tags, status)
+                          min_order_grams, step_grams, grade, tags, status,
+                          deal_price_per_kg_paise, deal_ends_at, stocked_at)
 VALUES ($1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10,
         CASE
             WHEN $11::text IS NOT NULL THEN $11::text
             WHEN $6::integer >= $7::integer THEN 'in_stock'
             ELSE 'sold_out'
-        END)
-RETURNING id, vendor_id, fish_id, sku, names_override, image_key, price_per_kg_paise, wholesale_price_per_kg_paise, wholesale_min_kg, stock_grams, status, min_order_grams, step_grams, grade, tags, deleted_at, created_at, updated_at
+        END,
+        $12, $13,
+        CASE WHEN $6::integer > 0 THEN $14::timestamptz END)
+RETURNING id, vendor_id, fish_id, sku, names_override, image_key, price_per_kg_paise, wholesale_price_per_kg_paise, wholesale_min_kg, stock_grams, status, min_order_grams, step_grams, grade, tags, deleted_at, created_at, updated_at, deal_price_per_kg_paise, deal_ends_at, stocked_at
 `
 
 type CreateVendorItemParams struct {
-	VendorID        uuid.UUID
-	FishID          uuid.UUID
-	Sku             *string
-	NamesOverride   i18n.Names
-	PricePerKgPaise int32
-	StockGrams      int32
-	MinOrderGrams   int32
-	StepGrams       int32
-	Grade           *string
-	Tags            []string
-	Status          *string
+	VendorID            uuid.UUID
+	FishID              uuid.UUID
+	Sku                 *string
+	NamesOverride       i18n.Names
+	PricePerKgPaise     int32
+	StockGrams          int32
+	MinOrderGrams       int32
+	StepGrams           int32
+	Grade               *string
+	Tags                []string
+	Status              *string
+	DealPricePerKgPaise *int32
+	DealEndsAt          *time.Time
+	Now                 time.Time
 }
 
 // A new listing goes on sale straight away if it has enough stock for the
 // smallest order, unless the vendor asked for a particular status.
+//
+// A listing that arrives with stock was stocked now.
 func (q *Queries) CreateVendorItem(ctx context.Context, arg CreateVendorItemParams) (VendorItem, error) {
 	row := q.db.QueryRow(ctx, createVendorItem,
 		arg.VendorID,
@@ -55,6 +63,9 @@ func (q *Queries) CreateVendorItem(ctx context.Context, arg CreateVendorItemPara
 		arg.Grade,
 		arg.Tags,
 		arg.Status,
+		arg.DealPricePerKgPaise,
+		arg.DealEndsAt,
+		arg.Now,
 	)
 	var i VendorItem
 	err := row.Scan(
@@ -76,12 +87,15 @@ func (q *Queries) CreateVendorItem(ctx context.Context, arg CreateVendorItemPara
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DealPricePerKgPaise,
+		&i.DealEndsAt,
+		&i.StockedAt,
 	)
 	return i, err
 }
 
 const getVendorItem = `-- name: GetVendorItem :one
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, i.deal_price_per_kg_paise, i.deal_ends_at, i.stocked_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.id = $1
@@ -121,6 +135,9 @@ func (q *Queries) GetVendorItem(ctx context.Context, arg GetVendorItemParams) (G
 		&i.VendorItem.DeletedAt,
 		&i.VendorItem.CreatedAt,
 		&i.VendorItem.UpdatedAt,
+		&i.VendorItem.DealPricePerKgPaise,
+		&i.VendorItem.DealEndsAt,
+		&i.VendorItem.StockedAt,
 		&i.Fish.ID,
 		&i.Fish.Slug,
 		&i.Fish.Names,
@@ -177,7 +194,7 @@ func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUI
 }
 
 const listLowStockItems = `-- name: ListLowStockItems :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.names AS fish_names
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, i.deal_price_per_kg_paise, i.deal_ends_at, i.stocked_at, f.names AS fish_names
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = $1
@@ -228,6 +245,9 @@ func (q *Queries) ListLowStockItems(ctx context.Context, arg ListLowStockItemsPa
 			&i.VendorItem.DeletedAt,
 			&i.VendorItem.CreatedAt,
 			&i.VendorItem.UpdatedAt,
+			&i.VendorItem.DealPricePerKgPaise,
+			&i.VendorItem.DealEndsAt,
+			&i.VendorItem.StockedAt,
 			&i.FishNames,
 		); err != nil {
 			return nil, err
@@ -241,7 +261,7 @@ func (q *Queries) ListLowStockItems(ctx context.Context, arg ListLowStockItemsPa
 }
 
 const listVendorItems = `-- name: ListVendorItems :many
-SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
+SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, i.deal_price_per_kg_paise, i.deal_ends_at, i.stocked_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = $1
@@ -301,6 +321,9 @@ func (q *Queries) ListVendorItems(ctx context.Context, arg ListVendorItemsParams
 			&i.VendorItem.DeletedAt,
 			&i.VendorItem.CreatedAt,
 			&i.VendorItem.UpdatedAt,
+			&i.VendorItem.DealPricePerKgPaise,
+			&i.VendorItem.DealEndsAt,
+			&i.VendorItem.StockedAt,
 			&i.Fish.ID,
 			&i.Fish.Slug,
 			&i.Fish.Names,
@@ -463,43 +486,58 @@ func (q *Queries) ReplaceItemCuts(ctx context.Context, arg ReplaceItemCutsParams
 const updateVendorItem = `-- name: UpdateVendorItem :exec
 UPDATE vendor_items
    SET price_per_kg_paise = coalesce($1, price_per_kg_paise),
+       stocked_at         = CASE WHEN $2::integer > stock_grams THEN $3::timestamptz ELSE stocked_at END,
+       deal_price_per_kg_paise = CASE
+                                     WHEN $4::boolean THEN $5
+                                     WHEN deal_ends_at <= $3::timestamptz THEN NULL
+                                     ELSE deal_price_per_kg_paise
+                                 END,
+       deal_ends_at            = CASE
+                                     WHEN $4::boolean THEN $6
+                                     WHEN deal_ends_at <= $3::timestamptz THEN NULL
+                                     ELSE deal_ends_at
+                                 END,
        stock_grams        = coalesce($2, stock_grams),
-       min_order_grams    = coalesce($3, min_order_grams),
-       step_grams         = coalesce($4, step_grams),
-       tags               = coalesce($5::text[], tags),
-       sku                = CASE WHEN $6::boolean THEN $7 ELSE sku END,
-       names_override     = CASE WHEN $8::boolean THEN $9 ELSE names_override END,
-       grade              = CASE WHEN $10::boolean THEN $11 ELSE grade END,
+       min_order_grams    = coalesce($7, min_order_grams),
+       step_grams         = coalesce($8, step_grams),
+       tags               = coalesce($9::text[], tags),
+       sku                = CASE WHEN $10::boolean THEN $11 ELSE sku END,
+       names_override     = CASE WHEN $12::boolean THEN $13 ELSE names_override END,
+       grade              = CASE WHEN $14::boolean THEN $15 ELSE grade END,
        status             = CASE
-                                WHEN $12::text IS NOT NULL THEN $12::text
+                                WHEN $16::text IS NOT NULL THEN $16::text
                                 WHEN status = 'in_stock'
                                      AND coalesce($2, stock_grams)
-                                         < coalesce($3, min_order_grams) THEN 'sold_out'
+                                         < coalesce($7, min_order_grams) THEN 'sold_out'
                                 WHEN status = 'sold_out'
                                      AND coalesce($2, stock_grams)
-                                         >= coalesce($3, min_order_grams) THEN 'in_stock'
+                                         >= coalesce($7, min_order_grams) THEN 'in_stock'
                                 ELSE status
                             END
- WHERE id = $13
-   AND vendor_id = $14
+ WHERE id = $17
+   AND vendor_id = $18
    AND deleted_at IS NULL
 `
 
 type UpdateVendorItemParams struct {
-	PricePerKgPaise  *int32
-	StockGrams       *int32
-	MinOrderGrams    *int32
-	StepGrams        *int32
-	Tags             []string
-	SetSku           bool
-	Sku              *string
-	SetNamesOverride bool
-	NamesOverride    i18n.Names
-	SetGrade         bool
-	Grade            *string
-	Status           *string
-	ID               uuid.UUID
-	VendorID         uuid.UUID
+	PricePerKgPaise     *int32
+	StockGrams          *int32
+	Now                 time.Time
+	SetDeal             bool
+	DealPricePerKgPaise *int32
+	DealEndsAt          *time.Time
+	MinOrderGrams       *int32
+	StepGrams           *int32
+	Tags                []string
+	SetSku              bool
+	Sku                 *string
+	SetNamesOverride    bool
+	NamesOverride       i18n.Names
+	SetGrade            bool
+	Grade               *string
+	Status              *string
+	ID                  uuid.UUID
+	VendorID            uuid.UUID
 }
 
 // Changes only the fields that are given. For the three columns that can be
@@ -511,10 +549,22 @@ type UpdateVendorItemParams struct {
 // and a sold_out item that is restocked goes back on sale. out_of_stock and
 // hidden are the vendor's own choices and are never changed here. Asking for
 // in_stock without the stock to back it fails the table's CHECK constraint.
+//
+// A deal is written when set_deal says so, cleared by a NULL pair. Otherwise it
+// stays, unless its time has passed (@now is the API's clock), in which case
+// this edit clears it: a deal that ended last week must not stop the store
+// from lowering its price below it today. A price moved to or below a deal
+// still running fails the table's CHECK constraint, as it should.
+//
+// Raising the stock is the store putting fish in, and is when stocked_at moves.
 func (q *Queries) UpdateVendorItem(ctx context.Context, arg UpdateVendorItemParams) error {
 	_, err := q.db.Exec(ctx, updateVendorItem,
 		arg.PricePerKgPaise,
 		arg.StockGrams,
+		arg.Now,
+		arg.SetDeal,
+		arg.DealPricePerKgPaise,
+		arg.DealEndsAt,
 		arg.MinOrderGrams,
 		arg.StepGrams,
 		arg.Tags,

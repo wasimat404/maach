@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Water } from "@/components/water";
 import { api } from "@/lib/api";
 import { stagger } from "@/lib/motion";
+import { percentOff } from "@/lib/offer";
 import { choosePlace, placeFromAddress, type Place } from "@/lib/place";
 import { useOffers, type Offers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
@@ -145,7 +146,15 @@ function onePerFish(offers: Offer[]): Offer[] {
 function Storefront({ place }: { place: Place }) {
   const unread = useUnreadCount();
   const { state, retry } = useOffers(place, { limit: LOADED });
-  const fish = state.status === "ready" ? onePerFish(state.offers) : [];
+  const offers = state.status === "ready" ? state.offers : [];
+  const fish = onePerFish(offers);
+  // Every shop's deal counts, not one per fish: two shops marking ilish down
+  // are two deals. The deepest comes first.
+  const deals = offers
+    .map((offer) => ({ offer, off: percentOff(offer.item) }))
+    .filter((deal): deal is { offer: Offer; off: number } => deal.off !== null)
+    .sort((a, b) => b.off - a.off)
+    .map((deal) => deal.offer);
 
   return (
     <main className="bg-surface pb-4">
@@ -247,45 +256,93 @@ function Storefront({ place }: { place: Place }) {
         </div>
       </section>
 
+      {/* What is true today and may not be tomorrow. Each rail is there only when it has something in it. */}
+      <Rail
+        id="deals"
+        heading="Today's deals"
+        line="Marked down by the shops, while it lasts"
+        href="/explore?deals=1&sort=discount"
+        seeAll="See all deals"
+        offers={deals}
+      />
+      <Rail
+        id="fresh"
+        heading="Just in today"
+        line="Taken in by the shops this morning"
+        href="/explore?fresh=1"
+        seeAll="See all that came in today"
+        offers={fish.filter((offer) => offer.item.fresh_today)}
+      />
+      <Rail
+        id="new"
+        heading="New in the market"
+        line="On a counter near you for the first time this week"
+        href="/explore?new=1&sort=newest"
+        seeAll="See all that is new"
+        offers={fish.filter((offer) => offer.item.new)}
+      />
+
       {/* The counter, water by water. A water nobody nearby is selling from is left out. */}
-      {WATERS.map((water) => {
-        const from = fish.filter((offer) => offer.item.fish.habitat === water.value).slice(0, RAIL);
-        if (from.length === 0) {
-          return null;
-        }
-        const id = `water-${water.value}`;
-        return (
-          <section key={water.value} aria-labelledby={id} className="mt-8 animate-rise">
-            <div className="flex items-end justify-between gap-3 px-gutter">
-              <div>
-                <h2 id={id} className="text-xl text-text">
-                  {water.label}
-                </h2>
-                <p className="mt-1 text-xs text-text-secondary">{water.line}</p>
-              </div>
-              <Link
-                href={`/explore?habitat=${water.value}`}
-                aria-label={`See all ${water.label.toLowerCase()}`}
-                className="rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                See all
-              </Link>
-            </div>
-            <ul className="mt-4 flex snap-x scroll-px-gutter gap-3 overflow-x-auto px-gutter pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {from.map((offer) => (
-                <li key={offer.item.id} className="w-44 shrink-0 snap-start">
-                  <OfferTile offer={offer} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      {WATERS.map((water) => (
+        <Rail
+          key={water.value}
+          id={`water-${water.value}`}
+          heading={water.label}
+          line={water.line}
+          href={`/explore?habitat=${water.value}`}
+          seeAll={`See all ${water.label.toLowerCase()}`}
+          offers={fish.filter((offer) => offer.item.fish.habitat === water.value)}
+        />
+      ))}
 
       <div className="px-gutter">
         <NearbyStores place={place} />
       </div>
     </main>
+  );
+}
+
+interface RailProps {
+  id: string;
+  heading: string;
+  line: string;
+  /** Where "See all" leads, and what it is called for someone who cannot see the heading above it. */
+  href: string;
+  seeAll: string;
+  offers: Offer[];
+}
+
+/** A row of fish that scrolls sideways under a heading. Left out when there is nothing to put in it. */
+function Rail({ id, heading, line, href, seeAll, offers }: RailProps) {
+  if (offers.length === 0) {
+    return null;
+  }
+  const headingId = `${id}-heading`;
+  return (
+    <section aria-labelledby={headingId} className="mt-8 animate-rise">
+      <div className="flex items-end justify-between gap-3 px-gutter">
+        <div>
+          <h2 id={headingId} className="text-xl text-text">
+            {heading}
+          </h2>
+          <p className="mt-1 text-xs text-text-secondary">{line}</p>
+        </div>
+        <Link
+          href={href}
+          aria-label={seeAll}
+          className="shrink-0 rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          See all
+        </Link>
+      </div>
+      <ul className="mt-4 flex snap-x scroll-px-gutter gap-3 overflow-x-auto px-gutter pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {offers.slice(0, RAIL).map((offer) => (
+          <li key={offer.item.id} className="w-44 shrink-0 snap-start">
+            <OfferTile offer={offer} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

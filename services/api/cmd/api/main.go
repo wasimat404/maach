@@ -198,7 +198,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		catalog:      catalog.NewHandler(browseCatalog, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
 		storefront:   storefront.NewHandler(storefrontSvc, log, time.Now),
-		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc), log),
+		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc, time.Now), log),
 		orders:       orders.NewHandler(ordersSvc, hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
 		https:        cfg.Env == config.EnvProduction,
