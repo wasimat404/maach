@@ -12,6 +12,7 @@ import { SaveButton } from "@/components/save-button";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { rupees } from "@/lib/format";
+import { useNames, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { payPerKg } from "@/lib/offer";
 import { refreshSaved, type SavedFish, type SavedShop } from "@/lib/saved";
@@ -20,7 +21,7 @@ import { usePlace } from "@/lib/use-place";
 import { useSaved } from "@/lib/use-saved";
 import { useSession } from "@/lib/use-session";
 import type { Place } from "@/lib/place";
-import { photoFor } from "@/photos";
+import { usePicture } from "@/lib/use-picture";
 
 type Offer = Schemas["Offer"];
 
@@ -51,7 +52,11 @@ function onSaleByFish(offers: Offer[]): Map<string, OnSale> {
 const EVERYTHING = { limit: 100 };
 
 function FishRow({ fish, onSale, placed }: { fish: SavedFish; onSale: OnSale | undefined; placed: boolean }) {
-  const photo = photoFor(fish);
+  const photo = usePicture()(fish);
+  const words = useT();
+  const t = words.saved;
+  const named = useNames();
+  const { name, other } = named(fish.names);
   return (
     <div className="lift relative rounded-tile border border-border bg-card shadow-card">
       <Link
@@ -61,24 +66,24 @@ function FishRow({ fish, onSale, placed }: { fish: SavedFish; onSale: OnSale | u
       >
         <Image
           src={photo.image}
-          alt={photo.exact ? photo.alt : ""}
+          alt={photo.alt}
           placeholder="blur"
           sizes="64px"
           className="size-16 shrink-0 rounded-[14px] object-cover"
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-heading text-text">{fish.names.en}</span>
-          {fish.names.bn ? (
-            <span lang="bn" className="block truncate text-sm text-text-secondary">
-              {fish.names.bn}
+          <span className="block truncate font-heading text-text">{name}</span>
+          {other ? (
+            <span lang={other.lang} className="block truncate text-sm text-text-secondary">
+              {other.name}
             </span>
           ) : null}
           {onSale ? (
             <span className="tabular mt-1 block text-sm text-success">
-              From {rupees(onSale.fromPaise)}/kg at {onSale.shops} {onSale.shops === 1 ? "shop" : "shops"} near you
+              {t.onSale(`${rupees(onSale.fromPaise)}${words.units.perKg}`, onSale.shops)}
             </span>
           ) : placed ? (
-            <span className="mt-1 block text-sm text-text-muted">Not on sale near you today</span>
+            <span className="mt-1 block text-sm text-text-muted">{t.notOnSale}</span>
           ) : null}
         </span>
       </Link>
@@ -88,6 +93,7 @@ function FishRow({ fish, onSale, placed }: { fish: SavedFish; onSale: OnSale | u
 }
 
 function ShopRow({ shop }: { shop: SavedShop }) {
+  const t = useT().saved;
   return (
     <div className="lift relative rounded-tile border border-border bg-card shadow-card">
       <Link
@@ -105,7 +111,7 @@ function ShopRow({ shop }: { shop: SavedShop }) {
               </span>
             </>
           ) : (
-            "No reviews yet"
+            t.noReviews
           )}
         </span>
       </Link>
@@ -145,6 +151,7 @@ function SavedScreen() {
   const place = usePlace();
   const router = useRouter();
   const pathname = usePathname();
+  const t = useT().saved;
 
   React.useEffect(() => {
     if (session.status === "signed-out") {
@@ -163,22 +170,20 @@ function SavedScreen() {
 
   return (
     <main className="pb-10">
-      <TopBar title="Saved" subtitle="Your wish list and favourite shops" back={{ href: "/account", label: "Your account" }} />
+      <TopBar title={t.title} subtitle={t.subtitle} back={{ href: "/account", label: t.back }} />
 
       <div className="px-gutter pt-5">
-        {saved.status !== "ready" ? <ListSkeleton label="Loading what you saved…" /> : null}
+        {saved.status !== "ready" ? <ListSkeleton label={t.loading} /> : null}
 
         {nothing ? (
           <div className="flex animate-rise flex-col items-center pt-12 text-center">
             <span className="flex size-20 items-center justify-center rounded-chip bg-primary-soft text-primary">
               <Heart className="size-9" aria-hidden="true" />
             </span>
-            <h2 className="mt-5 text-xl text-text">Nothing saved yet</h2>
-            <p className="mt-2 max-w-[30ch] text-sm text-text-secondary">
-              Tap the heart on a fish or a shop and it will be waiting for you here.
-            </p>
+            <h2 className="mt-5 text-xl text-text">{t.empty.heading}</h2>
+            <p className="mt-2 max-w-[30ch] text-sm text-text-secondary">{t.empty.line}</p>
             <Button asChild className="mt-6">
-              <Link href="/explore">Look at today&apos;s fish</Link>
+              <Link href="/explore">{t.empty.look}</Link>
             </Button>
           </div>
         ) : null}
@@ -186,15 +191,13 @@ function SavedScreen() {
         {saved.status === "ready" && saved.fish.length > 0 ? (
           <section aria-labelledby="saved-fish-heading">
             <h2 id="saved-fish-heading" className="text-xl text-text">
-              Your wish list
+              {t.wishList}
             </h2>
             {place.status === "chosen" ? (
               <FishNear fish={saved.fish} place={place.place} />
             ) : (
               <>
-                <p className="mt-1 text-sm text-text-secondary">
-                  Choose where to deliver on the home screen to see who has each one today.
-                </p>
+                <p className="mt-1 text-sm text-text-secondary">{t.choosePlace}</p>
                 <FishList fish={saved.fish} onSale={new Map()} placed={false} />
               </>
             )}
@@ -204,7 +207,7 @@ function SavedScreen() {
         {saved.status === "ready" && saved.shops.length > 0 ? (
           <section aria-labelledby="saved-shops-heading" className="mt-8 first:mt-0">
             <h2 id="saved-shops-heading" className="text-xl text-text">
-              Favourite shops
+              {t.shops}
             </h2>
             <ul className="mt-4 grid grid-cols-1 gap-card-gap">
               {saved.shops.map((shop, index) => (

@@ -5,6 +5,7 @@
 import type { Schemas } from "@maach/api-client";
 
 import type { OfferFilter, Sort } from "@/lib/use-offers";
+import type { Messages } from "@/messages";
 import { KINDS, WATERS, type Category, type Habitat } from "@/photos";
 
 type Cut = Schemas["CutCode"];
@@ -14,11 +15,7 @@ type Cut = Schemas["CutCode"];
  * down, a shop took it in this morning, a shop has just started selling it.
  * In the address bar each is its own word set to 1.
  */
-const TODAY = [
-  { value: "deals", label: "On offer" },
-  { value: "fresh", label: "Fresh today" },
-  { value: "new", label: "New" },
-] as const;
+const TODAY = [{ value: "deals" }, { value: "fresh" }, { value: "new" }] as const;
 
 type Today = (typeof TODAY)[number]["value"];
 
@@ -40,33 +37,39 @@ const NOTHING: Arrangement = { today: [], price: null, sort: "relevance" };
 /** The ends and the step of the price slider, in rupees per kilogram. */
 const PRICE = { min: 100, max: 3000, step: 50 } as const;
 
-const SORTS: readonly { value: Sort; label: string; short: string }[] = [
-  { value: "relevance", label: "Recommended", short: "Sort" },
-  { value: "price_asc", label: "Price: low to high", short: "Price: low" },
-  { value: "price_desc", label: "Price: high to low", short: "Price: high" },
-  { value: "rating", label: "Top-rated shops first", short: "Top rated" },
-  { value: "distance", label: "Nearest shops first", short: "Nearest" },
-  { value: "discount", label: "Biggest saving first", short: "Saving" },
-  { value: "newest", label: "Newest first", short: "Newest" },
+const SORTS: readonly { value: Sort }[] = [
+  { value: "relevance" },
+  { value: "price_asc" },
+  { value: "price_desc" },
+  { value: "rating" },
+  { value: "distance" },
+  { value: "discount" },
+  { value: "newest" },
 ];
 
-/** The cuts a shop may offer, in the catalogue's order, by their English names. */
-const CUTS: readonly { value: Cut; label: string }[] = [
-  { value: "whole", label: "Whole" },
-  { value: "cleaned", label: "Cleaned" },
-  { value: "bengali_cut", label: "Bengali cut" },
-  { value: "curry_cut", label: "Curry cut" },
-  { value: "steaks", label: "Steaks" },
-  { value: "fillet", label: "Fillet" },
+/** The cuts a shop may offer, in the catalogue's order. */
+const CUTS: readonly { value: Cut }[] = [
+  { value: "whole" },
+  { value: "cleaned" },
+  { value: "bengali_cut" },
+  { value: "curry_cut" },
+  { value: "steaks" },
+  { value: "fillet" },
 ];
 
 const RATINGS: readonly number[] = [4, 4.5];
 
+/**
+ * The words a chip is written in. This file knows what is chosen and in what
+ * order; the screen that shows the chips hands it its language (`useT()`).
+ */
+type Words = Pick<Messages, "catalogue" | "explore">;
+
 const rupeesPlain = (value: number) => `₹${value.toLocaleString("en-IN")}`;
 
 /** "₹200 – ₹500"; the top of the slider reads as "and above". */
-function priceLabel([low, high]: [number, number]): string {
-  return high >= PRICE.max ? `${rupeesPlain(low)} and above` : `${rupeesPlain(low)} – ${rupeesPlain(high)}`;
+function priceLabel([low, high]: [number, number], words: Words["explore"]["price"]): string {
+  return high >= PRICE.max ? words.andAbove(rupeesPlain(low)) : `${rupeesPlain(low)} – ${rupeesPlain(high)}`;
 }
 
 /**
@@ -153,30 +156,30 @@ function toggleToday(arrangement: Arrangement, value: Today): Arrangement {
  * arrangement that results from taking it off. The order of the list is the
  * order of the chips.
  */
-function narrowings(arrangement: Arrangement): { label: string; without: Arrangement }[] {
+function narrowings(arrangement: Arrangement, words: Words): { label: string; without: Arrangement }[] {
   const chips: { label: string; without: Arrangement }[] = [];
   for (const option of TODAY) {
     if (arrangement.today.includes(option.value)) {
-      chips.push({ label: option.label, without: toggleToday(arrangement, option.value) });
+      chips.push({ label: words.explore.today.options[option.value], without: toggleToday(arrangement, option.value) });
     }
   }
   const water = WATERS.find((w) => w.value === arrangement.habitat);
   if (water) {
-    chips.push({ label: water.label, without: { ...arrangement, habitat: undefined } });
+    chips.push({ label: words.catalogue.waters[water.value].label, without: { ...arrangement, habitat: undefined } });
   }
   const kind = KINDS.find((k) => k.value === arrangement.kind);
   if (kind) {
-    chips.push({ label: kind.label, without: { ...arrangement, kind: undefined } });
+    chips.push({ label: words.catalogue.kinds[kind.value], without: { ...arrangement, kind: undefined } });
   }
   if (arrangement.price) {
-    chips.push({ label: priceLabel(arrangement.price), without: { ...arrangement, price: null } });
+    chips.push({ label: priceLabel(arrangement.price, words.explore.price), without: { ...arrangement, price: null } });
   }
   if (arrangement.minRating) {
     chips.push({ label: `${arrangement.minRating}+ ★`, without: { ...arrangement, minRating: undefined } });
   }
   const cut = CUTS.find((c) => c.value === arrangement.cut);
   if (cut) {
-    chips.push({ label: cut.label, without: { ...arrangement, cut: undefined } });
+    chips.push({ label: words.explore.cuts[cut.value], without: { ...arrangement, cut: undefined } });
   }
   return chips;
 }

@@ -98,13 +98,20 @@ export function refreshSaved(): Promise<void> {
 }
 
 /**
- * Saves or unsaves a fish. The list changes at once and is put back if the
- * API refuses; the result says whether it held, with a sentence to show when
- * it did not.
+ * Why a save did not hold: the lists have not arrived yet, the list is as
+ * long as it may be, the API refused for another reason, or it could not be
+ * reached. The heart has the sentence for each.
  */
-export async function setFishSaved(fish: SavedFish, saved: boolean): Promise<string | null> {
+export type SaveProblem = "loading" | "full" | "failed" | "network";
+
+/**
+ * Saves or unsaves a fish. The list changes at once and is put back if the
+ * API refuses; the result says whether it held, with the reason when it did
+ * not.
+ */
+export async function setFishSaved(fish: SavedFish, saved: boolean): Promise<SaveProblem | null> {
   if (state.status !== "ready") {
-    return "Your saved list is still loading. Try again in a moment.";
+    return "loading";
   }
   const before = state;
   const without = before.fish.filter((f) => f.id !== fish.id);
@@ -117,9 +124,9 @@ export async function setFishSaved(fish: SavedFish, saved: boolean): Promise<str
 }
 
 /** Saves or unsaves a shop, as setFishSaved does a fish. */
-export async function setShopSaved(shop: SavedShop, saved: boolean): Promise<string | null> {
+export async function setShopSaved(shop: SavedShop, saved: boolean): Promise<SaveProblem | null> {
   if (state.status !== "ready") {
-    return "Your saved list is still loading. Try again in a moment.";
+    return "loading";
   }
   const before = state;
   const without = before.shops.filter((s) => s.id !== shop.id);
@@ -134,20 +141,17 @@ export async function setShopSaved(shop: SavedShop, saved: boolean): Promise<str
 async function settle(
   before: SavedState,
   send: () => Promise<{ response: Response; error?: Schemas["Error"] }>,
-): Promise<string | null> {
+): Promise<SaveProblem | null> {
   const who = owner;
-  let problem: string;
+  let problem: SaveProblem;
   try {
     const { response, error } = await send();
     if (response.ok) {
       return null;
     }
-    problem =
-      error?.error.code === "saved_limit_reached"
-        ? "Your list is full. Remove something to save this."
-        : "Could not save that. Try again.";
+    problem = error?.error.code === "saved_limit_reached" ? "full" : "failed";
   } catch {
-    problem = "Could not reach MAACH. Check your connection and try again.";
+    problem = "network";
   }
   // Put things back, unless the lists have changed hands meanwhile.
   if (owner === who) {

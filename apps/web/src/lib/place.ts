@@ -6,8 +6,19 @@
 // from; an order is always sent to a saved address.
 import type { Schemas } from "@maach/api-client";
 
+/**
+ * The label of a place chosen by the device's position. It is a marker, not
+ * wording: the screen shows "Current location" in the customer's language
+ * (see usePlaceName).
+ */
+export const CURRENT_LOCATION = "Current location";
+
 export interface Place {
-  /** What to call it on screen: an address label, a locality, "Current location". */
+  /**
+   * What the place is: an address's label as its owner typed it, the name a
+   * locality is listed under below, or CURRENT_LOCATION. usePlaceName turns
+   * the last two into words for the screen.
+   */
   label: string;
   lat: number;
   lng: number;
@@ -122,23 +133,65 @@ export const LOCALITIES: readonly Place[] = [
   { label: "Tollygunge", lat: 22.4986, lng: 88.3454 },
 ];
 
-/** Asks the browser where the device is. Rejects with a sentence to show. */
+// How far from the middle of a locality a point may be and still be called
+// "near" it. The localities are two to four kilometres apart, so this is about
+// where one stops being the obvious name for a place and the next begins.
+const NEAR_METRES = 2500;
+
+/** Metres between two points, on a sphere: plenty for "which neighbourhood is this". */
+function metresBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const radians = (degrees: number) => (degrees * Math.PI) / 180;
+  const dLat = radians(b.lat - a.lat);
+  const dLng = radians(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(radians(a.lat)) * Math.cos(radians(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * The locality a point is near, or null when it is not near any of them. It
+ * is a name to show for a pin, never an address: "Near Gariahat" tells someone
+ * the app has understood roughly where they are, which "Current location"
+ * does not.
+ */
+export function localityNear(point: { lat: number; lng: number }): Place | null {
+  let nearest: Place | null = null;
+  let least = NEAR_METRES;
+  for (const locality of LOCALITIES) {
+    const metres = metresBetween(point, locality);
+    if (metres <= least) {
+      nearest = locality;
+      least = metres;
+    }
+  }
+  return nearest;
+}
+
+/**
+ * Why the device's position could not be had: the browser has no way to give
+ * one, the person (or their settings) said no, or it simply did not come.
+ */
+export type LocatingProblem = "unsupported" | "denied" | "unavailable";
+
+/** Reads the reason out of what currentPosition rejected with. */
+export function locatingProblem(reason: unknown): LocatingProblem {
+  const code = reason instanceof Error ? reason.message : "";
+  return code === "unsupported" || code === "denied" ? code : "unavailable";
+}
+
+/**
+ * Asks the browser where the device is. Rejects with an Error whose message
+ * is a LocatingProblem; the screen has the sentence for each.
+ */
 export function currentPosition(): Promise<{ lat: number; lng: number }> {
   return new Promise((resolve, reject) => {
     if (!("geolocation" in navigator)) {
-      reject(new Error("This browser cannot share its location. Pick an area instead."));
+      reject(new Error("unsupported" satisfies LocatingProblem));
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (position) => resolve({ lat: position.coords.latitude, lng: position.coords.longitude }),
       (error) =>
-        reject(
-          new Error(
-            error.code === error.PERMISSION_DENIED
-              ? "Location access was turned down. Allow it in the browser, or pick an area instead."
-              : "We could not find your location. Try again, or pick an area instead.",
-          ),
-        ),
+        reject(new Error((error.code === error.PERMISSION_DENIED ? "denied" : "unavailable") satisfies LocatingProblem)),
       // maximumAge 0: a pin dropped for a delivery address has to be where the
       // device is now, not where it was when the browser last looked.
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 0 },

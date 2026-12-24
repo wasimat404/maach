@@ -9,18 +9,44 @@ import { ListSkeleton } from "@/components/list-skeleton";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card, CardLink } from "@/components/ui/card";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
-import { dateTime } from "@/lib/format";
+import { api, describeError } from "@/lib/api";
+import type { Language } from "@/lib/i18n/languages";
+import { useFormat, useLanguage, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { useSession } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/messages";
 
 type Notification = Schemas["Notification"];
+type Notices = Messages["notifications"]["notices"];
+/** One kind of notification: its title and its body, each made from the order's number. */
+interface Notice {
+  title: (number: string) => string;
+  body: (number: string) => string;
+}
 
 type Listing =
   | { status: "loading" }
   | { status: "failed"; message: string }
   | { status: "ready"; items: Notification[]; nextCursor: string | null; loadingMore: boolean };
+
+/**
+ * The words of a notification. The API wrote its title and body in English
+ * when the thing happened, and English shows them as they are. The other
+ * languages have their own for each kind the app knows, built from the
+ * order's number; a kind added since is shown in the API's words.
+ */
+function wordsOf(item: Notification, language: Language, notices: Notices): { title: string; body: string } {
+  const { audience, order_number: number } = item.data;
+  if (language !== "en" && audience && number && Object.hasOwn(notices, audience)) {
+    const written: Record<string, Notice> = notices[audience];
+    const notice = Object.hasOwn(written, item.kind) ? written[item.kind] : undefined;
+    if (notice) {
+      return { title: notice.title(number), body: notice.body(number) };
+    }
+  }
+  return { title: item.title, body: item.body };
+}
 
 /**
  * What the customer has been told, newest first. Opening the screen marks
@@ -31,6 +57,11 @@ function NotificationList() {
   const session = useSession();
   const router = useRouter();
   const pathname = usePathname();
+  const words = useT();
+  const t = words.notifications;
+  const errors = words.errors;
+  const f = useFormat();
+  const { language } = useLanguage();
   const [listing, setListing] = React.useState<Listing>({ status: "loading" });
 
   React.useEffect(() => {
@@ -46,7 +77,7 @@ function NotificationList() {
         params: { query: { cursor: cursor ?? undefined } },
       });
       if (!data) {
-        setListing({ status: "failed", message: describeError(error, response) });
+        setListing({ status: "failed", message: describeError(error, response, errors) });
         return;
       }
       setListing({ status: "ready", items: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false });
@@ -56,9 +87,9 @@ function NotificationList() {
         void api.POST("/v1/me/notifications/read", { body: { up_to: newest.created_at } }).catch(() => undefined);
       }
     } catch {
-      setListing({ status: "failed", message: NETWORK_ERROR });
+      setListing({ status: "failed", message: errors.network });
     }
-  }, []);
+  }, [errors]);
 
   const signedIn = session.status === "signed-in";
   React.useEffect(() => {
@@ -69,10 +100,10 @@ function NotificationList() {
 
   return (
     <main className="pb-10">
-      <TopBar title="Notifications" back={{ href: "/account", label: "Your account" }} />
+      <TopBar title={t.title} back={{ href: "/account", label: t.back }} />
 
       <div className="px-gutter pt-5">
-        {!signedIn || listing.status === "loading" ? <ListSkeleton label="Loading…" /> : null}
+        {!signedIn || listing.status === "loading" ? <ListSkeleton label={words.chrome.loading} /> : null}
 
         {signedIn && listing.status === "failed" ? (
           <div>
@@ -80,7 +111,7 @@ function NotificationList() {
               {listing.message}
             </p>
             <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
-              Try again
+              {words.chrome.tryAgain}
             </Button>
           </div>
         ) : null}
@@ -92,7 +123,7 @@ function NotificationList() {
                 <Bell className="size-9" aria-hidden="true" />
               </span>
               <p className="mt-6 max-w-[28ch] text-sm text-text-secondary">
-                Nothing yet. News of your orders will appear here.
+                {t.empty}
               </p>
             </div>
           ) : (
@@ -105,6 +136,7 @@ function NotificationList() {
                   // order page here would not find them.
                   const orderId = item.data.audience === "customer" ? item.data.order_id : undefined;
                   const tint = cn(unread && "border-primary/40 bg-primary-soft");
+                  const said = wordsOf(item, language, t.notices);
                   const body = (
                     <>
                       <div className="flex items-start justify-between gap-3">
@@ -112,12 +144,12 @@ function NotificationList() {
                           {unread ? (
                             <span className="size-2 shrink-0 rounded-chip bg-primary" aria-hidden="true" />
                           ) : null}
-                          {item.title}
-                          {unread ? <span className="sr-only"> (new)</span> : null}
+                          {said.title}
+                          {unread ? <span className="sr-only"> {t.isNew}</span> : null}
                         </h2>
-                        <span className="tabular shrink-0 text-sm text-text-secondary">{dateTime(item.created_at)}</span>
+                        <span className="tabular shrink-0 text-sm text-text-secondary">{f.dateTime(item.created_at)}</span>
                       </div>
-                      <p className="mt-1 text-sm text-text-secondary">{item.body}</p>
+                      <p className="mt-1 text-sm text-text-secondary">{said.body}</p>
                     </>
                   );
                   return (
@@ -143,7 +175,7 @@ function NotificationList() {
                   disabled={listing.loadingMore}
                   onClick={() => void load(listing.nextCursor, listing.items)}
                 >
-                  {listing.loadingMore ? "Loading…" : "Show older"}
+                  {listing.loadingMore ? words.chrome.loading : t.showOlder}
                 </Button>
               ) : null}
             </>

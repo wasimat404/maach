@@ -3,7 +3,8 @@
 import * as React from "react";
 import type { paths, Schemas } from "@maach/api-client";
 
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
+import { api, describeError } from "@/lib/api";
+import { useT } from "@/lib/i18n/provider";
 import type { Place } from "@/lib/place";
 
 type Offer = Schemas["Offer"];
@@ -49,6 +50,9 @@ const MIN_QUERY_LENGTH = 2;
 function useOffers(place: Place, filter: OfferFilter) {
   const [state, setState] = React.useState<Offers>({ status: "loading" });
   const latestRequest = React.useRef(0);
+  // A failure's sentence is kept in the state, so it is part of what the list
+  // is asked for with: a change of language asks again and words it afresh.
+  const errors = useT().errors;
   const { lat, lng } = place;
   const { query = "", category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit } = filter;
   const q = [...query.trim()].length >= MIN_QUERY_LENGTH ? query.trim() : undefined;
@@ -89,15 +93,15 @@ function useOffers(place: Place, filter: OfferFilter) {
         } else if (error?.error.code === "outside_service_area") {
           setState({ status: "elsewhere" });
         } else {
-          setState({ status: "failed", message: describeError(error, response) });
+          setState({ status: "failed", message: describeError(error, response, errors) });
         }
       } catch {
         if (request === latestRequest.current) {
-          setState({ status: "failed", message: NETWORK_ERROR });
+          setState({ status: "failed", message: errors.network });
         }
       }
     },
-    [lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit],
+    [lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit, errors],
   );
 
   React.useEffect(() => {

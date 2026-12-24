@@ -7,9 +7,11 @@ import type { Schemas } from "@maach/api-client";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
+import { api, describeError } from "@/lib/api";
 import { getCart, replaceCart } from "@/lib/cart";
+import { useNames, useT } from "@/lib/i18n/provider";
 import { planReorder, type Reorder } from "@/lib/reorder";
+import type { Messages } from "@/messages";
 
 type Order = Schemas["Order"];
 type Item = Schemas["ShopItem"];
@@ -19,8 +21,11 @@ type Item = Schemas["ShopItem"];
 const PAGE_SIZE = 50;
 const MAX_PAGES = 10;
 
-/** Every listing the shop has today, read page by page. */
-async function listingsOf(slug: string): Promise<Item[]> {
+/**
+ * Every listing the shop has today, read page by page. A failure is thrown as
+ * a sentence from `errors`, the customer's language.
+ */
+async function listingsOf(slug: string, errors: Messages["errors"]): Promise<Item[]> {
   const items: Item[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -32,7 +37,7 @@ async function listingsOf(slug: string): Promise<Item[]> {
       cache: "no-store",
     });
     if (!data) {
-      throw new Error(describeError(error, response));
+      throw new Error(describeError(error, response, errors));
     }
     items.push(...data.items);
     if (!data.next_cursor) {
@@ -51,6 +56,9 @@ async function listingsOf(slug: string): Promise<Item[]> {
  */
 function OrderAgain({ order }: { order: Order }) {
   const router = useRouter();
+  const words = useT();
+  const t = words.orders.again;
+  const named = useNames();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   // Set while the customer is being asked or told something about the plan.
@@ -62,7 +70,7 @@ function OrderAgain({ order }: { order: Order }) {
     setBusy(true);
     setError(null);
     try {
-      const next = planReorder(order, await listingsOf(order.store.slug));
+      const next = planReorder(order, await listingsOf(order.store.slug, words.errors));
       // Straight to the cart when there is nothing to ask and nothing to tell.
       if (next.lines.length > 0 && next.missing.length === 0 && getCart() === null) {
         replaceCart(store, next.lines);
@@ -71,7 +79,7 @@ function OrderAgain({ order }: { order: Order }) {
       }
       setPlan(next);
     } catch (reason) {
-      setError(reason instanceof Error && reason.message ? reason.message : NETWORK_ERROR);
+      setError(reason instanceof Error && reason.message ? reason.message : words.errors.network);
     } finally {
       setBusy(false);
     }
@@ -84,13 +92,14 @@ function OrderAgain({ order }: { order: Order }) {
     }
   };
 
-  const replacing = getCart() !== null;
+  const held = getCart();
+  const missing = plan ? plan.missing.map((names) => named(names).name) : [];
 
   return (
     <>
       <Button variant="secondary" fullWidth className="mt-6" disabled={busy} onClick={() => void start()}>
         <Repeat aria-hidden="true" />
-        {busy ? "Checking what is on sale…" : "Order again"}
+        {busy ? t.checking : t.button}
       </Button>
       {error ? (
         <p role="alert" className="mt-3 rounded-card bg-danger-soft p-4 text-sm text-danger">
@@ -103,28 +112,24 @@ function OrderAgain({ order }: { order: Order }) {
           <DialogContent>
             {plan.lines.length === 0 ? (
               <>
-                <DialogTitle>Not on sale today</DialogTitle>
-                <DialogDescription>
-                  {order.store.name} does not have {plan.missing.join(", ")} right now. Nothing was added to your cart.
-                </DialogDescription>
+                <DialogTitle>{t.nothing.title}</DialogTitle>
+                <DialogDescription>{t.nothing.line(order.store.name, missing)}</DialogDescription>
                 <DialogFooter>
-                  <Button onClick={() => setPlan(null)}>Close</Button>
+                  <Button onClick={() => setPlan(null)}>{t.nothing.close}</Button>
                 </DialogFooter>
               </>
             ) : (
               <>
-                <DialogTitle>{replacing ? "Replace your cart?" : "Some of it is not on sale today"}</DialogTitle>
+                <DialogTitle>{held ? t.replace.title : t.partly.title}</DialogTitle>
                 <DialogDescription>
-                  {replacing ? `Your cart has fish from ${getCart()?.store.name}; ordering again will empty it first. ` : ""}
-                  {plan.missing.length > 0
-                    ? `${order.store.name} does not have ${plan.missing.join(", ")} right now, so ${plan.lines.length === 1 ? "only one thing" : `only ${plan.lines.length} things`} will go in.`
-                    : ""}
+                  {held ? `${t.replace.line(held.store.name)} ` : ""}
+                  {missing.length > 0 ? t.partly.line(order.store.name, missing, plan.lines.length) : ""}
                 </DialogDescription>
                 <DialogFooter>
                   <Button variant="secondary" onClick={() => setPlan(null)}>
-                    {replacing ? "Keep my cart" : "Cancel"}
+                    {held ? t.replace.keep : t.partly.keep}
                   </Button>
-                  <Button onClick={confirm}>{replacing ? "Replace it" : "Add what there is"}</Button>
+                  <Button onClick={confirm}>{held ? t.replace.confirm : t.partly.confirm}</Button>
                 </DialogFooter>
               </>
             )}

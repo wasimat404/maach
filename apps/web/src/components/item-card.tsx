@@ -1,11 +1,14 @@
+"use client";
+
 import Image from "next/image";
 import type { Schemas } from "@maach/api-client";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { rupees, until, weight } from "@/lib/format";
+import { rupees } from "@/lib/format";
+import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { dealOn, percentOff } from "@/lib/offer";
-import { photoFor } from "@/photos";
+import { usePicture } from "@/lib/use-picture";
 
 type Item = Schemas["ShopItem"];
 
@@ -23,9 +26,14 @@ interface ItemCardProps {
 
 /** One fish a store sells: its names, price per kilogram and the cuts on offer. */
 function ItemCard({ item, controls, footer, save }: ItemCardProps) {
-  const photo = photoFor(item.fish);
+  const photo = usePicture()(item.fish);
   const deal = dealOn(item);
   const off = percentOff(item);
+  const words = useT();
+  const t = words.shop.item;
+  const f = useFormat();
+  const named = useNames();
+  const { name, other } = named(item.names);
   return (
     <Card elevation="raised">
       <div className="flex items-start gap-3">
@@ -33,25 +41,25 @@ function ItemCard({ item, controls, footer, save }: ItemCardProps) {
             cannot see it; otherwise one of its kind, as decoration. */}
         <Image
           src={photo.image}
-          alt={photo.exact ? photo.alt : ""}
+          alt={photo.alt}
           placeholder="blur"
           sizes="56px"
           className="size-14 shrink-0 rounded-card object-cover"
         />
         <div className="min-w-0 flex-1">
-          <h3 className="font-heading text-text">{item.names.en}</h3>
-          {item.names.bn ? (
-            <p lang="bn" className="text-sm text-text-secondary">
-              {item.names.bn}
+          <h3 className="font-heading text-text">{name}</h3>
+          {other ? (
+            <p lang={other.lang} className="text-sm text-text-secondary">
+              {other.name}
             </p>
           ) : null}
         </div>
         <p className="tabular shrink-0 text-right">
           <span className="text-xl font-heading text-text">{rupees(deal?.price_per_kg_paise ?? item.price_per_kg_paise)}</span>
-          <span className="text-sm text-text-secondary"> /kg</span>
+          <span className="text-sm text-text-secondary"> {words.units.perKg}</span>
           {deal ? (
             <s className="block text-sm text-text-muted">
-              <span className="sr-only">usually </span>
+              <span className="sr-only">{t.usually} </span>
               {rupees(item.price_per_kg_paise)}
             </s>
           ) : null}
@@ -63,12 +71,11 @@ function ItemCard({ item, controls, footer, save }: ItemCardProps) {
         <p className="mt-3 flex flex-wrap gap-2">
           {deal ? (
             <Badge tone="danger" className="tabular">
-              {off !== null ? `${off}% off ` : "On offer "}
-              {until(deal.ends_at)}
+              {off !== null ? t.dealOff(off, f.until(deal.ends_at)) : t.dealOn(f.until(deal.ends_at))}
             </Badge>
           ) : null}
-          {item.available && item.fresh_today ? <Badge tone="success">Fresh today</Badge> : null}
-          {item.new ? <Badge tone="info">New</Badge> : null}
+          {item.available && item.fresh_today ? <Badge tone="success">{t.freshToday}</Badge> : null}
+          {item.new ? <Badge tone="info">{t.isNew}</Badge> : null}
         </p>
       ) : null}
 
@@ -81,24 +88,24 @@ function ItemCard({ item, controls, footer, save }: ItemCardProps) {
       ) : item.available ? (
         <>
           {item.cuts.length > 0 ? (
-            <ul aria-label="Cuts" className="mt-3 flex flex-wrap gap-2">
+            <ul aria-label={t.cuts} className="mt-3 flex flex-wrap gap-2">
               {item.cuts.map((cut) => (
                 <li key={cut.code} className="rounded-chip bg-primary-soft px-3 py-1 text-sm text-text">
-                  {cut.names.en}
+                  {named(cut.names).name}
                   {cut.surcharge_per_kg_paise > 0 ? (
-                    <span className="text-text-secondary"> +{rupees(cut.surcharge_per_kg_paise)}/kg</span>
+                    <span className="text-text-secondary">{` +${rupees(cut.surcharge_per_kg_paise)}${words.units.perKg}`}</span>
                   ) : null}
                 </li>
               ))}
             </ul>
           ) : null}
           <p className="mt-3 text-sm text-text-secondary">
-            From {weight(item.min_order_grams)}, in steps of {weight(item.step_grams)}
+            {t.fromInSteps(f.weight(item.min_order_grams), f.weight(item.step_grams))}
           </p>
         </>
       ) : (
         <div className="mt-3">
-          <Badge tone="neutral">Sold out today</Badge>
+          <Badge tone="neutral">{t.soldOut}</Badge>
         </div>
       )}
       {footer}

@@ -1,3 +1,37 @@
 import type { place as source } from "../en/place.ts";
 
-export const place: typeof source = {};
+export const place: typeof source = {
+  deliverTo: "ডেলিভারি হবে",
+  pickerTitle: "কোথায় ডেলিভারি করব?",
+  pickerLine: "এই জায়গার দোকান ও দাম দেখানো হয়।",
+  useCurrent: "আমার এখনকার জায়গা ব্যবহার করুন",
+  finding: "আপনাকে খোঁজা হচ্ছে…",
+  currentLocation: "এখনকার জায়গা",
+  near: (area) => `${area}-এর কাছে`,
+  yourAddresses: "আপনার ঠিকানা",
+  manage: "বদলান",
+  pickArea: "অথবা একটি এলাকা বেছে নিন",
+  signInToSave: { before: "পরের বারের জন্য ঠিকানা সেভ করতে ", link: "সাইন ইন", after: " করুন।" },
+  locating: {
+    unsupported: "এই ব্রাউজার তার অবস্থান জানাতে পারে না। তার বদলে একটি এলাকা বেছে নিন।",
+    denied: "অবস্থান জানার অনুমতি দেওয়া হয়নি। ব্রাউজারে অনুমতি দিন, অথবা একটি এলাকা বেছে নিন।",
+    unavailable: "আপনার অবস্থান পাওয়া গেল না। আবার চেষ্টা করুন, অথবা একটি এলাকা বেছে নিন।",
+  },
+  localities: {
+    Alipore: "আলিপুর",
+    Ballygunge: "বালিগঞ্জ",
+    Behala: "বেহালা",
+    "Dum Dum": "দমদম",
+    Garia: "গড়িয়া",
+    Gariahat: "গড়িয়াহাট",
+    Howrah: "হাওড়া",
+    Jadavpur: "যাদবপুর",
+    Kasba: "কসবা",
+    "New Town": "নিউ টাউন",
+    "Park Street": "পার্ক স্ট্রিট",
+    "Salt Lake": "সল্টলেক",
+    "Salt Lake Sector V": "সল্টলেক সেক্টর ফাইভ",
+    Shyambazar: "শ্যামবাজার",
+    Tollygunge: "টালিগঞ্জ",
+  },
+};

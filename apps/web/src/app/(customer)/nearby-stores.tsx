@@ -1,16 +1,18 @@
 "use client";
 
 import * as React from "react";
-import type { Schemas } from "@maach/api-client";
+import type { ApiError, Schemas } from "@maach/api-client";
 
 import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
 import { Button } from "@/components/ui/button";
 import { Card, CardLink } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
-import { distance, initials } from "@/lib/format";
+import { api, describeError } from "@/lib/api";
+import { initials } from "@/lib/format";
+import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import type { Place } from "@/lib/place";
+import { usePlaceName } from "@/lib/use-place-name";
 
 type Shop = Schemas["Shop"];
 
@@ -19,13 +21,19 @@ type Listing =
   | { status: "ready"; shops: Shop[]; nextCursor: string | null; loadingMore: boolean }
   // "elsewhere" is a place we do not serve; it gets its own wording, not an error box.
   | { status: "elsewhere" }
-  | { status: "failed"; message: string };
+  // The API's refusal and its headers, or nothing when the API was not reached:
+  // kept so that the sentence follows the language if that is changed.
+  | { status: "failed"; refusal: { error: ApiError | undefined; response: Response } | null };
 
 /** The stores that deliver to a place: open ones first, then nearest first. */
 function NearbyStores({ place }: { place: Place }) {
   const [listing, setListing] = React.useState<Listing>({ status: "loading" });
   // Only the latest request may write to state; one for a previous place is dropped.
   const latestRequest = React.useRef(0);
+  const words = useT();
+  const t = words.home.shops;
+  const f = useFormat();
+  const where = usePlaceName()(place);
 
   const load = React.useCallback(
     async (cursor: string | null, shown: Shop[]) => {
@@ -43,11 +51,11 @@ function NearbyStores({ place }: { place: Place }) {
         } else if (error?.error.code === "outside_service_area") {
           setListing({ status: "elsewhere" });
         } else {
-          setListing({ status: "failed", message: describeError(error, response) });
+          setListing({ status: "failed", refusal: { error, response } });
         }
       } catch {
         if (request === latestRequest.current) {
-          setListing({ status: "failed", message: NETWORK_ERROR });
+          setListing({ status: "failed", refusal: null });
         }
       }
     },
@@ -62,7 +70,7 @@ function NearbyStores({ place }: { place: Place }) {
     return (
       <div className="mt-8">
         <p className="sr-only" aria-live="polite">
-          Finding fish shops near {place.label}…
+          {t.finding(where)}
         </p>
         <Skeleton className="h-6 w-3/4" />
         <div className="mt-4 grid gap-card-gap">
@@ -84,10 +92,8 @@ function NearbyStores({ place }: { place: Place }) {
   if (listing.status === "elsewhere") {
     return (
       <Card elevation="raised" className="mt-8 animate-rise">
-        <h2 className="text-xl text-text">We are not there yet</h2>
-        <p className="mt-2 text-sm text-text-secondary">
-          MAACH delivers in Kolkata, Howrah, Salt Lake and New Town. Choose a place there to see its fish shops.
-        </p>
+        <h2 className="text-xl text-text">{t.elsewhereHeading}</h2>
+        <p className="mt-2 text-sm text-text-secondary">{t.elsewhereLine}</p>
       </Card>
     );
   }
@@ -96,10 +102,12 @@ function NearbyStores({ place }: { place: Place }) {
     return (
       <div className="mt-8">
         <p role="alert" className="rounded-card bg-danger-soft p-4 text-sm text-danger">
-          {listing.message}
+          {listing.refusal
+            ? describeError(listing.refusal.error, listing.refusal.response, words.errors)
+            : words.errors.network}
         </p>
         <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
-          Try again
+          {words.chrome.tryAgain}
         </Button>
       </div>
     );
@@ -108,10 +116,8 @@ function NearbyStores({ place }: { place: Place }) {
   if (listing.shops.length === 0) {
     return (
       <Card elevation="raised" className="mt-8 animate-rise">
-        <h2 className="text-xl text-text">No fish shops deliver here yet</h2>
-        <p className="mt-2 text-sm text-text-secondary">
-          Nobody reaches {place.label} at the moment. Try a nearby area, or check back soon.
-        </p>
+        <h2 className="text-xl text-text">{t.noneHeading}</h2>
+        <p className="mt-2 text-sm text-text-secondary">{t.noneLine(where)}</p>
       </Card>
     );
   }
@@ -119,7 +125,7 @@ function NearbyStores({ place }: { place: Place }) {
   return (
     <section aria-labelledby="nearby-heading" className="mt-8">
       <h2 id="nearby-heading" className="text-xl text-text">
-        Fish shops delivering to {place.label}
+        {t.heading(where)}
       </h2>
       <ul className="mt-4 grid gap-card-gap">
         {listing.shops.map((shop, index) => (
@@ -140,8 +146,8 @@ function NearbyStores({ place }: { place: Place }) {
                   <ShopRating shop={shop} />
                 </div>
                 <p className="tabular mt-2 text-sm text-text-secondary">
-                  {shop.distance_m !== null ? `${distance(shop.distance_m)} · ` : ""}
-                  {deliveryTerms(shop)}
+                  {shop.distance_m !== null ? `${f.distance(shop.distance_m)} · ` : ""}
+                  {deliveryTerms(shop, words.shopStatus)}
                 </p>
               </div>
             </CardLink>
@@ -156,7 +162,7 @@ function NearbyStores({ place }: { place: Place }) {
           disabled={listing.loadingMore}
           onClick={() => void load(listing.nextCursor, listing.shops)}
         >
-          {listing.loadingMore ? "Loading…" : "Show more shops"}
+          {listing.loadingMore ? words.chrome.loading : t.more}
         </Button>
       ) : null}
     </section>

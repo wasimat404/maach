@@ -18,17 +18,18 @@ import {
   arrangementFrom,
   narrowings,
   NOTHING,
-  SORTS,
   toggleToday,
   toOfferFilter,
   toParams,
   type Arrangement,
 } from "@/lib/arrangement";
+import { useLanguage, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { payPerKg } from "@/lib/offer";
 import type { Place } from "@/lib/place";
 import { MIN_QUERY_LENGTH, useOffers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
+import { usePlaceName } from "@/lib/use-place-name";
 import { cn } from "@/lib/utils";
 import { WATERS } from "@/photos";
 
@@ -66,26 +67,27 @@ function cheapest(offers: Offer[]): Set<string> {
  */
 function ExploreScreen() {
   const place = usePlace();
+  const t = useT().explore;
   return (
     <main className="min-h-dvh bg-surface px-gutter pb-6 pt-4">
       <header className="flex items-center gap-2">
         <Link
           href="/"
-          aria-label="Home"
+          aria-label={t.home}
           data-ripple=""
           className="relative -ml-2.5 flex size-11 shrink-0 items-center justify-center rounded-chip text-text transition-transform duration-200 ease-soft active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronLeft className="size-6" aria-hidden="true" />
         </Link>
-        <h1 className="text-2xl text-text">Explore seafood</h1>
+        <h1 className="text-2xl text-text">{t.title}</h1>
       </header>
 
       {place.status === "none" ? (
         <Card elevation="raised" className="mt-6 animate-rise">
-          <h2 className="text-xl text-text">Choose where to deliver first</h2>
-          <p className="mt-2 text-sm text-text-secondary">We show the fish that the shops near you have today.</p>
+          <h2 className="text-xl text-text">{t.noPlace.heading}</h2>
+          <p className="mt-2 text-sm text-text-secondary">{t.noPlace.line}</p>
           <Button asChild className="mt-4">
-            <Link href="/">Choose a place</Link>
+            <Link href="/">{t.noPlace.choose}</Link>
           </Button>
         </Card>
       ) : null}
@@ -98,6 +100,10 @@ function ExploreScreen() {
 function Catalogue({ place }: { place: Place }) {
   const router = useRouter();
   const params = useSearchParams();
+  const words = useT();
+  const t = words.explore;
+  const { speech } = useLanguage();
+  const placeName = usePlaceName();
   // The address bar is the one record of what is chosen; this reads it.
   const arrangement = React.useMemo(() => arrangementFrom(params), [params]);
   const [filtering, setFiltering] = React.useState(false);
@@ -132,15 +138,14 @@ function Catalogue({ place }: { place: Place }) {
   const filter = React.useMemo(() => toOfferFilter(arrangement, query), [arrangement, query]);
   const { state, retry, more } = useOffers(place, filter);
 
-  const chips = narrowings(arrangement);
-  const sort = SORTS.find((option) => option.value === arrangement.sort) ?? SORTS[0]!;
+  const chips = narrowings(arrangement, words);
   // Only once every page is in can a price be called the best of its fish.
   const best = state.status === "ready" && !state.nextCursor ? cheapest(state.offers) : new Set<string>();
 
   return (
     <>
       <label htmlFor="explore-search" className="sr-only">
-        Search for a fish
+        {t.search.label}
       </label>
       <div className="relative mt-4">
         <Search
@@ -156,12 +161,12 @@ function Catalogue({ place }: { place: Place }) {
             setVoiceProblem(null);
             setTyped(event.target.value);
           }}
-          placeholder={hearing === null ? "Find your favorite catch" : "Listening…"}
+          placeholder={hearing === null ? t.search.placeholder : t.search.listening}
           className="h-[3.25rem] w-full rounded-field bg-primary-soft/70 pl-12 pr-14 text-base text-text transition-shadow duration-200 ease-soft placeholder:text-text-secondary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/15"
         />
         <VoiceSearch
-          // English as it is spoken in India, until the app has a language setting to follow.
-          lang="en-IN"
+          // The language the app is being read in, as it is spoken in India.
+          lang={speech}
           onHearing={setHearing}
           onQuery={setTyped}
           onProblem={setVoiceProblem}
@@ -169,7 +174,7 @@ function Catalogue({ place }: { place: Place }) {
         />
       </div>
       <p aria-live="polite" className={voiceProblem || hearing !== null ? "mt-2 text-sm text-text-secondary" : "sr-only"}>
-        {voiceProblem ?? (hearing !== null ? "Listening. Say the name of a fish." : "")}
+        {voiceProblem ?? (hearing !== null ? t.search.listeningHint : "")}
       </p>
 
       <div className="mt-4">
@@ -178,7 +183,7 @@ function Catalogue({ place }: { place: Place }) {
 
       <section aria-labelledby="waters-heading" className="mt-6">
         <h2 id="waters-heading" className="text-lg text-text">
-          Shop categories
+          {t.waters.heading}
         </h2>
         {/* The row scrolls sideways on a narrow phone; the gutter is bled so chips reach the edge. */}
         <div
@@ -186,16 +191,16 @@ function Catalogue({ place }: { place: Place }) {
           aria-labelledby="waters-heading"
           className="-mx-gutter mt-3 flex gap-2 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {[{ value: undefined, label: "All fish" }, ...WATERS].map((water) => {
-            const selected = water.value === arrangement.habitat;
+          {[undefined, ...WATERS.map((water) => water.value)].map((water) => {
+            const selected = water === arrangement.habitat;
             return (
               <button
-                key={water.label}
+                key={water ?? "all"}
                 type="button"
                 role="radio"
                 aria-checked={selected}
                 data-ripple=""
-                onClick={() => show({ ...arrangement, habitat: water.value }, query)}
+                onClick={() => show({ ...arrangement, habitat: water }, query)}
                 className={cn(
                   "relative h-10 shrink-0 rounded-card border px-4 text-sm transition-[transform,background-color,border-color,color] duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                   selected
@@ -203,7 +208,7 @@ function Catalogue({ place }: { place: Place }) {
                     : "border-border bg-surface font-medium text-text hover:border-primary/40",
                 )}
               >
-                {water.label}
+                {water ? words.catalogue.waters[water].label : t.waters.all}
               </button>
             );
           })}
@@ -220,14 +225,14 @@ function Catalogue({ place }: { place: Place }) {
         <section aria-labelledby="active-heading" className="mt-5 animate-fade">
           <div className="flex items-baseline justify-between gap-3">
             <h2 id="active-heading" className="text-sm text-text-secondary">
-              Active filters
+              {t.active.heading}
             </h2>
             <button
               type="button"
               onClick={() => show({ ...NOTHING, sort: arrangement.sort }, query)}
               className="rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Clear all
+              {t.active.clear}
             </button>
           </div>
           <ul className="mt-2 flex flex-wrap gap-2">
@@ -236,7 +241,7 @@ function Catalogue({ place }: { place: Place }) {
                 <button
                   type="button"
                   data-ripple=""
-                  aria-label={`Remove ${chip.label}`}
+                  aria-label={t.active.remove(chip.label)}
                   onClick={() => show(chip.without, query)}
                   className="tabular relative inline-flex h-8 animate-pop items-center gap-2 rounded-button bg-primary-soft pl-3 pr-2 text-xs font-heading text-primary transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -255,8 +260,8 @@ function Catalogue({ place }: { place: Place }) {
             {state.status === "ready"
               ? // The API pages its answer and gives no total, so a count is only
                 // exact once the last page is in.
-                `${state.offers.length}${state.nextCursor ? "+" : ""} fresh ${state.offers.length === 1 ? "choice" : "choices"}`
-              : "Fresh choices"}
+                t.choices.count(state.offers.length, Boolean(state.nextCursor))
+              : t.choices.heading}
           </h2>
           <button
             type="button"
@@ -266,18 +271,16 @@ function Catalogue({ place }: { place: Place }) {
           >
             <SlidersHorizontal className="size-4" aria-hidden="true" />
             {/* Says the order in force, as the design's does, once one is chosen. */}
-            {arrangement.sort === "relevance" ? "Filter" : sort.short}
-            <span className="sr-only">: open filters and sorting</span>
+            {t.filter.button[arrangement.sort]}
+            <span className="sr-only">{t.filter.hint}</span>
           </button>
         </div>
 
         <div className="mt-4">
-          {state.status === "loading" ? <ListSkeleton label="Finding what is on sale…" /> : null}
+          {state.status === "loading" ? <ListSkeleton label={t.finding} /> : null}
 
           {state.status === "elsewhere" ? (
-            <p className="text-sm text-text-secondary">
-              MAACH delivers in Kolkata, Howrah, Salt Lake and New Town. Choose a place there to see its fish.
-            </p>
+            <p className="text-sm text-text-secondary">{t.elsewhere}</p>
           ) : null}
 
           {state.status === "failed" ? (
@@ -286,7 +289,7 @@ function Catalogue({ place }: { place: Place }) {
                 {state.message}
               </p>
               <Button variant="secondary" className="mt-4" onClick={retry}>
-                Try again
+                {words.chrome.tryAgain}
               </Button>
             </div>
           ) : null}
@@ -294,13 +297,11 @@ function Catalogue({ place }: { place: Place }) {
           {state.status === "ready" && state.offers.length === 0 ? (
             <div>
               <p className="text-sm text-text-secondary">
-                {searching
-                  ? `No shop delivering to ${place.label} has “${query}” today.`
-                  : `No shop delivering to ${place.label} has any of these today.`}
+                {searching ? t.noneFor(placeName(place), query) : t.none(placeName(place))}
               </p>
               {chips.length > 0 ? (
                 <Button variant="secondary" className="mt-4" onClick={() => show({ ...NOTHING, sort: arrangement.sort }, query)}>
-                  Clear the filters
+                  {t.clearFilters}
                 </Button>
               ) : null}
             </div>
@@ -317,7 +318,7 @@ function Catalogue({ place }: { place: Place }) {
               </ul>
               {state.nextCursor ? (
                 <Button variant="secondary" fullWidth className="mt-4" disabled={state.loadingMore} onClick={more}>
-                  {state.loadingMore ? "Loading…" : "Show more fish"}
+                  {state.loadingMore ? words.chrome.loading : t.more}
                 </Button>
               ) : null}
             </>

@@ -19,6 +19,7 @@ import {
   toOfferFilter,
   type Arrangement,
 } from "@/lib/arrangement";
+import { useT } from "@/lib/i18n/provider";
 import type { Place } from "@/lib/place";
 import { useOffers, type Sort } from "@/lib/use-offers";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,8 @@ interface ChoicesProps extends Omit<FilterSheetProps, "open" | "onOpenChange"> {
 }
 
 function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) {
+  const words = useT();
+  const t = words.explore;
   const [draft, setDraft] = React.useState(arrangement);
   const set = (change: Partial<Arrangement>) => setDraft((current) => ({ ...current, ...change }));
 
@@ -71,7 +74,9 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
   }, [draft]);
   const { state } = useOffers(place, { ...toOfferFilter(settled, query), limit: COUNT_LIMIT });
   const count =
-    state.status === "ready" && settled === draft ? `${state.offers.length}${state.nextCursor ? "+" : ""}` : null;
+    state.status === "ready" && settled === draft
+      ? { shown: state.offers.length, more: Boolean(state.nextCursor) }
+      : null;
 
   const price = draft.price ?? [PRICE.min, PRICE.max];
 
@@ -79,12 +84,12 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
     <>
       <header className="flex items-start justify-between gap-4 px-card">
         <div>
-          <DialogTitle>Filter seafood</DialogTitle>
-          <DialogDescription className="mt-1">Find exactly what you are looking for</DialogDescription>
+          <DialogTitle>{t.sheet.title}</DialogTitle>
+          <DialogDescription className="mt-1">{t.sheet.description}</DialogDescription>
         </div>
         <button
           type="button"
-          aria-label="Close"
+          aria-label={t.sheet.close}
           data-ripple=""
           onClick={onClose}
           className="relative flex size-10 shrink-0 items-center justify-center rounded-card bg-bg text-text transition-transform duration-200 ease-soft active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -95,7 +100,7 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
 
       <div className="mt-4 flex-1 space-y-6 overflow-y-auto border-t border-border px-card py-5">
         <section>
-          <h3 className="font-heading text-text">Today</h3>
+          <h3 className="font-heading text-text">{t.today.heading}</h3>
           <TodayToggles
             on="card"
             value={draft.today}
@@ -104,14 +109,20 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
           />
         </section>
         <Chips
-          heading="Water"
-          options={[{ value: undefined, label: "Any" }, ...WATERS]}
+          heading={t.sheet.water}
+          options={[
+            { value: undefined, label: t.sheet.any },
+            ...WATERS.map((water) => ({ value: water.value, label: words.catalogue.waters[water.value].label })),
+          ]}
           value={draft.habitat}
           onChange={(habitat) => set({ habitat })}
         />
         <Chips
-          heading="Kind"
-          options={[{ value: undefined, label: "Any" }, ...KINDS]}
+          heading={t.sheet.kind}
+          options={[
+            { value: undefined, label: t.sheet.any },
+            ...KINDS.map((kind) => ({ value: kind.value, label: words.catalogue.kinds[kind.value] })),
+          ]}
           value={draft.kind}
           onChange={(kind) => set({ kind })}
         />
@@ -119,10 +130,10 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
         <section aria-labelledby="filter-price">
           <div className="flex items-baseline justify-between gap-3">
             <h3 id="filter-price" className="font-heading text-text">
-              Price per kg
+              {t.price.heading}
             </h3>
             <p className="tabular text-sm font-heading text-primary" aria-live="polite">
-              {draft.price ? priceLabel(draft.price) : "Any price"}
+              {draft.price ? priceLabel(draft.price, t.price) : t.price.any}
             </p>
           </div>
           <div className="mt-3 px-1">
@@ -131,8 +142,8 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
               max={PRICE.max}
               step={PRICE.step}
               value={price}
-              labels={["Lowest price per kilogram", "Highest price per kilogram"]}
-              format={(value) => `${value} rupees`}
+              labels={[t.price.lowest, t.price.highest]}
+              format={t.price.rupees}
               // Both thumbs back at the ends is "any price" again.
               onChange={([low, high]) => set({ price: low === PRICE.min && high === PRICE.max ? null : [low, high] })}
             />
@@ -144,21 +155,27 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
         </section>
 
         <Chips
-          heading="Shop rating"
-          options={[{ value: undefined, label: "Any rating" }, ...RATINGS.map((rating) => ({ value: rating, label: `${rating}+ ★` }))]}
+          heading={t.sheet.rating}
+          options={[
+            { value: undefined, label: t.sheet.anyRating },
+            ...RATINGS.map((rating) => ({ value: rating, label: `${rating}+ ★` })),
+          ]}
           value={draft.minRating}
           onChange={(minRating) => set({ minRating })}
         />
         <Chips
-          heading="Preparation style"
-          options={[{ value: undefined, label: "Any" }, ...CUTS]}
+          heading={t.sheet.cut}
+          options={[
+            { value: undefined, label: t.sheet.any },
+            ...CUTS.map((cut) => ({ value: cut.value, label: t.cuts[cut.value] })),
+          ]}
           value={draft.cut}
           onChange={(cut) => set({ cut })}
         />
 
         <section>
           <label htmlFor="filter-sort" className="font-heading text-text">
-            Sort by
+            {t.sheet.sortBy}
           </label>
           <Select
             id="filter-sort"
@@ -168,7 +185,7 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
           >
             {SORTS.map((sort) => (
               <option key={sort.value} value={sort.value}>
-                {sort.label}
+                {t.sorts[sort.value]}
               </option>
             ))}
           </Select>
@@ -177,7 +194,7 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
 
       <footer className="flex gap-3 border-t border-border px-card pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">
         <Button variant="ghost" className="bg-primary-soft" onClick={() => setDraft(NOTHING)}>
-          Reset all
+          {t.sheet.reset}
         </Button>
         <Button
           className="flex-1 justify-between"
@@ -186,7 +203,7 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
             onClose();
           }}
         >
-          <span aria-live="polite">{count === null ? "Show fish" : `Show ${count} fish`}</span>
+          <span aria-live="polite">{count === null ? t.sheet.show : t.sheet.showCount(count.shown, count.more)}</span>
           <ChevronRight aria-hidden="true" />
         </Button>
       </footer>

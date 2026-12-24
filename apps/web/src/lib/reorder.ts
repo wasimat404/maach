@@ -11,12 +11,16 @@ import type { CartLine } from "@/lib/cart";
 
 type Order = Schemas["Order"];
 type Item = Schemas["ShopItem"];
+type Names = Order["items"][number]["names"];
 
 interface Reorder {
   /** What can go in the cart. */
   lines: CartLine[];
-  /** The fish that cannot, by the names they had on the order. */
-  missing: string[];
+  /**
+   * The fish that cannot, by the names they had on the order: in each
+   * language the order has, for the screen to show in the customer's.
+   */
+  missing: Names[];
 }
 
 /**
@@ -48,7 +52,7 @@ function planReorder(order: Order, items: Item[]): Reorder {
     const cut = item?.cuts.find((c) => c.code === line.cut_code);
     const grams = item && cut ? sellable(line.quantity_grams, left.get(item.id) ?? 0, item) : 0;
     if (!item || !cut || grams === 0) {
-      plan.missing.push(line.names.en);
+      plan.missing.push(line.names);
       continue;
     }
     left.set(item.id, (left.get(item.id) ?? 0) - grams);

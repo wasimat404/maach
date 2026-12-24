@@ -8,6 +8,7 @@ import type { Schemas } from "@maach/api-client";
 
 import { AccountLink, useUnreadCount } from "@/components/account-link";
 import { BrandMark } from "@/components/brand-mark";
+import { LanguageChoice } from "@/components/language-setting";
 import { LocationPicker } from "@/components/location-picker";
 import { OfferTile } from "@/components/offer-card";
 import { PlaceBar } from "@/components/place-bar";
@@ -16,11 +17,13 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Water } from "@/components/water";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { percentOff } from "@/lib/offer";
 import { choosePlace, placeFromAddress, type Place } from "@/lib/place";
 import { useOffers, type Offers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
+import { usePlaceName } from "@/lib/use-place-name";
 import { useSession } from "@/lib/use-session";
 import { fisherman, ilishOnIce, KINDS, prawnsOnLeaf, WATERS } from "@/photos";
 
@@ -29,6 +32,8 @@ import { NearbyStores } from "./nearby-stores";
 function Home() {
   const place = usePlace();
   const session = useSession();
+  const words = useT();
+  const t = words.home.first;
 
   // A customer who signs in on a new device has addresses but no place chosen
   // in this browser yet. Start them from their default address rather than
@@ -69,15 +74,15 @@ function Home() {
 
         {place.status === "none" ? (
           <div className="animate-rise">
-            <h1 className="mt-8 max-w-[16ch] text-2xl leading-tight">Fresh fish from shops near you</h1>
-            <p className="mt-3 max-w-[34ch] text-sm text-on-primary/80">
-              Tell us where to deliver and we will show the fish shops that reach you.
-            </p>
+            <h1 className="mt-8 max-w-[16ch] text-2xl leading-tight">{t.heading}</h1>
+            <p className="mt-3 max-w-[34ch] text-sm text-on-primary/80">{t.line}</p>
+            {/* Before anything else is read: the three languages, each in itself. */}
+            <LanguageChoice onWater label={t.language} className="mt-5 max-w-xs" />
             {/* What is on the counters this morning. */}
             <div className="mt-6 grid h-44 grid-cols-3 grid-rows-2 gap-2">
               <Image
                 src={ilishOnIce}
-                alt="Ilish on ice at a fish market"
+                alt={t.ilishAlt}
                 priority
                 placeholder="blur"
                 sizes="(min-width: 448px) 275px, 62vw"
@@ -85,14 +90,14 @@ function Home() {
               />
               <Image
                 src={prawnsOnLeaf}
-                alt="Raw prawns on a banana leaf"
+                alt={t.prawnsAlt}
                 placeholder="blur"
                 sizes="(min-width: 448px) 135px, 30vw"
                 className="size-full rounded-card object-cover"
               />
               <Image
                 src={fisherman}
-                alt="A fisherman pulling in his net from a wooden boat"
+                alt={t.fishermanAlt}
                 placeholder="blur"
                 sizes="(min-width: 448px) 135px, 30vw"
                 className="size-full rounded-card object-cover"
@@ -106,7 +111,7 @@ function Home() {
         {place.status === "loading" ? (
           <>
             <p className="sr-only" aria-live="polite">
-              Loading…
+              {words.chrome.loading}
             </p>
             <Skeleton className="h-14 rounded-card bg-surface shadow-float" />
           </>
@@ -145,6 +150,9 @@ function onePerFish(offers: Offer[]): Offer[] {
  */
 function Storefront({ place }: { place: Place }) {
   const unread = useUnreadCount();
+  const words = useT();
+  const t = words.home;
+  const where = usePlaceName()(place);
   const { state, retry } = useOffers(place, { limit: LOADED });
   const offers = state.status === "ready" ? state.offers : [];
   const fish = onePerFish(offers);
@@ -164,7 +172,7 @@ function Storefront({ place }: { place: Place }) {
           <Link
             href="/notifications"
             data-ripple=""
-            aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+            aria-label={t.notifications(unread)}
             className="relative flex size-11 items-center justify-center rounded-card bg-bg text-text transition-transform duration-200 ease-soft active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Bell className="size-5" aria-hidden="true" />
@@ -182,7 +190,7 @@ function Storefront({ place }: { place: Place }) {
           className="relative mt-5 flex h-[3.25rem] items-center gap-3 rounded-field border border-border bg-bg/60 px-4 text-sm text-text-secondary transition-transform duration-200 ease-soft active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Search className="size-5 shrink-0" aria-hidden="true" />
-          Search rohu, prawns, pomfret…
+          {t.search}
         </Link>
       </header>
 
@@ -190,21 +198,21 @@ function Storefront({ place }: { place: Place }) {
         <Water className="animate-rise rounded-sheet p-5 pr-[45%]">
           <Image
             src={ilishOnIce}
-            alt="Ilish on ice"
+            alt={t.banner.alt}
             priority
             placeholder="blur"
             sizes="(min-width: 448px) 160px, 36vw"
             className="absolute inset-y-4 right-4 h-[calc(100%-2rem)] w-[38%] rounded-[14px] object-cover shadow-float"
           />
-          <p className="text-2xs font-heading uppercase tracking-wide">Today&apos;s fresh catch</p>
-          <p className="mt-2 text-2xl font-heading leading-[1.15] tracking-[-0.015em]">From coast to kitchen.</p>
-          <p className="mt-2 text-xs text-on-primary/85">Cleaned, packed &amp; chilled</p>
+          <p className="text-2xs font-heading uppercase tracking-wide">{t.banner.eyebrow}</p>
+          <p className="mt-2 text-2xl font-heading leading-[1.15] tracking-[-0.015em]">{t.banner.headline}</p>
+          <p className="mt-2 text-xs text-on-primary/85">{t.banner.line}</p>
           <Link
             href="/explore"
             data-ripple=""
             className="relative mt-4 inline-flex h-9 items-center gap-2 rounded-chip bg-on-primary pl-3.5 pr-1.5 text-xs font-heading text-primary shadow-raised transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-on-primary focus-visible:ring-offset-2 focus-visible:ring-offset-primary"
           >
-            Shop today
+            {t.banner.action}
             <span className="flex size-6 items-center justify-center rounded-chip bg-primary text-primary-foreground">
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </span>
@@ -215,17 +223,25 @@ function Storefront({ place }: { place: Place }) {
       <section aria-labelledby="categories-heading" className="mt-7">
         <div className="flex items-baseline justify-between px-gutter">
           <h2 id="categories-heading" className="text-xl text-text">
-            Shop by category
+            {t.categories}
           </h2>
           <Link href="/explore" className="rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            See all
+            {t.seeAll}
           </Link>
         </div>
         {/* Seven groups do not fit a phone's width, so the row scrolls; the gutter is bled so it runs to the edge. */}
         <ul className="mt-4 flex gap-4 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {[
-            ...WATERS.map((water) => ({ ...water, href: `/explore?habitat=${water.value}` })),
-            ...KINDS.map((kind) => ({ ...kind, href: `/explore?kind=${kind.value}` })),
+            ...WATERS.map((water) => ({
+              photo: water.photo,
+              label: words.catalogue.waters[water.value].label,
+              href: `/explore?habitat=${water.value}`,
+            })),
+            ...KINDS.map((kind) => ({
+              photo: kind.photo,
+              label: words.catalogue.kinds[kind.value],
+              href: `/explore?kind=${kind.value}`,
+            })),
           ].map((group, index) => (
             <li key={group.href} className="shrink-0 animate-rise" style={stagger(index)}>
               <Link
@@ -248,9 +264,9 @@ function Storefront({ place }: { place: Place }) {
 
       <section aria-labelledby="picks-heading" className="mt-8 px-gutter">
         <h2 id="picks-heading" className="text-xl text-text">
-          Fresh picks
+          {t.picks.heading}
         </h2>
-        <p className="mt-1 text-xs text-text-secondary">On the counters near {place.label} today</p>
+        <p className="mt-1 text-xs text-text-secondary">{t.picks.line(where)}</p>
         <div className="mt-4">
           <FreshPicks state={state} picks={fish.slice(0, PICKS)} onRetry={retry} place={place} />
         </div>
@@ -259,41 +275,44 @@ function Storefront({ place }: { place: Place }) {
       {/* What is true today and may not be tomorrow. Each rail is there only when it has something in it. */}
       <Rail
         id="deals"
-        heading="Today's deals"
-        line="Marked down by the shops, while it lasts"
+        heading={t.rails.deals.heading}
+        line={t.rails.deals.line}
         href="/explore?deals=1&sort=discount"
-        seeAll="See all deals"
+        seeAll={t.rails.deals.seeAll}
         offers={deals}
       />
       <Rail
         id="fresh"
-        heading="Just in today"
-        line="Taken in by the shops this morning"
+        heading={t.rails.fresh.heading}
+        line={t.rails.fresh.line}
         href="/explore?fresh=1"
-        seeAll="See all that came in today"
+        seeAll={t.rails.fresh.seeAll}
         offers={fish.filter((offer) => offer.item.fresh_today)}
       />
       <Rail
         id="new"
-        heading="New in the market"
-        line="On a counter near you for the first time this week"
+        heading={t.rails.new.heading}
+        line={t.rails.new.line}
         href="/explore?new=1&sort=newest"
-        seeAll="See all that is new"
+        seeAll={t.rails.new.seeAll}
         offers={fish.filter((offer) => offer.item.new)}
       />
 
       {/* The counter, water by water. A water nobody nearby is selling from is left out. */}
-      {WATERS.map((water) => (
-        <Rail
-          key={water.value}
-          id={`water-${water.value}`}
-          heading={water.label}
-          line={water.line}
-          href={`/explore?habitat=${water.value}`}
-          seeAll={`See all ${water.label.toLowerCase()}`}
-          offers={fish.filter((offer) => offer.item.fish.habitat === water.value)}
-        />
-      ))}
+      {WATERS.map((water) => {
+        const named = words.catalogue.waters[water.value];
+        return (
+          <Rail
+            key={water.value}
+            id={`water-${water.value}`}
+            heading={named.label}
+            line={named.line}
+            href={`/explore?habitat=${water.value}`}
+            seeAll={t.rails.seeAllOf(named.label)}
+            offers={fish.filter((offer) => offer.item.fish.habitat === water.value)}
+          />
+        );
+      })}
 
       <div className="px-gutter">
         <NearbyStores place={place} />
@@ -314,6 +333,7 @@ interface RailProps {
 
 /** A row of fish that scrolls sideways under a heading. Left out when there is nothing to put in it. */
 function Rail({ id, heading, line, href, seeAll, offers }: RailProps) {
+  const t = useT().home;
   if (offers.length === 0) {
     return null;
   }
@@ -332,7 +352,7 @@ function Rail({ id, heading, line, href, seeAll, offers }: RailProps) {
           aria-label={seeAll}
           className="shrink-0 rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          See all
+          {t.seeAll}
         </Link>
       </div>
       <ul className="mt-4 flex snap-x scroll-px-gutter gap-3 overflow-x-auto px-gutter pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -348,11 +368,14 @@ function Rail({ id, heading, line, href, seeAll, offers }: RailProps) {
 
 /** A first few of what is on sale, one tile per fish. */
 function FreshPicks({ state, picks, onRetry, place }: { state: Offers; picks: Offer[]; onRetry: () => void; place: Place }) {
+  const words = useT();
+  const t = words.home.picks;
+  const where = usePlaceName()(place);
   if (state.status === "loading") {
     return (
       <div className="grid grid-cols-2 gap-3">
         <p className="sr-only" aria-live="polite">
-          Finding what is on sale near {place.label}…
+          {t.finding(where)}
         </p>
         {[0, 1, 2, 3].map((tile) => (
           <div key={tile} className="rounded-tile border border-border p-2 pb-4">
@@ -371,7 +394,7 @@ function FreshPicks({ state, picks, onRetry, place }: { state: Offers; picks: Of
           {state.message}
         </p>
         <Button variant="secondary" className="mt-4" onClick={onRetry}>
-          Try again
+          {words.chrome.tryAgain}
         </Button>
       </div>
     );
@@ -381,7 +404,7 @@ function FreshPicks({ state, picks, onRetry, place }: { state: Offers; picks: Of
     return null;
   }
   if (picks.length === 0) {
-    return <p className="text-sm text-text-secondary">Nothing is on sale near {place.label} right now.</p>;
+    return <p className="text-sm text-text-secondary">{t.nothing(where)}</p>;
   }
   return (
     <ul className="grid grid-cols-2 gap-3">

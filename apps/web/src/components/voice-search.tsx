@@ -4,16 +4,10 @@ import * as React from "react";
 import { Mic, Square } from "lucide-react";
 
 import { haptic } from "@/lib/haptics";
+import { useT } from "@/lib/i18n/provider";
 import { spokenQuery } from "@/lib/spoken";
 import { cn } from "@/lib/utils";
-import { canListen, listen, type ListenProblem } from "@/lib/voice";
-
-const PROBLEMS: Record<ListenProblem, string> = {
-  blocked: "The microphone is switched off for MAACH in this browser. Allow it in the site's settings, or type the name.",
-  "no-microphone": "No microphone was found. Type the name of the fish instead.",
-  "nothing-heard": "We did not catch that. Tap the microphone and say the name of a fish.",
-  offline: "Voice search needs a connection. Check yours and try again, or type the name.",
-};
+import { canListen, listen } from "@/lib/voice";
 
 interface VoiceSearchProps {
   /** The language to listen in, as a BCP 47 tag such as "en-IN". */
@@ -33,6 +27,7 @@ interface VoiceSearchProps {
  * listen, so nobody is offered a button that does not work.
  */
 function VoiceSearch({ lang, onHearing, onQuery, onProblem, className }: VoiceSearchProps) {
+  const t = useT().explore.voice;
   // Known only in the browser, after the first paint.
   const [supported, setSupported] = React.useState(false);
   React.useEffect(() => setSupported(canListen()), []);
@@ -60,7 +55,7 @@ function VoiceSearch({ lang, onHearing, onQuery, onProblem, className }: VoiceSe
           haptic("success");
           onQuery(spokenQuery(result.words));
         } else if ("problem" in result) {
-          onProblem(PROBLEMS[result.problem]);
+          onProblem(t.problems[result.problem]);
         }
       },
     });
@@ -69,7 +64,7 @@ function VoiceSearch({ lang, onHearing, onQuery, onProblem, className }: VoiceSe
   return (
     <button
       type="button"
-      aria-label={listening ? "Stop listening" : "Search by voice"}
+      aria-label={listening ? t.stop : t.start}
       aria-pressed={listening}
       onClick={() => (listening ? stop.current?.() : start())}
       className={cn(

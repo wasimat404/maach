@@ -8,4 +8,5 @@ export const catalogue: typeof source = {
     sea: { label: "সমুদ্রের মাছ", line: "পমফ্রেট, সুরমাই, ম্যাকারেল" },
   },
   kinds: { prawn: "চিংড়ি", crab: "কাঁকড়া", dried: "শুঁটকি" },
+  pictures: { ilish: "বরফের উপর ইলিশ" },
 };

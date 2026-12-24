@@ -7,7 +7,8 @@ import type { Schemas } from "@maach/api-client";
 import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
+import { api, describeError } from "@/lib/api";
+import { useT } from "@/lib/i18n/provider";
 import { currentPosition } from "@/lib/place";
 
 type Address = Schemas["Address"];
@@ -56,10 +57,14 @@ interface AddressFormProps {
 
 /** The body of the add/edit dialog. Rendered inside a <Dialog>. */
 function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
-  const [label, setLabel] = React.useState(address?.label ?? "Home");
+  const words = useT();
+  const t = words.addresses.form;
+  const [label, setLabel] = React.useState(address?.label ?? t.defaultName);
   const [line1, setLine1] = React.useState(address?.line1 ?? "");
   const [line2, setLine2] = React.useState(address?.line2 ?? "");
   const [landmark, setLandmark] = React.useState(address?.landmark ?? "");
+  // The city is part of what the shop and the rider read, on screens that are
+  // in English, so it starts out spelled their way in every language.
   const [city, setCity] = React.useState(address?.city ?? "Kolkata");
   const [pincode, setPincode] = React.useState(address?.pincode ?? "");
   // The pin is where the rider goes. An address being edited keeps its pin
@@ -87,7 +92,10 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
       setPin(await currentPosition());
       setRepinned(true);
     } catch (reason) {
-      setFieldErrors({ location: reason instanceof Error ? reason.message : "We could not find your location." });
+      // The call rejects with why it failed, as a code; anything else is taken
+      // for the position simply not coming.
+      const code = reason instanceof Error ? reason.message : "";
+      setFieldErrors({ location: t.pin.failed[code === "unsupported" || code === "denied" ? code : "unavailable"] });
     } finally {
       setLocating(false);
     }
@@ -96,31 +104,31 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
   const validate = (): Record<string, string> => {
     const problems: Record<string, string> = {};
     if (!label.trim()) {
-      problems.label = "Give the address a name, such as Home or Office.";
+      problems.label = t.problems.nameMissing;
     } else if ([...label.trim()].length > MAX_LABEL_LENGTH) {
-      problems.label = `At most ${MAX_LABEL_LENGTH} characters.`;
+      problems.label = t.problems.tooLong(MAX_LABEL_LENGTH);
     }
     if (!line1.trim()) {
-      problems.line1 = "A flat or house number and street are required.";
+      problems.line1 = t.problems.line1Missing;
     } else if ([...line1.trim()].length > MAX_LINE_LENGTH) {
-      problems.line1 = `At most ${MAX_LINE_LENGTH} characters.`;
+      problems.line1 = t.problems.tooLong(MAX_LINE_LENGTH);
     }
     if ([...line2.trim()].length > MAX_LINE_LENGTH) {
-      problems.line2 = `At most ${MAX_LINE_LENGTH} characters.`;
+      problems.line2 = t.problems.tooLong(MAX_LINE_LENGTH);
     }
     if ([...landmark.trim()].length > MAX_LINE_LENGTH) {
-      problems.landmark = `At most ${MAX_LINE_LENGTH} characters.`;
+      problems.landmark = t.problems.tooLong(MAX_LINE_LENGTH);
     }
     if (!city.trim()) {
-      problems.city = "A city is required.";
+      problems.city = t.problems.cityMissing;
     } else if ([...city.trim()].length > MAX_CITY_LENGTH) {
-      problems.city = `At most ${MAX_CITY_LENGTH} characters.`;
+      problems.city = t.problems.tooLong(MAX_CITY_LENGTH);
     }
     if (!/^[1-9][0-9]{5}$/.test(pincode)) {
-      problems.pincode = "A PIN code is six digits.";
+      problems.pincode = t.problems.pincode;
     }
     if (!pin) {
-      problems.location = "Pin the address so the rider can find it.";
+      problems.location = t.problems.pinMissing;
     }
     return problems;
   };
@@ -152,18 +160,18 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
       if (!result.data) {
         const fields = result.error?.error.fields;
         if (result.error?.error.code === "outside_service_area") {
-          setFieldErrors({ location: describeError(result.error, result.response) });
+          setFieldErrors({ location: describeError(result.error, result.response, words.errors) });
         } else if (fields && Object.keys(fields).length > 0) {
           // The API phrases these as "<field> <problem>"; show the problem by the field.
-          setFieldErrors(Object.fromEntries(Object.entries(fields).map(([field, problem]) => [field, `This ${problem}.`])));
+          setFieldErrors(Object.fromEntries(Object.entries(fields).map(([field, problem]) => [field, t.problems.fromApi(problem)])));
         } else {
-          setError(describeError(result.error, result.response));
+          setError(describeError(result.error, result.response, words.errors));
         }
         return;
       }
       onSaved(result.data);
     } catch {
-      setError(NETWORK_ERROR);
+      setError(words.errors.network);
     } finally {
       setBusy(false);
     }
@@ -173,8 +181,8 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
 
   return (
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
-      <DialogTitle>{address ? `Edit ${address.label}` : "Add an address"}</DialogTitle>
-      <DialogDescription>We deliver in Kolkata, Howrah, Salt Lake and New Town.</DialogDescription>
+      <DialogTitle>{address ? t.editTitle(address.label) : t.addTitle}</DialogTitle>
+      <DialogDescription>{t.serviceArea}</DialogDescription>
 
       <form
         noValidate
@@ -188,16 +196,16 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
       >
         <TextField
           id="address-label"
-          label="Name"
+          label={t.fields.label}
           value={label}
           onChange={editing(setLabel)}
           error={errorFor("label")}
-          placeholder="Home"
+          placeholder={t.defaultName}
           maxLength={MAX_LABEL_LENGTH}
         />
         <TextField
           id="address-line1"
-          label="Flat or house, and street"
+          label={t.fields.line1}
           value={line1}
           onChange={editing(setLine1)}
           error={errorFor("line1")}
@@ -205,7 +213,7 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
         />
         <TextField
           id="address-line2"
-          label="Area (optional)"
+          label={t.fields.line2}
           value={line2}
           onChange={editing(setLine2)}
           error={errorFor("line2")}
@@ -213,16 +221,16 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
         />
         <TextField
           id="address-landmark"
-          label="Landmark (optional)"
+          label={t.fields.landmark}
           value={landmark}
           onChange={editing(setLandmark)}
           error={errorFor("landmark")}
-          placeholder="Opposite the sweet shop"
+          placeholder={t.fields.landmarkExample}
         />
         <div className="grid grid-cols-2 gap-4">
           <TextField
             id="address-city"
-            label="City"
+            label={t.fields.city}
             value={city}
             onChange={editing(setCity)}
             error={errorFor("city")}
@@ -230,7 +238,7 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
           />
           <TextField
             id="address-pincode"
-            label="PIN code"
+            label={t.fields.pincode}
             value={pincode}
             onChange={editing(setPincode)}
             error={errorFor("pincode")}
@@ -241,17 +249,17 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
         </div>
 
         <div>
-          <p className="text-sm font-heading text-text">Pin</p>
+          <p className="text-sm font-heading text-text">{t.pin.heading}</p>
           <p className="mt-1 text-sm text-text-secondary">
             {pin
               ? repinned || !address
-                ? "Pinned to where you are now."
-                : "This address already has a pin. Drop a new one only if it was wrong."
-              : "Stand at the door and pin the spot. The rider is sent here, and it decides which shops reach you."}
+                ? t.pin.fresh
+                : t.pin.kept
+              : t.pin.none}
           </p>
           <Button type="button" variant="secondary" className="mt-3" disabled={locating} onClick={() => void dropPin()}>
             <LocateFixed aria-hidden="true" />
-            {locating ? "Finding you…" : pin ? "Pin again from here" : "Pin where I am now"}
+            {locating ? t.pin.finding : pin ? t.pin.again : t.pin.first}
           </Button>
           {fieldErrors.location ? (
             <p role="alert" className="mt-2 text-sm text-danger">
@@ -268,11 +276,11 @@ function AddressForm({ address, onSaved, onCancel }: AddressFormProps) {
 
         <DialogFooter>
           <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t.cancel}
           </Button>
           {/* Saving while the pin is still being found would send the old one. */}
           <Button type="submit" disabled={busy || locating}>
-            {busy ? "Saving…" : address ? "Save changes" : "Save address"}
+            {busy ? t.saving : address ? t.saveChanges : t.saveAddress}
           </Button>
         </DialogFooter>
       </form>

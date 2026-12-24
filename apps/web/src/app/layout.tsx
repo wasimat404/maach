@@ -6,7 +6,7 @@ import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
 import { ThemeKeeper } from "@/components/theme-keeper";
 import { LanguageProvider } from "@/lib/i18n/provider";
-import { requestLanguage } from "@/lib/i18n/server";
+import { requestLanguage, requestMessages } from "@/lib/i18n/server";
 import { THEME_SCRIPT } from "@/lib/theme";
 
 import "./globals.css";
@@ -37,10 +37,12 @@ const devanagari = Noto_Sans_Devanagari({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: { default: "MAACH", template: "%s · MAACH" },
-  description: "Fresh fish from fish shops near you, ordered by weight and cut.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    title: { default: "MAACH", template: "%s · MAACH" },
+    description: (await requestMessages()).pages.description,
+  };
+}
 
 export const viewport: Viewport = {
   width: "device-width",

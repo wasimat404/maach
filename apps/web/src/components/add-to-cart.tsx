@@ -9,7 +9,8 @@ import { Stepper } from "@/components/stepper";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { addToCart, belongsToAnotherStore, getCart, type Cart } from "@/lib/cart";
-import { rupees, weight } from "@/lib/format";
+import { rupees } from "@/lib/format";
+import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { useCart } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +29,10 @@ interface AddToCartProps {
  */
 function AddToCart({ store, item }: AddToCartProps) {
   const cart = useCart();
+  const words = useT();
+  const t = words.shop.add;
+  const f = useFormat();
+  const named = useNames();
   const [cutCode, setCutCode] = React.useState(item.cuts[0]?.code);
   const [grams, setGrams] = React.useState(item.min_order_grams);
   const [confirming, setConfirming] = React.useState(false);
@@ -55,6 +60,7 @@ function AddToCart({ store, item }: AddToCartProps) {
     .reduce((sum, l) => sum + l.grams, 0);
   const room = item.available_grams - inCart;
   const canAdd = grams <= room;
+  const fish = named(item.names).name;
 
   const add = () => {
     addToCart(store, {
@@ -73,7 +79,7 @@ function AddToCart({ store, item }: AddToCartProps) {
 
   return (
     <div className="mt-3">
-      <div role="radiogroup" aria-label={`Cut for ${item.names.en}`} className="flex flex-wrap gap-2">
+      <div role="radiogroup" aria-label={t.cutFor(fish)} className="flex flex-wrap gap-2">
         {item.cuts.map((c) => {
           const selected = c.code === cut.code;
           return (
@@ -91,9 +97,11 @@ function AddToCart({ store, item }: AddToCartProps) {
                   : "border-border bg-surface text-text hover:border-primary/40",
               )}
             >
-              {c.names.en}
+              {named(c.names).name}
               {c.surcharge_per_kg_paise > 0 ? (
-                <span className={selected ? undefined : "text-text-secondary"}> +{rupees(c.surcharge_per_kg_paise)}/kg</span>
+                <span className={selected ? undefined : "text-text-secondary"}>
+                  {` +${rupees(c.surcharge_per_kg_paise)}${words.units.perKg}`}
+                </span>
               ) : null}
             </button>
           );
@@ -102,14 +110,14 @@ function AddToCart({ store, item }: AddToCartProps) {
 
       <div className="mt-4 flex items-center justify-between gap-3">
         <Stepper
-          label={weight(grams)}
+          label={f.weight(grams)}
           less={{
-            label: `Less ${item.names.en}`,
+            label: words.shop.stepper.less(fish),
             disabled: grams <= item.min_order_grams,
             onPress: () => setGrams(grams - item.step_grams),
           }}
           more={{
-            label: `More ${item.names.en}`,
+            label: words.shop.stepper.more(fish),
             disabled: grams + item.step_grams > room,
             onPress: () => setGrams(grams + item.step_grams),
           }}
@@ -124,36 +132,32 @@ function AddToCart({ store, item }: AddToCartProps) {
           {added ? (
             <span key="added" className="inline-flex animate-pop items-center gap-2">
               <Check aria-hidden="true" />
-              Added
+              {t.added}
             </span>
           ) : (
-            "Add to cart"
+            t.add
           )}
         </Button>
       </div>
 
       {inCart > 0 ? (
         <p className="mt-2 text-sm text-text-secondary">
-          {weight(inCart)} in your cart
-          {canAdd ? "" : ", which is all this shop has left"}.{" "}
+          {canAdd ? t.inCart(f.weight(inCart)) : t.inCartAllLeft(f.weight(inCart))}{" "}
           <Link href="/cart" className="font-heading text-primary">
-            View cart
+            {t.viewCart}
           </Link>
         </p>
       ) : null}
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
-          <DialogTitle>Start a new cart?</DialogTitle>
-          <DialogDescription>
-            Your cart has fish from {getCart()?.store.name}. An order comes from one shop, so adding this will empty
-            it.
-          </DialogDescription>
+          <DialogTitle>{t.newCart.title}</DialogTitle>
+          <DialogDescription>{t.newCart.body(getCart()?.store.name ?? "")}</DialogDescription>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setConfirming(false)}>
-              Keep my cart
+              {t.newCart.keep}
             </Button>
-            <Button onClick={add}>Start a new cart</Button>
+            <Button onClick={add}>{t.newCart.start}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

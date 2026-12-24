@@ -8,4 +8,5 @@ export const catalogue: typeof source = {
     sea: { label: "समुद्री मछली", line: "पॉम्फ्रेट, सुरमई, बांगड़ा" },
   },
   kinds: { prawn: "झींगा", crab: "केकड़ा", dried: "सूखी मछली" },
+  pictures: { ilish: "बर्फ़ पर रखी हिल्सा" },
 };

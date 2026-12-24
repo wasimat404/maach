@@ -1,3 +1,65 @@
 import type { addresses as source } from "../en/addresses.ts";
 
-export const addresses: typeof source = {};
+export const addresses: typeof source = {
+  title: "আপনার ঠিকানা",
+  back: "আপনার অ্যাকাউন্ট",
+  empty: "আপনি এখনও কোনো ঠিকানা সেভ করেননি। যেখানে মাছ ডেলিভারি চান, সেই ঠিকানাটি যোগ করুন।",
+  isDefault: "ডিফল্ট",
+  landmark: (landmark) => `ল্যান্ডমার্ক: ${landmark}`,
+  edit: "বদলান",
+  makeDefault: "ডিফল্ট করুন",
+  remove: "সরান",
+  add: "ঠিকানা যোগ করুন",
+  full: (most) => `একটি অ্যাকাউন্টে সর্বোচ্চ ${most}টি ঠিকানা রাখা যায়। নতুন যোগ করতে একটি সরান।`,
+  removing: {
+    title: (label) => `“${label}” ঠিকানাটি সরাবেন?`,
+    note: (line1, city, pincode) => `${line1}, ${city} ${pincode}। এই ঠিকানায় আগে পাঠানো অর্ডারে কোনো বদল হবে না।`,
+    keep: "রেখে দিন",
+    remove: "সরান",
+    busy: "সরানো হচ্ছে…",
+  },
+  form: {
+    addTitle: "ঠিকানা যোগ করুন",
+    editTitle: (label) => `“${label}” ঠিকানাটি বদলান`,
+    serviceArea: "আমরা কলকাতা, হাওড়া, সল্টলেক ও নিউ টাউনে ডেলিভারি করি।",
+    defaultName: "বাড়ি",
+    fields: {
+      label: "নাম",
+      line1: "ফ্ল্যাট বা বাড়ি, ও রাস্তা",
+      line2: "এলাকা (ঐচ্ছিক)",
+      landmark: "ল্যান্ডমার্ক (ঐচ্ছিক)",
+      landmarkExample: "মিষ্টির দোকানের উল্টোদিকে",
+      city: "শহর",
+      pincode: "পিন কোড",
+    },
+    problems: {
+      nameMissing: "ঠিকানার একটি নাম দিন, যেমন বাড়ি বা অফিস।",
+      tooLong: (most) => `সর্বোচ্চ ${most}টি অক্ষর।`,
+      line1Missing: "ফ্ল্যাট বা বাড়ির নম্বর ও রাস্তার নাম দিতে হবে।",
+      cityMissing: "শহরের নাম দিতে হবে।",
+      pincode: "পিন কোড ছয় সংখ্যার হয়।",
+      pinMissing: "ঠিকানাটি পিন করুন, যাতে রাইডার খুঁজে পান।",
+      // The API's own words are English; in Bengali the person is told only that the field is off.
+      fromApi: () => "এই তথ্যটি ঠিক নেই।",
+    },
+    pin: {
+      // "পিন" alone would read as the PIN code asked for just above it.
+      heading: "জায়গার পিন",
+      fresh: "আপনি এখন যেখানে আছেন, সেখানে পিন করা হয়েছে।",
+      kept: "এই ঠিকানায় আগে থেকেই পিন করা আছে। সেটি ভুল হলে তবেই নতুন করে পিন করুন।",
+      none: "দরজার সামনে দাঁড়িয়ে জায়গাটি পিন করুন। রাইডারকে এখানেই পাঠানো হয়, আর কোন কোন দোকান আপনার কাছে ডেলিভারি করে তা-ও এখান থেকেই ঠিক হয়।",
+      finding: "আপনাকে খোঁজা হচ্ছে…",
+      again: "এখান থেকে আবার পিন করুন",
+      first: "আমি এখন যেখানে আছি সেখানে পিন করুন",
+      failed: {
+        unsupported: "এই ব্রাউজার তার অবস্থান জানাতে পারে না। তার বদলে একটি এলাকা বেছে নিন।",
+        denied: "অবস্থান জানার অনুমতি দেওয়া হয়নি। ব্রাউজারে অনুমতি দিন, অথবা একটি এলাকা বেছে নিন।",
+        unavailable: "আপনার অবস্থান পাওয়া গেল না। আবার চেষ্টা করুন, অথবা একটি এলাকা বেছে নিন।",
+      },
+    },
+    cancel: "বাতিল করুন",
+    saving: "সেভ হচ্ছে…",
+    saveChanges: "বদল সেভ করুন",
+    saveAddress: "ঠিকানা সেভ করুন",
+  },
+};

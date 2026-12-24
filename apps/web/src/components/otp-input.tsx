@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { useT } from "@/lib/i18n/provider";
 import { cn } from "@/lib/utils";
 
 const LENGTH = 6;
@@ -21,6 +22,7 @@ interface OtpInputProps {
 // as if it were one field.
 function OtpInput({ value, onChange, onComplete, disabled, invalid, ...aria }: OtpInputProps) {
   const boxes = React.useRef<(HTMLInputElement | null)[]>([]);
+  const t = useT().signIn.code;
 
   const commit = (next: string, focusIndex: number) => {
     const digits = next.replace(/\D/g, "").slice(0, LENGTH);
@@ -62,7 +64,7 @@ function OtpInput({ value, onChange, onComplete, disabled, invalid, ...aria }: O
   };
 
   return (
-    <div role="group" aria-label="6-digit code" className="flex justify-between gap-2" {...aria}>
+    <div role="group" aria-label={t.boxes} className="flex justify-between gap-2" {...aria}>
       {Array.from({ length: LENGTH }, (_, index) => (
         <input
           key={index}
@@ -73,7 +75,7 @@ function OtpInput({ value, onChange, onComplete, disabled, invalid, ...aria }: O
           inputMode="numeric"
           pattern="[0-9]*"
           autoComplete={index === 0 ? "one-time-code" : "off"}
-          aria-label={`Digit ${index + 1}`}
+          aria-label={t.digit(index + 1)}
           aria-invalid={invalid || undefined}
           disabled={disabled}
           value={value[index] ?? ""}

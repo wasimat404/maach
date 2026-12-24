@@ -13,10 +13,12 @@ import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status"
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { api, describeError, NETWORK_ERROR } from "@/lib/api";
-import { clockTime, distance, initials } from "@/lib/format";
+import { api, describeError } from "@/lib/api";
+import { initials } from "@/lib/format";
+import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { usePlace } from "@/lib/use-place";
+import { usePlaceName } from "@/lib/use-place-name";
 
 type Shop = Schemas["ShopDetail"];
 type Item = Schemas["ShopItem"];
@@ -27,10 +29,13 @@ type Page =
   | { status: "failed"; message: string }
   | { status: "ready"; shop: Shop; items: Item[]; nextCursor: string | null; loadingMore: boolean };
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
 function StorePage({ slug }: { slug: string }) {
   const place = usePlace();
+  const placeName = usePlaceName();
+  const words = useT();
+  const t = words.shop;
+  const f = useFormat();
+  const errors = words.errors;
   const [page, setPage] = React.useState<Page>({ status: "loading" });
   const latestRequest = React.useRef(0);
 
@@ -60,15 +65,15 @@ function StorePage({ slug }: { slug: string }) {
         } else if (response.status === 404) {
           setPage({ status: "missing" });
         } else {
-          setPage({ status: "failed", message: describeError(error, response) });
+          setPage({ status: "failed", message: describeError(error, response, errors) });
         }
       } catch {
         if (request === latestRequest.current) {
-          setPage({ status: "failed", message: NETWORK_ERROR });
+          setPage({ status: "failed", message: errors.network });
         }
       }
     },
-    [slug, lat, lng],
+    [slug, lat, lng, errors],
   );
 
   React.useEffect(() => {
@@ -84,20 +89,18 @@ function StorePage({ slug }: { slug: string }) {
   return (
     <main className="pb-10">
       <TopBar
-        title={shop ? shop.name : "Fish shop"}
-        subtitle={shop ? (shop.distance_m !== null ? `${distance(shop.distance_m)} away` : shop.city) : undefined}
-        back={{ href: "/", label: "All shops" }}
+        title={shop ? shop.name : t.title}
+        subtitle={shop ? (shop.distance_m !== null ? t.away(f.distance(shop.distance_m)) : shop.city) : undefined}
+        back={{ href: "/", label: t.back }}
       />
 
       <div className="px-gutter pt-5">
-        {page.status === "loading" ? <ListSkeleton label="Loading the shop…" /> : null}
+        {page.status === "loading" ? <ListSkeleton label={t.loading} /> : null}
 
         {page.status === "missing" ? (
           <Card elevation="raised" className="animate-rise">
-            <h2 className="text-xl text-text">This shop is not on MAACH</h2>
-            <p className="mt-2 text-sm text-text-secondary">
-              The link may be old, or the shop may have closed its account.
-            </p>
+            <h2 className="text-xl text-text">{t.missing.title}</h2>
+            <p className="mt-2 text-sm text-text-secondary">{t.missing.body}</p>
           </Card>
         ) : null}
 
@@ -107,7 +110,7 @@ function StorePage({ slug }: { slug: string }) {
               {page.message}
             </p>
             <Button variant="secondary" className="mt-4" onClick={() => void load(null, [])}>
-              Try again
+              {words.chrome.tryAgain}
             </Button>
           </div>
         ) : null}
@@ -150,13 +153,13 @@ function StorePage({ slug }: { slug: string }) {
                 </li>
                 <li className="flex gap-3">
                   <Bike className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-                  {deliveryTerms(page.shop)}
+                  {deliveryTerms(page.shop, words.shopStatus)}
                 </li>
               </ul>
 
               <details className="group mt-4 border-t border-border pt-4 text-sm">
                 <summary className="flex cursor-pointer list-none items-center justify-between rounded-button font-heading text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  Opening hours
+                  {t.hours.heading}
                   <ChevronDown
                     className="size-4 text-text-secondary transition-transform duration-300 ease-soft group-open:rotate-180"
                     aria-hidden="true"
@@ -167,12 +170,12 @@ function StorePage({ slug }: { slug: string }) {
                     {page.shop.hours.map((day) => (
                       <tr key={day.weekday}>
                         <th scope="row" className="py-1 pr-4 text-left font-body text-text-secondary">
-                          {WEEKDAYS[day.weekday]}
+                          {f.weekday(day.weekday)}
                         </th>
                         <td className="py-1 text-right text-text">
                           {day.closed || !day.opens || !day.closes
-                            ? "Closed"
-                            : `${clockTime(day.opens)} to ${clockTime(day.closes)}`}
+                            ? t.hours.closed
+                            : t.hours.fromTo(f.clockTime(day.opens), f.clockTime(day.closes))}
                         </td>
                       </tr>
                     ))}
@@ -183,17 +186,16 @@ function StorePage({ slug }: { slug: string }) {
 
             {page.shop.delivers === false && place.status === "chosen" ? (
               <InfoBanner className="mt-card-gap">
-                This shop does not deliver to {place.place.label}. It delivers up to{" "}
-                {distance(page.shop.delivery_radius_m)} from its counter.
+                {t.doesNotDeliver(placeName(place.place), f.distance(page.shop.delivery_radius_m))}
               </InfoBanner>
             ) : null}
 
             <section aria-labelledby="items-heading" className="mt-8">
               <h2 id="items-heading" className="text-xl text-text">
-                Today&apos;s fish
+                {t.fish.heading}
               </h2>
               {page.items.length === 0 ? (
-                <p className="mt-3 text-sm text-text-secondary">This shop has not listed any fish yet.</p>
+                <p className="mt-3 text-sm text-text-secondary">{t.fish.none}</p>
               ) : (
                 <ul className="mt-4 grid gap-card-gap">
                   {page.items.map((item, index) => (
@@ -220,7 +222,7 @@ function StorePage({ slug }: { slug: string }) {
                   disabled={page.loadingMore}
                   onClick={() => void load(page.nextCursor, page.items)}
                 >
-                  {page.loadingMore ? "Loading…" : "Show more fish"}
+                  {page.loadingMore ? words.chrome.loading : t.fish.more}
                 </Button>
               ) : null}
             </section>

@@ -1,26 +1,32 @@
+"use client";
+
 import type { Schemas } from "@maach/api-client";
 
 import { Star } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { opensAt, rupees } from "@/lib/format";
+import { rupees } from "@/lib/format";
+import { useFormat, useT } from "@/lib/i18n/provider";
+import type { Messages } from "@/messages";
 
 type Shop = Schemas["Shop"];
 
 /** Open, or closed with whatever can be said about when it reopens. */
 function ShopStatus({ shop }: { shop: Pick<Shop, "open_now" | "next_open_at"> }) {
+  const t = useT().shopStatus;
+  const f = useFormat();
   if (shop.open_now) {
     return (
       <Badge tone="success" live>
-        Open
+        {t.open}
       </Badge>
     );
   }
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <Badge tone="neutral">Closed</Badge>
+      <Badge tone="neutral">{t.closed}</Badge>
       <span className="text-sm text-text-secondary">
-        {shop.next_open_at ? opensAt(shop.next_open_at) : "Not taking orders at the moment"}
+        {shop.next_open_at ? f.opensAt(shop.next_open_at) : t.notTakingOrders}
       </span>
     </span>
   );
@@ -32,35 +38,39 @@ function ShopStatus({ shop }: { shop: Pick<Shop, "open_now" | "next_open_at"> })
  * reviews" would and does not read as a mark against a new shop.
  */
 function ShopRating({ shop }: { shop: Pick<Shop, "rating_avg" | "rating_count"> }) {
+  const t = useT().shopStatus;
   if (shop.rating_avg === null || shop.rating_count === 0) {
     return null;
   }
-  const reviews = shop.rating_count === 1 ? "1 review" : `${shop.rating_count} reviews`;
   return (
     <span className="inline-flex items-center gap-1 text-sm text-text-secondary">
       <Star className="size-4 fill-current text-warning" aria-hidden="true" />
       <span className="tabular font-heading text-text">{shop.rating_avg.toFixed(1)}</span>
       <span aria-hidden="true">({shop.rating_count})</span>
-      <span className="sr-only">
-        out of 5, from {reviews}
-      </span>
+      <span className="sr-only">{t.ratingFrom(shop.rating_count)}</span>
     </span>
   );
 }
 
-/** "₹30 delivery · free above ₹500 · min order ₹200", leaving out what does not apply. */
-function deliveryTerms(shop: Pick<Shop, "delivery_fee_paise" | "free_delivery_above_paise" | "min_order_paise">): string {
+/**
+ * "₹30 delivery · free above ₹500 · min order ₹200", leaving out what does not
+ * apply, in the words given (`useT().shopStatus`).
+ */
+function deliveryTerms(
+  shop: Pick<Shop, "delivery_fee_paise" | "free_delivery_above_paise" | "min_order_paise">,
+  words: Messages["shopStatus"],
+): string {
   const terms: string[] = [];
   if (shop.delivery_fee_paise === 0) {
-    terms.push("Free delivery");
+    terms.push(words.freeDelivery);
   } else {
-    terms.push(`${rupees(shop.delivery_fee_paise)} delivery`);
+    terms.push(words.delivery(rupees(shop.delivery_fee_paise)));
     if (shop.free_delivery_above_paise !== null) {
-      terms.push(`free above ${rupees(shop.free_delivery_above_paise)}`);
+      terms.push(words.freeAbove(rupees(shop.free_delivery_above_paise)));
     }
   }
   if (shop.min_order_paise > 0) {
-    terms.push(`min order ${rupees(shop.min_order_paise)}`);
+    terms.push(words.minOrder(rupees(shop.min_order_paise)));
   }
   return terms.join(" · ");
 }

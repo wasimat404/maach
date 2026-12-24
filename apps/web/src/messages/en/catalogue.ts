@@ -9,4 +9,7 @@ export const catalogue = {
     sea: { label: "Sea fish", line: "Pomfret, surmai, mackerel" },
   },
   kinds: { prawn: "Prawns", crab: "Crab", dried: "Dry fish" },
+  // What the photograph of a fish shows, for someone who cannot see it. One
+  // entry per fish that has a picture of its own (src/photos).
+  pictures: { ilish: "Ilish on ice" },
 };
