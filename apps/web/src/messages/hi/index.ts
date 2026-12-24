@@ -13,6 +13,7 @@ import { offers } from "./offers.ts";
 import { orders } from "./orders.ts";
 import { pages } from "./pages.ts";
 import { place } from "./place.ts";
+import { receipt } from "./receipt.ts";
 import { regular } from "./regular.ts";
 import { reviews } from "./reviews.ts";
 import { saved } from "./saved.ts";
@@ -36,6 +37,7 @@ export const hi: Messages = {
   orders,
   pages,
   place,
+  receipt,
   regular,
   reviews,
   saved,

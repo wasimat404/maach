@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Bike, Check, ChefHat, Clock, Package, Phone, ThumbsUp, X, type LucideIcon } from "lucide-react";
+import Link from "next/link";
+import { Bike, Check, ChefHat, Clock, Package, Phone, ReceiptText, ThumbsUp, X, type LucideIcon } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { AfterCut } from "@/components/after-cut";
@@ -38,6 +39,19 @@ type Page =
 
 // The road an order travels when nothing goes wrong. What each step is called
 // is in the dictionary under the same name (`orders.screen.steps`).
+/**
+ * The statuses an order has a receipt in: from the shop taking it on. Before
+ * that nothing has been agreed, and an order that was declined or cancelled
+ * came to nothing.
+ */
+const RECEIPTED: ReadonlySet<Status> = new Set<Status>([
+  "accepted",
+  "preparing",
+  "ready_for_pickup",
+  "out_for_delivery",
+  "delivered",
+]);
+
 const STEPS = [
   "placed",
   "accepted",
@@ -371,6 +385,16 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
               ? t.payment.void
               : t.payment.due(rupees(order.total_paise))}
         </p>
+        {/* An order that came to nothing has nothing to give a receipt for. */}
+        {RECEIPTED.has(order.status) ? (
+          <Link
+            href={`/orders/${order.id}/receipt`}
+            className="mt-3 inline-flex items-center gap-2 rounded-button text-sm font-heading text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ReceiptText className="size-4" aria-hidden="true" />
+            {words.receipt.link}
+          </Link>
+        ) : null}
       </Card>
 
       <Card elevation="raised" className="mt-card-gap">

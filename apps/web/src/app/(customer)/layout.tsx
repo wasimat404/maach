@@ -6,9 +6,12 @@ export default function CustomerLayout({ children }: Readonly<{ children: React.
   return (
     <div className="mx-auto min-h-dvh w-full max-w-md bg-bg">
       {children}
-      <FishPair className="pb-10 pt-2" />
-      <CartBar />
-      <TabBar />
+      {/* What is round a page on a screen has no place on paper: a receipt prints as the receipt alone. */}
+      <div className="print:hidden">
+        <FishPair className="pb-10 pt-2" />
+        <CartBar />
+        <TabBar />
+      </div>
     </div>
   );
 }
