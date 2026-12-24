@@ -12,6 +12,7 @@ import { offers } from "./offers.ts";
 import { orders } from "./orders.ts";
 import { pages } from "./pages.ts";
 import { place } from "./place.ts";
+import { reviews } from "./reviews.ts";
 import { saved } from "./saved.ts";
 import { shop } from "./shop.ts";
 import { shopStatus } from "./shopStatus.ts";
@@ -32,6 +33,7 @@ export const bn: Messages = {
   orders,
   pages,
   place,
+  reviews,
   saved,
   shop,
   shopStatus,

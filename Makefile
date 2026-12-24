@@ -28,6 +28,8 @@ export SMS_PROVIDER ?= smtp
 export SMTP_ADDR ?= localhost:1025
 # Where the web app reaches the API.
 export NEXT_PUBLIC_API_URL ?= http://localhost:8080
+# Where the web app uploads and shows review photographs: LocalStack's address.
+export NEXT_PUBLIC_MEDIA_ORIGIN ?= http://localhost:4566
 # KYC documents and review photographs go to LocalStack, each to a bucket of
 # its own. It only accepts presigned URLs signed with the credentials "test",
 # so these override whatever AWS identity the shell carries.

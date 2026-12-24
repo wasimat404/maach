@@ -126,6 +126,7 @@ jobs:
     env:
       # A production build refuses to guess where the API is.
       NEXT_PUBLIC_API_URL: http://localhost:8080
+      NEXT_PUBLIC_MEDIA_ORIGIN: http://localhost:4566
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

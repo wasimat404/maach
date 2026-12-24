@@ -1,9 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { contentPolicy } from "@/lib/content-policy";
+import { mediaOrigin } from "@/lib/media";
 
 // Where the API is, as lib/api works it out. It is fixed when the app is built.
 const API_ORIGIN = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").origin;
+// Where review photographs live. Also fixed at build time.
+const MEDIA_ORIGIN = mediaOrigin();
 
 /**
  * Gives every page a Content-Security-Policy with a nonce of its own.
@@ -15,7 +18,7 @@ const API_ORIGIN = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:
 export function middleware(request: NextRequest) {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const nonce = btoa(String.fromCharCode(...bytes));
-  const policy = contentPolicy(nonce, API_ORIGIN, process.env.NODE_ENV !== "production");
+  const policy = contentPolicy(nonce, API_ORIGIN, MEDIA_ORIGIN, process.env.NODE_ENV !== "production");
 
   const headers = new Headers(request.headers);
   headers.set("x-nonce", nonce);

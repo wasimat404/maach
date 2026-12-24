@@ -128,8 +128,12 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 | `OTP_MAX_SENDS_PER_MINUTE` | no | `300` | The most sign-in codes sent in a minute to all numbers together |
 | `LOG_LEVEL` | no | `info` | zap level |
 
-The web app reads `NEXT_PUBLIC_API_URL` (see `apps/web/.env.example`). It is
-required for a production build; `next dev` falls back to `http://localhost:8080`.
+The web app reads `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_MEDIA_ORIGIN` (see
+`apps/web/.env.example`). Both are required for a production build; `next dev`
+falls back to `http://localhost:8080` and to LocalStack at
+`http://localhost:4566`. The second is the origin of the bucket named by
+`S3_MEDIA_BUCKET`: the page's content policy lets the browser upload review
+photographs there and show them from there, and nowhere else.
 
 ## Ordering locally
 

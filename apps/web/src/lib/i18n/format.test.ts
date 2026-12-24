@@ -28,6 +28,7 @@ test("distances", () => {
   assert.equal(en.distance(854), "850 m");
   assert.equal(en.distance(1822), "1.8 km");
   assert.equal(bn.distance(1822), "1.8 কিমি");
+  assert.equal(bn.distance(40), "100 মিটারের মধ্যে");
   assert.equal(hi.distance(40), "100 मीटर के अंदर");
 });
 

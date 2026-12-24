@@ -9,6 +9,7 @@ import { InfoBanner } from "@/components/info-banner";
 import { ItemCard } from "@/components/item-card";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { SaveButton } from "@/components/save-button";
+import { ShopReviews } from "@/components/shop-reviews";
 import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
@@ -226,6 +227,8 @@ function StorePage({ slug }: { slug: string }) {
                 </Button>
               ) : null}
             </section>
+
+            <ShopReviews slug={page.shop.slug} count={page.shop.rating_count} />
           </>
         ) : null}
       </div>

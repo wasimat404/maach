@@ -14,6 +14,8 @@ import { dateTime, rupees, weight } from "@/lib/format";
 import { isFinal } from "@/lib/order-stream";
 import { cn } from "@/lib/utils";
 
+import { ReviewModeration } from "./review-moderation";
+
 type Order = Schemas["Order"];
 type Status = Schemas["OrderStatus"];
 
@@ -289,6 +291,10 @@ function OrderDetail({ id, onChanged, onClose }: OrderDetailProps) {
               ))}
             </ol>
           </section>
+
+          {order.review ? (
+            <ReviewModeration review={order.review} onChanged={(review) => setOrder({ ...order, review })} />
+          ) : null}
 
           {isFinal(order.status) ? null : (
             <form
