@@ -36,5 +36,9 @@ export const errors = {
     too_many_streams: "You are following several orders already. Close another tab to follow this one live.",
     slug_taken: "Another fish already uses that link name. Choose a different one.",
     forbidden: "This account is not allowed to do that.",
+    // The shop's own app.
+    already_listed: "This fish is already on your list. Change that listing instead.",
+    sku_taken: "Another of your listings already has that code.",
+    store_not_approved: "Your shop is not approved to do that yet.",
   },
 };
