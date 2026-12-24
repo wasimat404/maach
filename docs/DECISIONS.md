@@ -820,3 +820,12 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - The worker is now registered for every visitor, not only those who switch notifications on.
 - Pictures go out as AVIF or WebP at widths that stop at what a phone's column can show, and are kept by browsers for a month.
 - Not done: adjusting picture quality to the connection, as Swiggy describes. The pictures here are few and already small; it would be effort with nothing to measure it against until there are real users on slow phones.
+
+## Buy again, steppers on the lists, and what the cart is short of (2026-12-24)
+
+- **Buy again.** A signed-in customer's home screen opens with the fish they have had delivered before that are on sale near them now (`GET /v1/orders/bought-before`: one entry per fish, as last taken, from delivered orders only). Each is offered from the same shop where that shop still has it and from the nearest otherwise, in the cut and weight of last time where the shop still sells it that way, and at today's price. Where it does not, the tile falls back to the plain pack and does not pretend. A visitor, or someone who has bought nothing, sees no such row.
+- The API says what was bought. Whether it can be bought now is worked out in the app against what is on sale, which it has already asked for; a second catalogue query on the server would only repeat that.
+- **The "+" becomes a stepper.** Once a fish is in the cart, its tile or row shows "− 1.25 kg +" in place of the "+", and its weight and price follow the cart. Stepping below the least the shop sells takes it out. The stepper needs a row of its own, so the tile grows by one while it shows.
+- **What the cart is short of.** The cart screen says, from the API's quote, how much more would meet the shop's minimum, and once that is met, how much more would save the delivery fee (`free_delivery_above_paise` is now in the quote, and null where there is no fee to save). The bar that follows the customer round the app says the same, reckoned from the shop's page as the tab last saw it with the API's own arithmetic; where that page has not been seen there is nothing to reckon from and the bar says nothing. It never invents a figure.
+- A minimum comes before free delivery: until it is met there is no order to deliver.
+- None of the quick-commerce companies describes a free-delivery progress bar in its own words; teardowns criticise Blinkit for not showing its threshold while adding. This is built because not being told is the worse experience, not because someone else does it.
