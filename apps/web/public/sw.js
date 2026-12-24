@@ -9,7 +9,7 @@
 
 // The name carries a version: a change to offline.html needs a new one, and
 // the old cache is dropped when the new worker takes over.
-const OFFLINE_CACHE = "maach-offline-v1";
+const OFFLINE_CACHE = "maach-offline-v2";
 const OFFLINE_PAGE = "/offline.html";
 
 self.addEventListener("install", (event) => {

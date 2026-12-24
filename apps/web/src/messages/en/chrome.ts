@@ -13,6 +13,12 @@ export const chrome = {
       "free-delivery-reached": "Free delivery on this order",
     },
   },
+  // Over the top of every screen while the phone has no connection, and for a
+  // moment when it has one again.
+  connection: {
+    offline: "No connection. What you see may be out of date.",
+    back: "Back online",
+  },
   loading: "Loading…",
   tryAgain: "Try again",
   signIn: "Sign in",

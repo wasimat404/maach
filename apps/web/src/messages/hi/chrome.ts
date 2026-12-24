@@ -12,6 +12,10 @@ export const chrome: typeof source = {
     },
   },
   loading: "लोड हो रहा है…",
+  connection: {
+    offline: "इंटरनेट कनेक्शन नहीं है। जो दिख रहा है वह पुराना हो सकता है।",
+    back: "कनेक्शन वापस आ गया",
+  },
   tryAgain: "फिर कोशिश करें",
   signIn: "साइन इन",
   account: "अकाउंट",

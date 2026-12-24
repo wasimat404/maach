@@ -10,7 +10,14 @@
       connection. It is one file with nothing to fetch, kept on the device, so
       it has its own few styles and no script. It cannot know which language
       the person reads, so it says its one thing in all three.
+
+      It is shown in place of the page that was asked for, at that page's
+      address. The line below asks for that address again every eight
+      seconds: without a connection the same page comes back from the device
+      at no cost, and with one the person is where they were going, without
+      having pressed anything.
     -->
+    <meta http-equiv="refresh" content="8" />
     <style>
       :root { color-scheme: light dark; }
       body {
@@ -42,9 +49,9 @@
         </svg>
       </div>
       <h1>You are offline</h1>
-      <p>MAACH needs a connection to show today's fish and prices.</p>
-      <p lang="bn">আপনি অফলাইনে আছেন। আজকের মাছ ও দাম দেখাতে MAACH-এর ইন্টারনেট সংযোগ লাগে।</p>
-      <p lang="hi">आप ऑफ़लाइन हैं। आज की मछली और दाम दिखाने के लिए MAACH को इंटरनेट कनेक्शन चाहिए।</p>
+      <p>MAACH needs a connection to show today's fish and prices. This page tries again by itself.</p>
+      <p lang="bn">আপনি অফলাইনে আছেন। আজকের মাছ ও দাম দেখাতে MAACH-এর ইন্টারনেট সংযোগ লাগে। এই পাতাটি নিজে থেকেই আবার চেষ্টা করবে।</p>
+      <p lang="hi">आप ऑफ़लाइन हैं। आज की मछली और दाम दिखाने के लिए MAACH को इंटरनेट कनेक्शन चाहिए। यह पेज अपने आप फिर कोशिश करेगा।</p>
       <a href="/">Try again · আবার চেষ্টা করুন · फिर कोशिश करें</a>
     </main>
   </body>

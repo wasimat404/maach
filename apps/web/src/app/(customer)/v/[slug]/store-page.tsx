@@ -15,6 +15,7 @@ import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api, describeError } from "@/lib/api";
+import { useAgainWhenOnline } from "@/lib/connection";
 import { initials } from "@/lib/format";
 import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
@@ -96,6 +97,7 @@ function StorePage({ slug }: { slug: string }) {
       void load(null, []);
     }
   }, [load, placeKnown]);
+  useAgainWhenOnline(page.status === "failed", () => void load(null, []));
 
   const shop = page.status === "ready" ? page.shop : null;
 

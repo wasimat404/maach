@@ -11,6 +11,7 @@ import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderStatusChip } from "@/components/order-status";
 import { Button } from "@/components/ui/button";
 import { api, describeError } from "@/lib/api";
+import { useAgainWhenOnline } from "@/lib/connection";
 import { rupees } from "@/lib/format";
 import type { Format } from "@/lib/i18n/format";
 import { useFormat, useNames, useT } from "@/lib/i18n/provider";
@@ -124,6 +125,7 @@ function OrderList() {
       void load(null, []);
     }
   }, [signedIn, load]);
+  useAgainWhenOnline(signedIn && listing.status === "failed", () => void load(null, []));
 
   const narrowed = view.statuses !== undefined || query !== "";
 

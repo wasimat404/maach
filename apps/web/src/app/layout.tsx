@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import { headers } from "next/headers";
 
 import { AppKeeper } from "@/components/app-keeper";
+import { ConnectionNotice } from "@/components/connection-notice";
 import { PressFeedback } from "@/components/press-feedback";
 import { PushKeeper } from "@/components/push-keeper";
 import { ThemeKeeper } from "@/components/theme-keeper";
@@ -121,7 +122,10 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       <body>
         {/* First in the body, so the theme is chosen before anything is painted. */}
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-        <LanguageProvider initial={language}>{children}</LanguageProvider>
+        <LanguageProvider initial={language}>
+          {children}
+          <ConnectionNotice />
+        </LanguageProvider>
         <AppKeeper />
         <PushKeeper />
         <PressFeedback />
