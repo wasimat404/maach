@@ -28,6 +28,17 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The API client ships as TypeScript source inside the workspace.
   transpilePackages: ["@maach/api-client"],
+  // Pictures go out as AVIF where the browser takes it and WebP where not,
+  // each a good deal smaller than the JPEG it was made from, and at widths
+  // that stop at what a phone can show: a picture is never wider than the
+  // 448-pixel column, so nothing beyond three times that is ever asked for.
+  images: {
+    formats: ["image/avif", "image/webp"],
+    deviceSizes: [360, 414, 640, 828, 1080, 1344],
+    imageSizes: [64, 96, 128, 192, 256],
+    // A picture is the same for a month at least; it is rebuilt with the app.
+    minimumCacheTTL: 2_592_000,
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

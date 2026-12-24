@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bell, ChevronRight, Heart, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
+import { InstallSetting } from "@/components/install-setting";
 import { LanguageSetting } from "@/components/language-setting";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PushSetting } from "@/components/push-setting";
@@ -101,6 +102,7 @@ function AccountScreen() {
               ))}
             </ul>
             <PushSetting />
+            <InstallSetting />
             <LanguageSetting />
             <ThemeSetting />
             <Button variant="secondary" fullWidth className="mt-6" disabled={signingOut} onClick={() => void leave()}>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#145DEB" />
+    <title>MAACH</title>
+    <!--
+      What the service worker shows when a page is asked for and there is no
+      connection. It is one file with nothing to fetch, kept on the device, so
+      it has its own few styles and no script. It cannot know which language
+      the person reads, so it says its one thing in all three.
+    -->
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f2f6ff; color: #0f274a;
+      }
+      main { max-width: 22rem; padding: 2rem 1.5rem; text-align: center; }
+      .mark {
+        width: 4rem; height: 4rem; margin: 0 auto 1.5rem; border-radius: 1.1rem; background: #145deb;
+        display: flex; align-items: center; justify-content: center;
+      }
+      h1 { margin: 0 0 0.5rem; font-size: 1.35rem; }
+      p { margin: 0.35rem 0; line-height: 1.5; color: #4a5d7a; }
+      a {
+        display: inline-block; margin-top: 1.5rem; padding: 0.85rem 1.75rem; border-radius: 0.9rem;
+        background: #145deb; color: #fff; font-weight: 700; text-decoration: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        body { background: #0b1322; color: #e8eefc; }
+        p { color: #a9b8d4; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark" aria-hidden="true">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 16s9-15 20-4C11 23 2 8 2 8" />
+        </svg>
+      </div>
+      <h1>You are offline</h1>
+      <p>MAACH needs a connection to show today's fish and prices.</p>
+      <p lang="bn">আপনি অফলাইনে আছেন। আজকের মাছ ও দাম দেখাতে MAACH-এর ইন্টারনেট সংযোগ লাগে।</p>
+      <p lang="hi">आप ऑफ़लाइन हैं। आज की मछली और दाम दिखाने के लिए MAACH को इंटरनेट कनेक्शन चाहिए।</p>
+      <a href="/">Try again · আবার চেষ্টা করুন · फिर कोशिश करें</a>
+    </main>
+  </body>
+</html>

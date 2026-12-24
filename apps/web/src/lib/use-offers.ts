@@ -6,6 +6,7 @@ import type { paths, Schemas } from "@maach/api-client";
 import { api, describeError } from "@/lib/api";
 import { useT } from "@/lib/i18n/provider";
 import type { Place } from "@/lib/place";
+import { keyFor, recall, remember } from "@/lib/remembered";
 
 type Offer = Schemas["Offer"];
 
@@ -15,6 +16,9 @@ type Offers =
   | { status: "elsewhere" }
   | { status: "failed"; message: string }
   | { status: "ready"; offers: Offer[]; nextCursor: string | null; loadingMore: boolean };
+
+/** A list that is on screen. */
+type Shown = Extract<Offers, { status: "ready" }>;
 
 type Sort = NonNullable<NonNullable<paths["/v1/search"]["get"]["parameters"]["query"]>["sort"]>;
 
@@ -46,9 +50,11 @@ const MIN_QUERY_LENGTH = 2;
  * What is on sale from the shops that deliver to a place: everything, or what
  * matches a search, of one kind of fish or all. Asked again whenever the place
  * or the filter changes; only the latest answer is kept.
+ *
+ * A list that has been shown before is shown again at once and asked for
+ * behind it (lib/remembered.ts), so coming back to a screen is not a wait.
  */
 function useOffers(place: Place, filter: OfferFilter) {
-  const [state, setState] = React.useState<Offers>({ status: "loading" });
   const latestRequest = React.useRef(0);
   // A failure's sentence is kept in the state, so it is part of what the list
   // is asked for with: a change of language asks again and words it afresh.
@@ -56,11 +62,19 @@ function useOffers(place: Place, filter: OfferFilter) {
   const { lat, lng } = place;
   const { query = "", category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit } = filter;
   const q = [...query.trim()].length >= MIN_QUERY_LENGTH ? query.trim() : undefined;
+  const key = keyFor("offers", {
+    lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating,
+    onDeal: onDeal || undefined, freshToday: freshToday || undefined, justListed: justListed || undefined,
+    sort, limit,
+  });
+  const [state, setState] = React.useState<Offers>(() => recall<Shown>(key) ?? { status: "loading" });
 
   const load = React.useCallback(
     async (cursor: string | null, shown: Offer[]) => {
       const request = ++latestRequest.current;
-      setState(cursor ? { status: "ready", offers: shown, nextCursor: cursor, loadingMore: true } : { status: "loading" });
+      // The first page of a list seen before is shown while it is asked for again.
+      const seen = cursor ? undefined : recall<Shown>(key);
+      setState(cursor ? { status: "ready", offers: shown, nextCursor: cursor, loadingMore: true } : (seen ?? { status: "loading" }));
       try {
         const { data, error, response } = await api.GET("/v1/search", {
           params: {
@@ -89,19 +103,28 @@ function useOffers(place: Place, filter: OfferFilter) {
           return;
         }
         if (data) {
-          setState({ status: "ready", offers: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false });
+          const next: Shown = { status: "ready", offers: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false };
+          // Only a first page is remembered: it is what a returning screen opens on.
+          if (!cursor) {
+            remember(key, next);
+          }
+          setState(next);
         } else if (error?.error.code === "outside_service_area") {
           setState({ status: "elsewhere" });
-        } else {
+        } else if (!seen) {
           setState({ status: "failed", message: describeError(error, response, errors) });
         }
+        // With a list already on screen, a refresh that fails leaves it there:
+        // a minute-old list is more use than an error where it was.
       } catch {
-        if (request === latestRequest.current) {
+        if (request === latestRequest.current && !seen) {
           setState({ status: "failed", message: errors.network });
         }
       }
     },
-    [lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit, errors],
+    // key stands for every part of the question.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key, errors],
   );
 
   React.useEffect(() => {

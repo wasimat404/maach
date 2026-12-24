@@ -11,6 +11,11 @@ export const account = {
   },
   signOut: "Sign out",
   signingOut: "Signing out…",
+  install: {
+    heading: "MAACH on your home screen",
+    line: "Opens like an app, straight to today's fish, without the browser's bars.",
+    action: "Add to home screen",
+  },
   language: {
     heading: "Language",
     // Said in the language itself, like the names of the choices.

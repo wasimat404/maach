@@ -18,6 +18,7 @@ import { api, describeError } from "@/lib/api";
 import { initials } from "@/lib/format";
 import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
+import { keyFor, recall, remember } from "@/lib/remembered";
 import { usePlace } from "@/lib/use-place";
 import { usePlaceName } from "@/lib/use-place-name";
 
@@ -30,6 +31,9 @@ type Page =
   | { status: "failed"; message: string }
   | { status: "ready"; shop: Shop; items: Item[]; nextCursor: string | null; loadingMore: boolean };
 
+/** A shop's page that is on screen. */
+type Shown = Extract<Page, { status: "ready" }>;
+
 function StorePage({ slug }: { slug: string }) {
   const place = usePlace();
   const placeName = usePlaceName();
@@ -37,7 +41,6 @@ function StorePage({ slug }: { slug: string }) {
   const t = words.shop;
   const f = useFormat();
   const errors = words.errors;
-  const [page, setPage] = React.useState<Page>({ status: "loading" });
   const latestRequest = React.useRef(0);
 
   // The page is asked for from the customer's place when they have one, so it
@@ -45,14 +48,18 @@ function StorePage({ slug }: { slug: string }) {
   const lat = place.status === "chosen" ? place.place.lat : undefined;
   const lng = place.status === "chosen" ? place.place.lng : undefined;
   const placeKnown = place.status !== "loading";
+  // A shop seen before from this place is shown at once and asked for behind it.
+  const key = keyFor("shop", { slug, lat, lng });
+  const [page, setPage] = React.useState<Page>(() => recall<Shown>(key) ?? { status: "loading" });
 
   const load = React.useCallback(
     async (cursor: string | null, shown: Item[]) => {
       const request = ++latestRequest.current;
+      const seen = cursor ? undefined : recall<Shown>(key);
       if (cursor) {
         setPage((current) => (current.status === "ready" ? { ...current, loadingMore: true } : current));
       } else {
-        setPage({ status: "loading" });
+        setPage(seen ?? { status: "loading" });
       }
       try {
         const { data, error, response } = await api.GET("/v1/vendors/{slug}", {
@@ -62,19 +69,24 @@ function StorePage({ slug }: { slug: string }) {
           return;
         }
         if (data) {
-          setPage({ status: "ready", shop: data.shop, items: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false });
+          const next: Shown = { status: "ready", shop: data.shop, items: [...shown, ...data.items], nextCursor: data.next_cursor, loadingMore: false };
+          if (!cursor) {
+            remember(key, next);
+          }
+          setPage(next);
         } else if (response.status === 404) {
           setPage({ status: "missing" });
-        } else {
+        } else if (!seen) {
           setPage({ status: "failed", message: describeError(error, response, errors) });
         }
+        // A refresh that fails leaves the page that was showing.
       } catch {
-        if (request === latestRequest.current) {
+        if (request === latestRequest.current && !seen) {
           setPage({ status: "failed", message: errors.network });
         }
       }
     },
-    [slug, lat, lng, errors],
+    [slug, lat, lng, errors, key],
   );
 
   React.useEffect(() => {
