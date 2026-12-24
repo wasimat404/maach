@@ -889,3 +889,11 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - **Never under five minutes**, the unit it is rounded to. Only test and demonstration orders are delivered faster.
 - **Said where the decision is made and where the wait is**: beside the shop's rating in lists ("about 45 min"), on its page, under the address in the cart, and on an order until it arrives. It is always "usually" and "about". No clock time is promised on an order.
 - Not done: a time by distance. The same shop takes longer to reach the far edge of its area; with one figure per shop the customer at the edge is told slightly too little. It needs more deliveries per shop than a new platform has before a second variable can be trusted.
+
+## Without a connection (2026-12-24)
+
+- **The app says when the phone has no connection**, in a small notice over the top of every screen for as long as there is none, and "Back online" for a moment when it returns. A screen that stops changing without a word looks like a broken app. The notice takes no presses: whatever is under it (a list already loaded, the cart, an order) still works.
+- **It goes by what the browser is sure of.** A browser that says "offline" is right; one that says "online" means only that a network is attached. So the notice appears on "offline" alone, and "online again" is treated as a reason to ask once more, not as proof it will work.
+- **A list that failed asks again by itself when the connection comes back** (`useAgainWhenOnline`): the shops nearby, the fish on sale, a shop's page, the orders and the notifications. The "Try again" button stays for the failures a returning connection does not explain.
+- **The offline page tries again by itself too.** It is what the service worker shows when a page is asked for and cannot be fetched, at that page's own address. It now asks for that address again every eight seconds with a plain refresh, no script: without a connection the same page comes back from the device at no cost; with one, the person is where they were going.
+- **Web Vitals are not reported yet.** Measuring how fast the app is on real phones needs somewhere to send the numbers, and the handoff puts metrics (Prometheus, OpenTelemetry) in the infrastructure milestone. A reporting endpoint that only writes log lines would be thrown away then, so it waits for that milestone.
