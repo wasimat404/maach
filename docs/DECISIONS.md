@@ -721,3 +721,14 @@ The owner asked for a deals and offers section, "fresh today" and "new in the ma
 - Explore has three switches, On offer, Fresh today and New, any number on at once, and two more orders, biggest saving and newest. They live in the address bar like the rest (`deals=1`, `fresh=1`, `new=1`).
 - Stores set a deal through the API (`deal` on a listing). The store-side screens are not built yet; when they are, this needs a control there.
 - `seed-demo` gives the demo stores the day's deals and arrivals each day it is run, so a local demo has something in these rails.
+
+## Voice search (2026-12-24)
+
+The owner asked for a voice assistant to search by voice.
+
+- It uses the browser's own speech recognition (the Web Speech API): no service of ours, no key, no dependency. Chrome and Safari send the audio to their maker to be turned into text. MAACH never receives audio, only the words, and only after a tap on the microphone. Firefox has no recognition, and there the microphone is not shown.
+- It listens for one sentence. What has been made out so far is shown in the field and not searched: half a sentence is not a search.
+- The words that carry a request and name no fish are taken off before searching (`lib/spoken.ts`), in English, Bengali and Hindi. The catalogue search matches every word it is given: "rohu fish" also finds surmai and topse, and "show me ilish" finds nothing. If nothing would be left, the sentence is searched as it was said.
+- It listens in English as spoken in India (`en-IN`) for now. Listening in Bengali or Hindi returns text in those scripts; Bengali names are in the catalogue and Hindi ones are not, so this follows the language setting when that is built.
+- It searches, and does nothing else. Adding to the cart or ordering by voice was left out: a misheard search costs a second, a misheard order costs somebody money.
+- Checked in a browser with the recogniser replaced by a stand-in, because a headless browser has none that works: that covers our side (the button, the field, the search, each failure's wording), not a real microphone. It needs trying on a phone.
