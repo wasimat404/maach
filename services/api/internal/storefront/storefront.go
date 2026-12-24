@@ -97,6 +97,10 @@ type Cut struct {
 	Code                string     `json:"code"`
 	Names               i18n.Names `json:"names"`
 	SurchargePerKgPaise int32      `json:"surcharge_per_kg_paise"`
+	// AfterCutPercent and PiecesPerKg are the store's own estimates of what
+	// this cut leaves and makes; null where it has given none.
+	AfterCutPercent *inventory.Span `json:"after_cut_percent"`
+	PiecesPerKg     *inventory.Span `json:"pieces_per_kg"`
 }
 
 // NewFor is how long a listing counts as new after a store first lists it.

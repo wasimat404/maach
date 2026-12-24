@@ -120,6 +120,10 @@ type OrderItem struct {
 	LineTotalPaise         int32
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	AfterCutMinPercent     *int16
+	AfterCutMaxPercent     *int16
+	PiecesPerKgMin         *int16
+	PiecesPerKgMax         *int16
 }
 
 type PushSubscription struct {
@@ -286,4 +290,8 @@ type VendorItemCut struct {
 	SurchargePerKgPaise int32
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	AfterCutMinPercent  *int16
+	AfterCutMaxPercent  *int16
+	PiecesPerKgMin      *int16
+	PiecesPerKgMax      *int16
 }

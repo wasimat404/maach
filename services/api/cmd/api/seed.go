@@ -32,8 +32,22 @@ type demoListing struct {
 	cuts        []inventory.Cut
 }
 
+// demoYield is what a stall would say a cut leaves of the weight paid for, in
+// percent; whole fish is left out, since it leaves all of it.
+var demoYield = map[string]inventory.Span{
+	catalog.CutCleaned: {Min: 80, Max: 85},
+	catalog.CutBengali: {Min: 75, Max: 80},
+	catalog.CutCurry:   {Min: 70, Max: 75},
+	catalog.CutSteaks:  {Min: 65, Max: 70},
+	catalog.CutFillet:  {Min: 40, Max: 45},
+}
+
 func cut(code string, surchargeRupees int32) inventory.Cut {
-	return inventory.Cut{Code: code, SurchargePerKgPaise: surchargeRupees * 100}
+	c := inventory.Cut{Code: code, SurchargePerKgPaise: surchargeRupees * 100}
+	if yield, said := demoYield[code]; said {
+		c.AfterCutPercent = &yield
+	}
+	return c
 }
 
 // demoListings is a believable morning at a Gariahat stall: the everyday
@@ -332,7 +346,13 @@ func openDemoStoreForTheDay(ctx context.Context, pool *pgxpool.Pool, store dbgen
 			more := item.StockGrams + 1000
 			patch.StockGrams = &more
 		}
-		if !patch.Deal.Set && patch.StockGrams == nil {
+		// A listing made by an earlier version of this command has cuts that
+		// say nothing of what they leave; it is brought up to what the list
+		// above says. One that already agrees is left alone.
+		if want, listed := demoCuts(item.Fish.Slug); listed && !slices.EqualFunc(item.Cuts, want, sameCut) {
+			patch.Cuts = want
+		}
+		if !patch.Deal.Set && patch.StockGrams == nil && patch.Cuts == nil {
 			continue
 		}
 		if _, err := inv.Update(ctx, store.ID, item.ID, patch); err != nil {
@@ -340,4 +360,24 @@ func openDemoStoreForTheDay(ctx context.Context, pool *pgxpool.Pool, store dbgen
 		}
 	}
 	return nil
+}
+
+// demoCuts is how the demo list says a fish is cut, in the order a listing
+// reports its cuts (the catalogue's).
+func demoCuts(slug string) ([]inventory.Cut, bool) {
+	for _, l := range demoListings {
+		if l.fish == slug {
+			return l.cuts, true
+		}
+	}
+	return nil, false
+}
+
+// sameCut reports whether two cuts say the same of themselves.
+func sameCut(a, b inventory.Cut) bool {
+	sameSpan := func(x, y *inventory.Span) bool {
+		return (x == nil && y == nil) || (x != nil && y != nil && *x == *y)
+	}
+	return a.Code == b.Code && a.SurchargePerKgPaise == b.SurchargePerKgPaise &&
+		sameSpan(a.AfterCutPercent, b.AfterCutPercent) && sameSpan(a.PiecesPerKg, b.PiecesPerKg)
 }

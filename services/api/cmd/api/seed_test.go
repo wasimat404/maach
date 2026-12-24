@@ -71,6 +71,31 @@ func TestSeedDemoCommand(t *testing.T) {
 		}
 	}
 
+	t.Run("its cuts say what they leave, and whole fish says nothing", func(t *testing.T) {
+		for _, it := range items {
+			for _, c := range it.Cuts {
+				switch {
+				case c.Code == "whole" && c.AfterCutPercent != nil:
+					t.Errorf("%s whole: %+v", it.Fish.Slug, c.AfterCutPercent)
+				case c.Code != "whole" && (c.AfterCutPercent == nil || c.AfterCutPercent.Min > c.AfterCutPercent.Max):
+					t.Errorf("%s %s: %+v", it.Fish.Slug, c.Code, c.AfterCutPercent)
+				}
+			}
+		}
+		// A listing from before cuts said anything is brought up to date by the next run.
+		if _, err := a.pool.Exec(ctx, `UPDATE vendor_item_cuts SET after_cut_min_percent = NULL, after_cut_max_percent = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		if err := seedDemo(ctx, cfg, zap.NewNop(), []string{phone}); err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range a.items(token, "limit=100").Items {
+			if last := it.Cuts[len(it.Cuts)-1]; last.AfterCutPercent == nil {
+				t.Errorf("%s %s says nothing after the run: %+v", it.Fish.Slug, last.Code, it.Cuts)
+			}
+		}
+	})
+
 	t.Run("the store has today's deals and this morning's catch", func(t *testing.T) {
 		now := time.Now()
 		for _, it := range items {

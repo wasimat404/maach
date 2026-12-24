@@ -154,7 +154,8 @@ func (q *Queries) GetVendorItem(ctx context.Context, arg GetVendorItemParams) (G
 }
 
 const listCutsForItems = `-- name: ListCutsForItems :many
-SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise, t.names AS cut_names
+SELECT c.vendor_item_id, c.cut_code, c.surcharge_per_kg_paise, t.names AS cut_names,
+       c.after_cut_min_percent, c.after_cut_max_percent, c.pieces_per_kg_min, c.pieces_per_kg_max
   FROM vendor_item_cuts c
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY ($1::uuid[])
@@ -166,6 +167,10 @@ type ListCutsForItemsRow struct {
 	CutCode             string
 	SurchargePerKgPaise int32
 	CutNames            i18n.Names
+	AfterCutMinPercent  *int16
+	AfterCutMaxPercent  *int16
+	PiecesPerKgMin      *int16
+	PiecesPerKgMax      *int16
 }
 
 func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUID) ([]ListCutsForItemsRow, error) {
@@ -182,6 +187,10 @@ func (q *Queries) ListCutsForItems(ctx context.Context, vendorItemIds []uuid.UUI
 			&i.CutCode,
 			&i.SurchargePerKgPaise,
 			&i.CutNames,
+			&i.AfterCutMinPercent,
+			&i.AfterCutMaxPercent,
+			&i.PiecesPerKgMin,
+			&i.PiecesPerKgMax,
 		); err != nil {
 			return nil, err
 		}
@@ -457,29 +466,60 @@ func (q *Queries) RemoveVendorItem(ctx context.Context, arg RemoveVendorItemPara
 
 const replaceItemCuts = `-- name: ReplaceItemCuts :exec
 WITH wanted AS (
-    SELECT unnest($2::text[]) AS cut_code, unnest($3::integer[]) AS surcharge_per_kg_paise
+    SELECT unnest($2::text[])                              AS cut_code,
+           unnest($3::integer[])                      AS surcharge_per_kg_paise,
+           nullif(unnest($4::smallint[]), 0) AS after_cut_min_percent,
+           nullif(unnest($5::smallint[]), 0) AS after_cut_max_percent,
+           nullif(unnest($6::smallint[]), 0)     AS pieces_per_kg_min,
+           nullif(unnest($7::smallint[]), 0)    AS pieces_per_kg_max
 ), removed AS (
     DELETE FROM vendor_item_cuts c
      WHERE c.vendor_item_id = $1
        AND c.cut_code <> ALL ($2::text[])
 )
-INSERT INTO vendor_item_cuts (vendor_item_id, cut_code, surcharge_per_kg_paise)
-SELECT $1, cut_code, surcharge_per_kg_paise
+INSERT INTO vendor_item_cuts (vendor_item_id, cut_code, surcharge_per_kg_paise,
+                              after_cut_min_percent, after_cut_max_percent, pieces_per_kg_min, pieces_per_kg_max)
+SELECT $1, cut_code, surcharge_per_kg_paise,
+       after_cut_min_percent, after_cut_max_percent, pieces_per_kg_min, pieces_per_kg_max
   FROM wanted
 ON CONFLICT (vendor_item_id, cut_code) DO UPDATE
-   SET surcharge_per_kg_paise = excluded.surcharge_per_kg_paise
- WHERE vendor_item_cuts.surcharge_per_kg_paise <> excluded.surcharge_per_kg_paise
+   SET surcharge_per_kg_paise = excluded.surcharge_per_kg_paise,
+       after_cut_min_percent  = excluded.after_cut_min_percent,
+       after_cut_max_percent  = excluded.after_cut_max_percent,
+       pieces_per_kg_min      = excluded.pieces_per_kg_min,
+       pieces_per_kg_max      = excluded.pieces_per_kg_max
+ WHERE (vendor_item_cuts.surcharge_per_kg_paise, vendor_item_cuts.after_cut_min_percent,
+        vendor_item_cuts.after_cut_max_percent, vendor_item_cuts.pieces_per_kg_min, vendor_item_cuts.pieces_per_kg_max)
+       IS DISTINCT FROM
+       (excluded.surcharge_per_kg_paise, excluded.after_cut_min_percent,
+        excluded.after_cut_max_percent, excluded.pieces_per_kg_min, excluded.pieces_per_kg_max)
 `
 
 type ReplaceItemCutsParams struct {
-	VendorItemID uuid.UUID
-	Codes        []string
-	Surcharges   []int32
+	VendorItemID        uuid.UUID
+	Codes               []string
+	Surcharges          []int32
+	AfterCutMinPercents []int16
+	AfterCutMaxPercents []int16
+	PiecesPerKgMins     []int16
+	PiecesPerKgMaxes    []int16
 }
 
-// Makes the item's cuts exactly the given set: codes[i] carries surcharges[i].
+// Makes the item's cuts exactly the given set: codes[i] carries surcharges[i]
+// and the i-th of each of the four figures a store may give for a cut.
+//
+// An array cannot carry "not given" for one of its numbers through this
+// driver, so 0 stands for it (no real figure is 0) and is stored as NULL.
 func (q *Queries) ReplaceItemCuts(ctx context.Context, arg ReplaceItemCutsParams) error {
-	_, err := q.db.Exec(ctx, replaceItemCuts, arg.VendorItemID, arg.Codes, arg.Surcharges)
+	_, err := q.db.Exec(ctx, replaceItemCuts,
+		arg.VendorItemID,
+		arg.Codes,
+		arg.Surcharges,
+		arg.AfterCutMinPercents,
+		arg.AfterCutMaxPercents,
+		arg.PiecesPerKgMins,
+		arg.PiecesPerKgMaxes,
+	)
 	return err
 }
 

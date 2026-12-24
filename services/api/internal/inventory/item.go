@@ -28,6 +28,12 @@ const (
 type Cut struct {
 	Code                string `json:"code"`
 	SurchargePerKgPaise int32  `json:"surcharge_per_kg_paise"`
+	// AfterCutPercent is roughly how much of the weight paid for is left once
+	// the fish has been prepared this way; PiecesPerKg roughly how many pieces
+	// a kilogram makes. Each is the store's own estimate, and null when the
+	// store has not given one.
+	AfterCutPercent *Span `json:"after_cut_percent"`
+	PiecesPerKg     *Span `json:"pieces_per_kg"`
 }
 
 // Item is a listing together with the catalogue fish it is for and its cuts.

@@ -54,7 +54,8 @@ SELECT sqlc.embed(i), sqlc.embed(f)
 
 -- name: ListCutsWithNames :many
 -- An item's cuts as a customer sees them, in the catalogue's display order.
-SELECT c.vendor_item_id, c.cut_code, t.names, c.surcharge_per_kg_paise
+SELECT c.vendor_item_id, c.cut_code, t.names, c.surcharge_per_kg_paise,
+       c.after_cut_min_percent, c.after_cut_max_percent, c.pieces_per_kg_min, c.pieces_per_kg_max
   FROM vendor_item_cuts c
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY (@vendor_item_ids::uuid[])

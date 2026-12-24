@@ -60,6 +60,10 @@ func (h *Handler) Routes() chi.Router {
 type cutBody struct {
 	Code                string `json:"code" validate:"required,oneof=whole cleaned bengali_cut curry_cut steaks fillet"`
 	SurchargePerKgPaise int32  `json:"surcharge_per_kg_paise" validate:"min=0,max=500000"`
+	// What the store says of this cut, each a range and each optional. That a
+	// range runs upwards and lies within its limits is checked by checkCuts.
+	AfterCutPercent *Span `json:"after_cut_percent"`
+	PiecesPerKg     *Span `json:"pieces_per_kg"`
 }
 
 // dealBody is a deal as a store sends it. Whether it is below the listing's
@@ -321,7 +325,8 @@ func itemID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 }
 
 // checkCuts converts the request's cuts and rejects a cut listed twice, which
-// would otherwise leave it unclear which surcharge applies.
+// would otherwise leave it unclear which surcharge applies, and a range that
+// is not one.
 func checkCuts(w http.ResponseWriter, r *http.Request, in []cutBody) ([]Cut, bool) {
 	cuts := make([]Cut, len(in))
 	seen := make(map[string]bool, len(in))
@@ -331,6 +336,14 @@ func checkCuts(w http.ResponseWriter, r *http.Request, in []cutBody) ([]Cut, boo
 			return nil, false
 		}
 		seen[c.Code] = true
+		if !c.AfterCutPercent.within(MaxAfterCutPercent) {
+			httpx.WriteInvalidField(w, r, "cuts", "has an after_cut_percent for "+c.Code+" that is not a range from 1 to 100")
+			return nil, false
+		}
+		if !c.PiecesPerKg.within(MaxPiecesPerKg) {
+			httpx.WriteInvalidField(w, r, "cuts", "has a pieces_per_kg for "+c.Code+" that is not a range from 1 to 500")
+			return nil, false
+		}
 		cuts[i] = Cut(c)
 	}
 	return cuts, true

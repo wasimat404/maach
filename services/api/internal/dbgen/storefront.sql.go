@@ -55,7 +55,8 @@ func (q *Queries) GetApprovedShopBySlug(ctx context.Context, slug string) (Vendo
 }
 
 const listCutsWithNames = `-- name: ListCutsWithNames :many
-SELECT c.vendor_item_id, c.cut_code, t.names, c.surcharge_per_kg_paise
+SELECT c.vendor_item_id, c.cut_code, t.names, c.surcharge_per_kg_paise,
+       c.after_cut_min_percent, c.after_cut_max_percent, c.pieces_per_kg_min, c.pieces_per_kg_max
   FROM vendor_item_cuts c
   JOIN cut_types t ON t.code = c.cut_code
  WHERE c.vendor_item_id = ANY ($1::uuid[])
@@ -67,6 +68,10 @@ type ListCutsWithNamesRow struct {
 	CutCode             string
 	Names               i18n.Names
 	SurchargePerKgPaise int32
+	AfterCutMinPercent  *int16
+	AfterCutMaxPercent  *int16
+	PiecesPerKgMin      *int16
+	PiecesPerKgMax      *int16
 }
 
 // An item's cuts as a customer sees them, in the catalogue's display order.
@@ -84,6 +89,10 @@ func (q *Queries) ListCutsWithNames(ctx context.Context, vendorItemIds []uuid.UU
 			&i.CutCode,
 			&i.Names,
 			&i.SurchargePerKgPaise,
+			&i.AfterCutMinPercent,
+			&i.AfterCutMaxPercent,
+			&i.PiecesPerKgMin,
+			&i.PiecesPerKgMax,
 		); err != nil {
 			return nil, err
 		}

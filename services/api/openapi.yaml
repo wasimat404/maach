@@ -2537,6 +2537,26 @@ components:
           format: date-time
           description: When set, this must be in the future and at most seven days away.
 
+    AfterCutPercent:
+      type: object
+      description: |
+        Roughly how much of the weight paid for is left once the fish has been
+        prepared in a cut, as a percentage, from `min` to `max`. Fish is
+        weighed and priced whole; this is the store's own estimate of what
+        comes home. The two may be equal.
+      required: [min, max]
+      properties:
+        min: { type: integer, minimum: 1, maximum: 100 }
+        max: { type: integer, minimum: 1, maximum: 100 }
+
+    PiecesPerKg:
+      type: object
+      description: Roughly how many pieces a kilogram makes in a cut, from `min` to `max`; the store's own estimate.
+      required: [min, max]
+      properties:
+        min: { type: integer, minimum: 1, maximum: 500 }
+        max: { type: integer, minimum: 1, maximum: 500 }
+
     ItemCut:
       type: object
       required: [code]
@@ -2548,6 +2568,12 @@ components:
           maximum: 500000
           default: 0
           description: Cutting charge per kilogram, on top of the item's price.
+        after_cut_percent:
+          $ref: "#/components/schemas/AfterCutPercent"
+          description: Optional. Left out, nothing is said of it; a store is not guessed for.
+        pieces_per_kg:
+          $ref: "#/components/schemas/PiecesPerKg"
+          description: Optional.
 
     Item:
       type: object
@@ -2606,10 +2632,18 @@ components:
           description: In the catalogue's display order.
           items:
             type: object
-            required: [code, surcharge_per_kg_paise]
+            required: [code, surcharge_per_kg_paise, after_cut_percent, pieces_per_kg]
             properties:
               code: { $ref: "#/components/schemas/CutCode" }
               surcharge_per_kg_paise: { type: integer }
+              after_cut_percent:
+                oneOf:
+                  - $ref: "#/components/schemas/AfterCutPercent"
+                  - type: "null"
+              pieces_per_kg:
+                oneOf:
+                  - $ref: "#/components/schemas/PiecesPerKg"
+                  - type: "null"
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -2875,13 +2909,23 @@ components:
 
     ShopItemCut:
       type: object
-      required: [code, names, surcharge_per_kg_paise]
+      required: [code, names, surcharge_per_kg_paise, after_cut_percent, pieces_per_kg]
       properties:
         code: { $ref: "#/components/schemas/CutCode" }
         names: { $ref: "#/components/schemas/Names" }
         surcharge_per_kg_paise:
           type: integer
           description: Cutting charge per kilogram, on top of the item's price.
+        after_cut_percent:
+          oneOf:
+            - $ref: "#/components/schemas/AfterCutPercent"
+            - type: "null"
+          description: Null where the store has not said.
+        pieces_per_kg:
+          oneOf:
+            - $ref: "#/components/schemas/PiecesPerKg"
+            - type: "null"
+          description: Null where the store has not said.
 
     ShopItem:
       type: object
@@ -3058,7 +3102,7 @@ components:
       description: One line, at the names and prices of the moment it was priced.
       required:
         [vendor_item_id, fish, names, cut_code, cut_names, quantity_grams, price_per_kg_paise,
-         cut_surcharge_per_kg_paise, line_total_paise]
+         cut_surcharge_per_kg_paise, line_total_paise, after_cut_percent, pieces_per_kg]
       properties:
         vendor_item_id: { type: string, format: uuid }
         fish:
@@ -3076,7 +3120,18 @@ components:
         cut_surcharge_per_kg_paise: { type: integer }
         line_total_paise:
           type: integer
-          description: Fish plus cutting for this line.
+          description: Fish plus cutting for this line. Charged on `quantity_grams`, the weight before cutting.
+        after_cut_percent:
+          oneOf:
+            - $ref: "#/components/schemas/AfterCutPercent"
+            - type: "null"
+          description: |
+            What the store said the cut leaves, when the line was priced. On an
+            order it is kept as it was then, whatever the listing says since.
+        pieces_per_kg:
+          oneOf:
+            - $ref: "#/components/schemas/PiecesPerKg"
+            - type: "null"
 
     BoughtBefore:
       type: object
