@@ -621,6 +621,31 @@ func (s *Service) summarise(ctx context.Context, orders []dbgen.Order) ([]Summar
 	return out, nil
 }
 
+// MaxBoughtBefore is how many fish "Buy again" may be built from. A screen
+// shows a row of them, not a history.
+const MaxBoughtBefore = 20
+
+// BoughtBefore returns what a customer has had delivered before, one entry
+// per fish, the most recently bought first.
+func (s *Service) BoughtBefore(ctx context.Context, customerID uuid.UUID) ([]BoughtBefore, error) {
+	rows, err := s.q.ListBoughtBefore(ctx, dbgen.ListBoughtBeforeParams{CustomerID: customerID, MaxFish: MaxBoughtBefore})
+	if err != nil {
+		return nil, fmt.Errorf("orders: list bought before: %w", err)
+	}
+	bought := make([]BoughtBefore, len(rows))
+	for i, row := range rows {
+		bought[i] = BoughtBefore{
+			FishID: row.FishID, VendorID: row.VendorID, VendorItemID: row.VendorItemID,
+			CutCode: row.CutCode, QuantityGrams: row.QuantityGrams,
+		}
+		// A delivered order always has the moment it was delivered.
+		if row.DeliveredAt != nil {
+			bought[i].DeliveredAt = *row.DeliveredAt
+		}
+	}
+	return bought, nil
+}
+
 // Events returns an order's history after the event with the given id, oldest
 // first. Zero returns all of it.
 func (s *Service) Events(ctx context.Context, orderID uuid.UUID, afterID int64) ([]dbgen.OrderEvent, error) {

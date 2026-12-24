@@ -40,6 +40,7 @@ func NewHandler(svc *Service, hub *Hub, log *zap.Logger) *Handler {
 // orders, on top of whatever covers the routes as a whole.
 func (h *Handler) CustomerRoutes(r chi.Router, placing func(http.Handler) http.Handler) {
 	r.Get("/", h.listMine)
+	r.Get("/bought-before", h.boughtBefore)
 	if placing != nil {
 		r.With(placing).Post("/", h.place)
 	} else {
@@ -130,6 +131,10 @@ type QuoteResponse struct {
 	// MinOrderPaise is the store's minimum for fish and cutting together.
 	MinOrderPaise int32 `json:"min_order_paise"`
 	MeetsMinimum  bool  `json:"meets_minimum"`
+	// FreeDeliveryAbovePaise is the value of fish and cutting at which the
+	// store delivers free; null if it never does, or always does. With the
+	// totals above it says how much more would save the fee.
+	FreeDeliveryAbovePaise *int32 `json:"free_delivery_above_paise"`
 	// StoreOpen is whether the store would take the order now; NextOpenAt is
 	// when it next will, if that can be said.
 	StoreOpen  bool       `json:"store_open"`
@@ -163,6 +168,10 @@ func (h *Handler) Price(w http.ResponseWriter, r *http.Request) {
 		MinOrderPaise: q.Store.MinOrderPaise, MeetsMinimum: q.MeetsMinimum,
 		StoreOpen: q.StoreOpen, NextOpenAt: q.NextOpenAt,
 		PaymentMethods: []string{},
+	}
+	// A threshold is only worth stating where there is a fee to be saved.
+	if q.Store.DeliveryFeePaise > 0 {
+		res.FreeDeliveryAbovePaise = q.Store.FreeDeliveryAbovePaise
 	}
 	if q.Store.CodEnabled {
 		res.PaymentMethods = append(res.PaymentMethods, PaymentCOD)
@@ -602,4 +611,34 @@ func (h *Handler) hideReview(hidden bool) http.HandlerFunc {
 		httpx.AddLogField(r.Context(), "review_id", id.String())
 		httpx.WriteJSON(w, http.StatusOK, newReviewResponse(review))
 	}
+}
+
+// BoughtBefore is one fish a customer has had delivered: the last time, from
+// whom, and how they took it.
+type BoughtBefore struct {
+	FishID        uuid.UUID `json:"fish_id"`
+	VendorID      uuid.UUID `json:"vendor_id"`
+	VendorItemID  uuid.UUID `json:"vendor_item_id"`
+	CutCode       string    `json:"cut_code"`
+	QuantityGrams int32     `json:"quantity_grams"`
+	DeliveredAt   time.Time `json:"delivered_at"`
+}
+
+// boughtBefore handles GET /v1/orders/bought-before: what "Buy again" is
+// built from. It says what was bought, not whether it can be bought now; the
+// client sets it against what is on sale.
+func (h *Handler) boughtBefore(w http.ResponseWriter, r *http.Request) {
+	who, ok := customer(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "missing bearer token")
+		return
+	}
+	bought, err := h.svc.BoughtBefore(r.Context(), who.UserID)
+	if err != nil {
+		httpx.WriteInternal(w, r, h.log, "list bought before", err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Items []BoughtBefore `json:"items"`
+	}{Items: bought})
 }
