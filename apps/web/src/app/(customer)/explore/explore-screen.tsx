@@ -10,10 +10,21 @@ import { FilterSheet } from "@/components/filter-sheet";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { OfferRow } from "@/components/offer-card";
 import { PlaceBar } from "@/components/place-bar";
+import { TodayToggles } from "@/components/today-toggles";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { arrangementFrom, narrowings, NOTHING, SORTS, toOfferFilter, toParams, type Arrangement } from "@/lib/arrangement";
+import {
+  arrangementFrom,
+  narrowings,
+  NOTHING,
+  SORTS,
+  toggleToday,
+  toOfferFilter,
+  toParams,
+  type Arrangement,
+} from "@/lib/arrangement";
 import { stagger } from "@/lib/motion";
+import { payPerKg } from "@/lib/offer";
 import type { Place } from "@/lib/place";
 import { MIN_QUERY_LENGTH, useOffers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
@@ -36,8 +47,8 @@ function cheapest(offers: Offer[]): Set<string> {
   }
   const best = new Set<string>();
   for (const selling of byFish.values()) {
-    const lowest = Math.min(...selling.map((offer) => offer.item.price_per_kg_paise));
-    const atLowest = selling.filter((offer) => offer.item.price_per_kg_paise === lowest);
+    const lowest = Math.min(...selling.map((offer) => payPerKg(offer.item)));
+    const atLowest = selling.filter((offer) => payPerKg(offer.item) === lowest);
     if (selling.length > 1 && atLowest.length === 1) {
       best.add(atLowest[0]!.item.id);
     }
@@ -176,6 +187,12 @@ function Catalogue({ place }: { place: Place }) {
             );
           })}
         </div>
+        {/* What is special today, beside which water: either row can be used alone or both together. */}
+        <TodayToggles
+          value={arrangement.today}
+          onToggle={(value) => show(toggleToday(arrangement, value), query)}
+          className="-mx-gutter mt-2 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        />
       </section>
 
       {chips.length > 0 ? (

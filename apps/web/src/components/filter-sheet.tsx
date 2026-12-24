@@ -3,11 +3,22 @@
 import * as React from "react";
 import { ChevronRight, X } from "lucide-react";
 
+import { TodayToggles } from "@/components/today-toggles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { RangeSlider } from "@/components/ui/range-slider";
 import { Select } from "@/components/ui/select";
-import { CUTS, NOTHING, PRICE, priceLabel, RATINGS, SORTS, toOfferFilter, type Arrangement } from "@/lib/arrangement";
+import {
+  CUTS,
+  NOTHING,
+  PRICE,
+  priceLabel,
+  RATINGS,
+  SORTS,
+  toggleToday,
+  toOfferFilter,
+  type Arrangement,
+} from "@/lib/arrangement";
 import type { Place } from "@/lib/place";
 import { useOffers, type Sort } from "@/lib/use-offers";
 import { cn } from "@/lib/utils";
@@ -83,6 +94,15 @@ function Choices({ place, query, arrangement, onApply, onClose }: ChoicesProps) 
       </header>
 
       <div className="mt-4 flex-1 space-y-6 overflow-y-auto border-t border-border px-card py-5">
+        <section>
+          <h3 className="font-heading text-text">Today</h3>
+          <TodayToggles
+            on="card"
+            value={draft.today}
+            onToggle={(value) => setDraft((current) => toggleToday(current, value))}
+            className="mt-3 flex-wrap"
+          />
+        </section>
         <Chips
           heading="Water"
           options={[{ value: undefined, label: "Any" }, ...WATERS]}

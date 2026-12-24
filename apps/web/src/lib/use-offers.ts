@@ -29,6 +29,10 @@ interface OfferFilter {
   maxPrice?: number;
   /** The least a shop's rating may be. */
   minRating?: number;
+  /** Only what is on a deal now, what came in today, what was listed this week. */
+  onDeal?: boolean;
+  freshToday?: boolean;
+  justListed?: boolean;
   sort?: Sort;
   /** How many to ask for at a time. */
   limit?: number;
@@ -46,7 +50,7 @@ function useOffers(place: Place, filter: OfferFilter) {
   const [state, setState] = React.useState<Offers>({ status: "loading" });
   const latestRequest = React.useRef(0);
   const { lat, lng } = place;
-  const { query = "", category, habitat, cut, minPrice, maxPrice, minRating, sort, limit } = filter;
+  const { query = "", category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit } = filter;
   const q = [...query.trim()].length >= MIN_QUERY_LENGTH ? query.trim() : undefined;
 
   const load = React.useCallback(
@@ -67,6 +71,10 @@ function useOffers(place: Place, filter: OfferFilter) {
               min_price_paise: minPrice === undefined ? undefined : minPrice * 100,
               max_price_paise: maxPrice === undefined ? undefined : maxPrice * 100,
               min_rating: minRating,
+              // Left out when off, so that a plain list is one address, and one cache entry, for everybody.
+              on_deal: onDeal || undefined,
+              fresh_today: freshToday || undefined,
+              new: justListed || undefined,
               sort,
               limit,
               cursor: cursor ?? undefined,
@@ -89,7 +97,7 @@ function useOffers(place: Place, filter: OfferFilter) {
         }
       }
     },
-    [lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating, sort, limit],
+    [lat, lng, q, category, habitat, cut, minPrice, maxPrice, minRating, onDeal, freshToday, justListed, sort, limit],
   );
 
   React.useEffect(() => {

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { addToCart, belongsToAnotherStore, getCart } from "@/lib/cart";
 import { rupees, weight } from "@/lib/format";
-import { starterPack, type Pack } from "@/lib/offer";
+import { payPerKg, percentOff, starterPack, type Pack } from "@/lib/offer";
 import { useCart } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
 import { photoFor } from "@/photos";
@@ -25,20 +25,40 @@ function packLabel(pack: Pack): string {
   return `${pack.cut.names.en} • ${weight(pack.grams)}`;
 }
 
-/** The shop's first tag on the fish, as the small green label over its picture. */
-function Tag({ offer, className }: { offer: Offer; className?: string }) {
-  const tag = offer.item.tags[0];
-  if (!tag) {
-    return null;
+const LABEL = "rounded-chip px-2.5 py-1 text-2xs font-heading uppercase tracking-wide";
+
+/**
+ * The one small label a fish carries in a list. There is room for one, so the
+ * thing most likely to change a customer's mind wins: money off, then that it
+ * came in today, then that it is new, then whatever the shop tagged it.
+ */
+function Mark({ offer, className }: { offer: Offer; className?: string }) {
+  const { item } = offer;
+  const off = percentOff(item);
+  if (off !== null) {
+    return <span className={cn(LABEL, "tabular bg-danger-soft text-danger", className)}>{off}% off</span>;
   }
+  if (item.fresh_today) {
+    return <span className={cn(LABEL, "bg-success-soft text-success", className)}>Fresh today</span>;
+  }
+  if (item.new) {
+    return <span className={cn(LABEL, "bg-primary-soft text-primary", className)}>New</span>;
+  }
+  const tag = item.tags[0];
+  return tag ? <span className={cn(LABEL, "bg-success-soft text-success", className)}>{tag}</span> : null;
+}
+
+/** What a pack costs, with the usual price struck through beside it during a deal. */
+function PackPrice({ pack, className }: { pack: Pack; className?: string }) {
   return (
-    <span
-      className={cn(
-        "rounded-chip bg-success-soft px-2.5 py-1 text-2xs font-heading uppercase tracking-wide text-success",
-        className,
-      )}
-    >
-      {tag}
+    <span className={cn("tabular flex items-baseline gap-2", className)}>
+      <span className="text-lg font-heading text-text">{rupees(pack.pricePaise)}</span>
+      {pack.usualPaise !== null ? (
+        <s className="text-xs text-text-muted">
+          <span className="sr-only">usually </span>
+          {rupees(pack.usualPaise)}
+        </s>
+      ) : null}
     </span>
   );
 }
@@ -149,13 +169,13 @@ function OfferTile({ offer }: { offer: Offer }) {
             sizes="(min-width: 448px) 190px, 45vw"
             className="aspect-[3/2] w-full rounded-[14px] object-cover"
           />
-          <Tag offer={offer} className="absolute left-2 top-2" />
+          <Mark offer={offer} className="absolute left-2 top-2" />
         </span>
         <span className="mt-3 block px-1">
           <span className="block truncate font-heading text-text">{item.names.en}</span>
           <span className="mt-1 block truncate text-xs text-text-secondary">{packLabel(pack)}</span>
           <span className="mt-1 block truncate text-xs text-text-muted">{shop.name}</span>
-          <span className="tabular mt-2 block text-lg font-heading text-text">{rupees(pack.pricePaise)}</span>
+          <PackPrice pack={pack} className="mt-2" />
         </span>
       </Link>
       <SaveButton fish={item.fish} className="absolute right-3.5 top-3.5" />
@@ -192,17 +212,20 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
           className="size-32 shrink-0 rounded-[14px] object-cover"
         />
         <span className="flex min-w-0 flex-1 flex-col items-start py-0.5">
-          {bestPrice ? (
+          {/* One label a row. Money off says more than "cheapest of two", so a deal keeps its own. */}
+          {bestPrice && percentOff(item) === null ? (
             <span className="mb-1.5 inline-flex items-center gap-1 rounded-chip bg-success-soft px-2.5 py-1 text-2xs font-heading uppercase tracking-wide text-success">
               <BadgeIndianRupee className="size-3.5" aria-hidden="true" />
               Best price
             </span>
           ) : (
-            <Tag offer={offer} className="mb-1.5" />
+            <Mark offer={offer} className="mb-1.5" />
           )}
           <span className="block w-full truncate text-lg font-heading text-text">{item.names.en}</span>
+          {/* The price per kilogram leads: it is what the list is sorted by, and
+              on a narrow phone it is the end of the line that gets cut short. */}
           <span className="tabular mt-0.5 block w-full truncate text-xs text-text-secondary">
-            {packLabel(pack)} · {rupees(item.price_per_kg_paise)}/kg
+            {rupees(payPerKg(item))}/kg · {packLabel(pack)}
           </span>
           <span className="mt-1.5 flex w-full items-center gap-1.5 text-xs text-text-secondary">
             {shop.rating_avg !== null && shop.rating_count > 0 ? (
@@ -216,7 +239,7 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
             ) : null}
             <span className="truncate">{shop.name}</span>
           </span>
-          <span className="tabular mt-auto block pt-1.5 text-lg font-heading text-text">{rupees(pack.pricePaise)}</span>
+          <PackPrice pack={pack} className="mt-auto pt-1.5" />
         </span>
       </Link>
       <SaveButton fish={item.fish} className="absolute right-3 top-3" />

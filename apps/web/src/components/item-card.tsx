@@ -3,7 +3,8 @@ import type { Schemas } from "@maach/api-client";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { rupees, weight } from "@/lib/format";
+import { rupees, until, weight } from "@/lib/format";
+import { dealOn, percentOff } from "@/lib/offer";
 import { photoFor } from "@/photos";
 
 type Item = Schemas["ShopItem"];
@@ -23,6 +24,8 @@ interface ItemCardProps {
 /** One fish a store sells: its names, price per kilogram and the cuts on offer. */
 function ItemCard({ item, controls, footer, save }: ItemCardProps) {
   const photo = photoFor(item.fish);
+  const deal = dealOn(item);
+  const off = percentOff(item);
   return (
     <Card elevation="raised">
       <div className="flex items-start gap-3">
@@ -44,11 +47,30 @@ function ItemCard({ item, controls, footer, save }: ItemCardProps) {
           ) : null}
         </div>
         <p className="tabular shrink-0 text-right">
-          <span className="text-xl font-heading text-text">{rupees(item.price_per_kg_paise)}</span>
+          <span className="text-xl font-heading text-text">{rupees(deal?.price_per_kg_paise ?? item.price_per_kg_paise)}</span>
           <span className="text-sm text-text-secondary"> /kg</span>
+          {deal ? (
+            <s className="block text-sm text-text-muted">
+              <span className="sr-only">usually </span>
+              {rupees(item.price_per_kg_paise)}
+            </s>
+          ) : null}
         </p>
         {save}
       </div>
+
+      {deal || (item.available && item.fresh_today) || item.new ? (
+        <p className="mt-3 flex flex-wrap gap-2">
+          {deal ? (
+            <Badge tone="danger" className="tabular">
+              {off !== null ? `${off}% off ` : "On offer "}
+              {until(deal.ends_at)}
+            </Badge>
+          ) : null}
+          {item.available && item.fresh_today ? <Badge tone="success">Fresh today</Badge> : null}
+          {item.new ? <Badge tone="info">New</Badge> : null}
+        </p>
+      ) : null}
 
       {item.grade || item.tags.length > 0 ? (
         <p className="mt-2 text-sm text-text-secondary">{[item.grade, ...item.tags].filter(Boolean).join(" · ")}</p>

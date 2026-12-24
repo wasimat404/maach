@@ -73,6 +73,20 @@ export function opensAt(iso: string, now: Date = new Date()): string {
   }
 }
 
+/** "until 9:00 pm", "until tomorrow, 1:00 pm", "until Saturday, 9:00 pm": when a deal ends. */
+export function until(iso: string, now: Date = new Date()): string {
+  const at = new Date(iso);
+  const clock = CLOCK.format(at);
+  switch (daysApart(now, at)) {
+    case 0:
+      return `until ${clock}`;
+    case 1:
+      return `until tomorrow, ${clock}`;
+    default:
+      return `until ${WEEKDAY.format(at)}, ${clock}`;
+  }
+}
+
 /** "06:00" → "6:00 am", for a store's weekly hours. */
 export function clockTime(hhmm: string): string {
   const hour = Number(hhmm.slice(0, 2));

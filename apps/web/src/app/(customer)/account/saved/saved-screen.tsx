@@ -13,6 +13,7 @@ import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { rupees } from "@/lib/format";
 import { stagger } from "@/lib/motion";
+import { payPerKg } from "@/lib/offer";
 import { refreshSaved, type SavedFish, type SavedShop } from "@/lib/saved";
 import { useOffers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
@@ -40,7 +41,7 @@ function onSaleByFish(offers: Offer[]): Map<string, OnSale> {
     const seen = found.get(item.fish.id);
     found.set(item.fish.id, {
       shops: (seen?.shops ?? 0) + 1,
-      fromPaise: Math.min(seen?.fromPaise ?? Infinity, item.price_per_kg_paise),
+      fromPaise: Math.min(seen?.fromPaise ?? Infinity, payPerKg(item)),
     });
   }
   return found;
