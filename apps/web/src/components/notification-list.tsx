@@ -67,11 +67,39 @@ function wordsOf(
 }
 
 /**
- * What the customer has been told, newest first. Opening the screen marks
- * what it shows as read, up to the newest notification on it: one that arrives
- * a moment later is still new the next time.
+ * Where a notification leads: the order it is about, on the screen of the
+ * side it was written for, or the regular orders for a day that was not
+ * placed. A shopkeeper who also buys has both kinds in one inbox, and each
+ * opens in its own app. Null for one that is about nothing that can be opened.
  */
-function NotificationList() {
+function whereTo(item: Notification): string | null {
+  const { audience, order_id: orderId, regular_order_id: regularId } = item.data;
+  if (audience === "store") {
+    return orderId ? `/vendor/orders/${orderId}` : null;
+  }
+  if (audience === "customer") {
+    return orderId ? `/orders/${orderId}` : regularId ? "/account/regular" : null;
+  }
+  return null;
+}
+
+interface NotificationListProps {
+  /** Where the back chevron leads, and what a screen reader calls it. */
+  back: { href: string; label: string };
+  /**
+   * Where someone who is signed out is sent to sign in. The shop's app leaves
+   * this out: its own gate has already seen to that.
+   */
+  signInAt?: string;
+}
+
+/**
+ * What someone has been told, newest first, in the customers' app and in the
+ * shop's. Opening the screen marks what it shows as read, up to the newest
+ * notification on it: one that arrives a moment later is still new the next
+ * time.
+ */
+function NotificationList({ back, signInAt }: NotificationListProps) {
   const session = useSession();
   const router = useRouter();
   const pathname = usePathname();
@@ -83,10 +111,10 @@ function NotificationList() {
   const [listing, setListing] = React.useState<Listing>({ status: "loading" });
 
   React.useEffect(() => {
-    if (session.status === "signed-out") {
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+    if (session.status === "signed-out" && signInAt) {
+      router.replace(`${signInAt}?next=${encodeURIComponent(pathname)}`);
     }
-  }, [session.status, router, pathname]);
+  }, [session.status, router, pathname, signInAt]);
 
   const load = React.useCallback(async (cursor: string | null, shown: Notification[]) => {
     setListing(cursor ? { status: "ready", items: shown, nextCursor: cursor, loadingMore: true } : { status: "loading" });
@@ -119,7 +147,7 @@ function NotificationList() {
 
   return (
     <main className="pb-10">
-      <TopBar title={t.title} back={{ href: "/account", label: t.back }} />
+      <TopBar title={t.title} back={back} />
 
       <div className="px-gutter pt-5">
         {!signedIn || listing.status === "loading" ? <ListSkeleton label={words.chrome.loading} /> : null}
@@ -150,15 +178,9 @@ function NotificationList() {
               <ul className="grid gap-card-gap">
                 {listing.items.map((item, index) => {
                   const unread = item.read_at === null;
-                  // A store owner's inbox also holds notices about orders placed
-                  // with the store. Those are not theirs as a customer, and the
-                  // order page here would not find them.
-                  const orderId = item.data.audience === "customer" ? item.data.order_id : undefined;
+                  const href = whereTo(item);
                   const tint = cn(unread && "border-primary/40 bg-primary-soft");
                   const said = wordsOf(item, language, t.notices, words.regular);
-                  // A day of a regular order that was not placed has no order
-                  // to open; it leads to the regular orders instead.
-                  const regularOnly = !orderId && item.data.audience === "customer" && item.data.regular_order_id !== undefined;
                   const body = (
                     <>
                       <div className="flex items-start justify-between gap-3">
@@ -176,12 +198,8 @@ function NotificationList() {
                   );
                   return (
                     <li key={item.id} className="animate-rise" style={stagger(index)}>
-                      {orderId ? (
-                        <CardLink href={`/orders/${orderId}`} className={tint}>
-                          {body}
-                        </CardLink>
-                      ) : regularOnly ? (
-                        <CardLink href="/account/regular" className={tint}>
+                      {href ? (
+                        <CardLink href={href} className={tint}>
                           {body}
                         </CardLink>
                       ) : (

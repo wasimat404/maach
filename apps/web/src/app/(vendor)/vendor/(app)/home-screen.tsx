@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { Bell, ChevronRight } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { UnreadBadge, useUnreadCount } from "@/components/account-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -38,6 +39,7 @@ function StoreHomeScreen() {
   const named = useNames();
   const { shop, setShop } = useStore();
   const [loaded, setLoaded] = React.useState<Loaded>({ status: "loading" });
+  const unread = useUnreadCount();
   const [switching, setSwitching] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -93,8 +95,21 @@ function StoreHomeScreen() {
 
   return (
     <main className="px-gutter pb-6 pt-8">
-      <p className="text-sm text-text-secondary">{t.lead}</p>
-      <h1 className="mt-1 text-[1.75rem] leading-tight text-text">{shop.name}</h1>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm text-text-secondary">{t.lead}</p>
+          <h1 className="mt-1 text-[1.75rem] leading-tight text-text">{shop.name}</h1>
+        </div>
+        <Link
+          href="/vendor/notifications"
+          aria-label={words.notifications.title}
+          data-ripple=""
+          className="relative flex h-11 shrink-0 items-center gap-2 rounded-chip bg-primary-soft px-3 text-primary transition-transform duration-200 ease-soft active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Bell className="size-5" aria-hidden="true" />
+          <UnreadBadge count={unread} />
+        </Link>
+      </div>
 
       <Card elevation="raised" className="mt-5">
         <div className="flex items-center justify-between gap-4">
