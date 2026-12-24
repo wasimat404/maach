@@ -44,26 +44,38 @@ type Response struct {
 	Sku             *string              `json:"sku"`
 	NamesOverride   i18n.Names           `json:"names_override"`
 	PricePerKgPaise int32                `json:"price_per_kg_paise"`
-	StockGrams      int32                `json:"stock_grams"`
-	Status          string               `json:"status"`
-	MinOrderGrams   int32                `json:"min_order_grams"`
-	StepGrams       int32                `json:"step_grams"`
-	Grade           *string              `json:"grade"`
-	Tags            []string             `json:"tags"`
-	Cuts            []Cut                `json:"cuts"`
-	CreatedAt       time.Time            `json:"created_at"`
-	UpdatedAt       time.Time            `json:"updated_at"`
+	// Deal is the deal as the store set it. One whose ends_at has passed is
+	// no longer applied, and is cleared the next time the listing is edited.
+	Deal       *Deal `json:"deal"`
+	StockGrams int32 `json:"stock_grams"`
+	// StockedAt is when the store last added stock; null if it never has
+	// since this was recorded.
+	StockedAt     *time.Time `json:"stocked_at"`
+	Status        string     `json:"status"`
+	MinOrderGrams int32      `json:"min_order_grams"`
+	StepGrams     int32      `json:"step_grams"`
+	Grade         *string    `json:"grade"`
+	Tags          []string   `json:"tags"`
+	Cuts          []Cut      `json:"cuts"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 // NewResponse converts an item to its JSON view.
 func NewResponse(it Item) Response {
+	var deal *Deal
+	if it.DealPricePerKgPaise != nil && it.DealEndsAt != nil {
+		deal = &Deal{PricePerKgPaise: *it.DealPricePerKgPaise, EndsAt: *it.DealEndsAt}
+	}
 	return Response{
 		ID:              it.ID,
 		Fish:            catalog.NewFishResponse(it.Fish),
 		Sku:             it.Sku,
 		NamesOverride:   it.NamesOverride,
 		PricePerKgPaise: it.PricePerKgPaise,
+		Deal:            deal,
 		StockGrams:      it.StockGrams,
+		StockedAt:       it.StockedAt,
 		Status:          it.Status,
 		MinOrderGrams:   it.MinOrderGrams,
 		StepGrams:       it.StepGrams,

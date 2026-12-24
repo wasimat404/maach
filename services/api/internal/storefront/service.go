@@ -33,7 +33,7 @@ const (
 	// keyPrefix versions every cache key. Bump it when the shape of a cached
 	// document changes, so that during a rolling deploy the old and the new
 	// code do not read each other's entries.
-	keyPrefix = "sf2:"
+	keyPrefix = "sf3:"
 
 	// searchFishLimit is how many catalogue matches a search follows up on.
 	// "chingri" matches half a dozen prawns; nothing sensible matches more.
@@ -159,9 +159,9 @@ type shopPage struct {
 	Items []Item `json:"items"`
 }
 
-// Shop returns an approved store and what it lists, items on sale first and
-// alphabetical within that.
-func (s *Service) Shop(ctx context.Context, slug string) (Shop, []Item, error) {
+// Shop returns an approved store and what it lists as it stands at now, items
+// on sale first and alphabetical within that.
+func (s *Service) Shop(ctx context.Context, slug string, now time.Time) (Shop, []Item, error) {
 	// A string that cannot be a slug cannot name a store; do not spend a cache
 	// entry or a query on it.
 	if len(slug) > maxSlugLength || !slugPattern.MatchString(slug) {
@@ -201,7 +201,11 @@ func (s *Service) Shop(ctx context.Context, slug string) (Shop, []Item, error) {
 	if !page.Found {
 		return Shop{}, nil, ErrShopNotFound
 	}
-	return page.Shop, page.Items, nil
+	items := make([]Item, len(page.Items))
+	for i, item := range page.Items {
+		items[i] = item.At(now)
+	}
+	return page.Shop, items, nil
 }
 
 func shopKey(slug string) string { return keyPrefix + "shop:" + slug }
@@ -276,13 +280,18 @@ const (
 	// reviewed comes after every store somebody has.
 	OrderRating  Order = "rating"
 	OrderNearest Order = "distance"
+	// OrderDiscount puts the deepest deals first, by how far below the usual
+	// price they are; what is not on a deal comes after everything that is.
+	OrderDiscount Order = "discount"
+	// OrderNewest puts the listings most recently added first.
+	OrderNewest Order = "newest"
 )
 
 // ParseOrder reads the ?sort parameter. "relevance" and nothing at all are
 // the same.
 func ParseOrder(raw string) (Order, bool) {
 	switch order := Order(raw); order {
-	case OrderRelevance, OrderPriceLow, OrderPriceHigh, OrderRating, OrderNearest:
+	case OrderRelevance, OrderPriceLow, OrderPriceHigh, OrderRating, OrderNearest, OrderDiscount, OrderNewest:
 		return order, true
 	}
 	if raw == "relevance" {
@@ -298,12 +307,15 @@ type Narrowing struct {
 	Habitat string
 	// Cut keeps the items a store will prepare in this cut.
 	Cut string
-	// MinPricePaise and MaxPricePaise bound the price per kilogram, both
-	// included. A zero maximum is no maximum.
+	// MinPricePaise and MaxPricePaise bound what a kilogram costs today, deal
+	// included, both ends included. A zero maximum is no maximum.
 	MinPricePaise, MaxPricePaise int32
 	// MinRating keeps the items of stores rated at least this; a store with no
 	// reviews has no rating and is left out.
 	MinRating float64
+	// OnDeal keeps what is on a deal right now, FreshToday what its store
+	// stocked today, New what was listed in the last NewFor.
+	OnDeal, FreshToday, New bool
 }
 
 func (n Narrowing) keeps(o Offer) bool {
@@ -313,7 +325,10 @@ func (n Narrowing) keeps(o Offer) bool {
 	if n.Cut != "" && !slices.ContainsFunc(o.Item.Cuts, func(c Cut) bool { return c.Code == n.Cut }) {
 		return false
 	}
-	if o.Item.PricePerKgPaise < n.MinPricePaise || (n.MaxPricePaise > 0 && o.Item.PricePerKgPaise > n.MaxPricePaise) {
+	if pay := o.Item.PayPerKgPaise(); pay < n.MinPricePaise || (n.MaxPricePaise > 0 && pay > n.MaxPricePaise) {
+		return false
+	}
+	if (n.OnDeal && o.Item.Deal == nil) || (n.FreshToday && !o.Item.FreshToday) || (n.New && !o.Item.New) {
 		return false
 	}
 	return n.MinRating == 0 || (o.Shop.RatingAvg != nil && *o.Shop.RatingAvg >= n.MinRating)
@@ -331,9 +346,13 @@ func Arrange(offers []Offer, n Narrowing, order Order) []Offer {
 		o.order = order
 		switch order {
 		case OrderPriceLow:
-			o.lead = float64(o.Item.PricePerKgPaise)
+			o.lead = float64(o.Item.PayPerKgPaise())
 		case OrderPriceHigh:
-			o.lead = -float64(o.Item.PricePerKgPaise)
+			o.lead = -float64(o.Item.PayPerKgPaise())
+		case OrderDiscount:
+			o.lead = -o.Item.PercentOff()
+		case OrderNewest:
+			o.lead = -float64(o.Item.ListedAt.Unix())
 		case OrderRating:
 			// Ratings run from 1 to 5, so 1 sorts after the worst of them.
 			o.lead = 1
@@ -409,7 +428,7 @@ func (s *Service) Search(ctx context.Context, query, category string, at geo.Poi
 			matches = append(matches, m)
 		}
 	}
-	return offersFrom(matches, shops), nil
+	return offersFrom(matches, shops, now), nil
 }
 
 // fishMeant returns the catalogue's best matches for a normalised query, best
@@ -449,7 +468,7 @@ func (s *Service) Browse(ctx context.Context, category string, at geo.Point, now
 	if err != nil {
 		return nil, err
 	}
-	return offersFrom(matches, shops), nil
+	return offersFrom(matches, shops, now), nil
 }
 
 // onSaleInCell returns everything on sale at the stores near a cell, of one
@@ -466,8 +485,9 @@ func (s *Service) onSaleInCell(ctx context.Context, cell geo.Cell, category stri
 }
 
 // offersFrom keeps the matches sold by one of shops, the stores that deliver
-// to the point asked about, and puts them in the order they are served in.
-func offersFrom(matches []match, shops []NearbyShop) []Offer {
+// to the point asked about, each item as it stands at now, and puts them in
+// the order they are served in.
+func offersFrom(matches []match, shops []NearbyShop, now time.Time) []Offer {
 	delivering := make(map[uuid.UUID]NearbyShop, len(shops))
 	for _, shop := range shops {
 		delivering[shop.ID] = shop
@@ -475,7 +495,7 @@ func offersFrom(matches []match, shops []NearbyShop) []Offer {
 	offers := make([]Offer, 0, len(matches))
 	for _, m := range matches {
 		if shop, ok := delivering[m.VendorID]; ok {
-			offers = append(offers, Offer{Item: m.Item, Shop: shop, Rank: m.Rank})
+			offers = append(offers, Offer{Item: m.Item.At(now), Shop: shop, Rank: m.Rank})
 		}
 	}
 	slices.SortFunc(offers, func(a, b Offer) int { return a.key().compare(b.key()) })

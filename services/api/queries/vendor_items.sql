@@ -1,15 +1,20 @@
 -- name: CreateVendorItem :one
 -- A new listing goes on sale straight away if it has enough stock for the
 -- smallest order, unless the vendor asked for a particular status.
+--
+-- A listing that arrives with stock was stocked now.
 INSERT INTO vendor_items (vendor_id, fish_id, sku, names_override, price_per_kg_paise, stock_grams,
-                          min_order_grams, step_grams, grade, tags, status)
+                          min_order_grams, step_grams, grade, tags, status,
+                          deal_price_per_kg_paise, deal_ends_at, stocked_at)
 VALUES (@vendor_id, @fish_id, @sku, @names_override, @price_per_kg_paise, @stock_grams,
         @min_order_grams, @step_grams, @grade, @tags,
         CASE
             WHEN sqlc.narg('status')::text IS NOT NULL THEN sqlc.narg('status')::text
             WHEN @stock_grams::integer >= @min_order_grams::integer THEN 'in_stock'
             ELSE 'sold_out'
-        END)
+        END,
+        sqlc.narg('deal_price_per_kg_paise'), sqlc.narg('deal_ends_at'),
+        CASE WHEN @stock_grams::integer > 0 THEN @now::timestamptz END)
 RETURNING *;
 
 -- name: GetVendorItem :one
@@ -43,8 +48,27 @@ SELECT sqlc.embed(i), sqlc.embed(f)
 -- and a sold_out item that is restocked goes back on sale. out_of_stock and
 -- hidden are the vendor's own choices and are never changed here. Asking for
 -- in_stock without the stock to back it fails the table's CHECK constraint.
+--
+-- A deal is written when set_deal says so, cleared by a NULL pair. Otherwise it
+-- stays, unless its time has passed (@now is the API's clock), in which case
+-- this edit clears it: a deal that ended last week must not stop the store
+-- from lowering its price below it today. A price moved to or below a deal
+-- still running fails the table's CHECK constraint, as it should.
+--
+-- Raising the stock is the store putting fish in, and is when stocked_at moves.
 UPDATE vendor_items
    SET price_per_kg_paise = coalesce(sqlc.narg('price_per_kg_paise'), price_per_kg_paise),
+       stocked_at         = CASE WHEN sqlc.narg('stock_grams')::integer > stock_grams THEN @now::timestamptz ELSE stocked_at END,
+       deal_price_per_kg_paise = CASE
+                                     WHEN @set_deal::boolean THEN sqlc.narg('deal_price_per_kg_paise')
+                                     WHEN deal_ends_at <= @now::timestamptz THEN NULL
+                                     ELSE deal_price_per_kg_paise
+                                 END,
+       deal_ends_at            = CASE
+                                     WHEN @set_deal::boolean THEN sqlc.narg('deal_ends_at')
+                                     WHEN deal_ends_at <= @now::timestamptz THEN NULL
+                                     ELSE deal_ends_at
+                                 END,
        stock_grams        = coalesce(sqlc.narg('stock_grams'), stock_grams),
        min_order_grams    = coalesce(sqlc.narg('min_order_grams'), min_order_grams),
        step_grams         = coalesce(sqlc.narg('step_grams'), step_grams),

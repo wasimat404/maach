@@ -239,7 +239,7 @@ func demoStore(ctx context.Context, pool *pgxpool.Pool, ownerPhone string, shop 
 // yet, and reports how many it added.
 func stockDemoStore(ctx context.Context, pool *pgxpool.Pool, store dbgen.Vendor, shop demoShop) (int, error) {
 	cat := catalog.NewService(pool)
-	inv := inventory.NewService(pool, cat)
+	inv := inventory.NewService(pool, cat, time.Now)
 
 	// The catalogue is small; one page holds all of it.
 	fish, err := cat.Fish(ctx, catalog.FishFilter{Limit: 100})

@@ -99,16 +99,38 @@ type Cut struct {
 	SurchargePerKgPaise int32      `json:"surcharge_per_kg_paise"`
 }
 
+// NewFor is how long a listing counts as new after a store first lists it.
+const NewFor = 7 * 24 * time.Hour
+
 // Item is a listing as a customer sees it. It is both what is cached and what
 // is sent, so it must only ever hold what the public may know: no SKU, no
 // wholesale price.
+//
+// A cached Item holds what is true until the store changes it. Three things
+// about a listing also depend on the time of day, and those are settled per
+// request by At, on the way out: a deal runs until a time, and "fresh today"
+// and "new" are both ages.
 type Item struct {
 	ID   uuid.UUID            `json:"id"`
 	Fish catalog.FishResponse `json:"fish"`
 	// Names is what the store calls the item: its own wording where it has
 	// set one, otherwise the catalogue's.
-	Names           i18n.Names `json:"names"`
-	PricePerKgPaise int32      `json:"price_per_kg_paise"`
+	Names i18n.Names `json:"names"`
+	// PricePerKgPaise is the store's usual price. While Deal is set, the
+	// customer pays the deal's price instead; see PayPerKgPaise.
+	PricePerKgPaise int32 `json:"price_per_kg_paise"`
+	// Deal is a lower price the store is offering until a time. On an Item
+	// that has been through At it is a deal that is running.
+	Deal *inventory.Deal `json:"deal"`
+	// StockedAt is when the store last added stock; null if that is not known.
+	StockedAt *time.Time `json:"stocked_at"`
+	// ListedAt is when the store first put this fish on its list.
+	ListedAt time.Time `json:"listed_at"`
+	// FreshToday says the store added stock today, by the clock in India, and
+	// still has it. New says the listing is younger than NewFor. Both are
+	// false in the cache and set by At.
+	FreshToday bool `json:"fresh_today"`
+	New        bool `json:"new"`
 	// Available is false for an item the store lists but cannot sell right now.
 	Available bool `json:"available"`
 	// AvailableGrams is the most that can be ordered; zero when not available.
@@ -126,6 +148,8 @@ func newItem(i dbgen.VendorItem, f dbgen.Fish, cuts []Cut) Item {
 		Fish:            catalog.NewFishResponse(f),
 		Names:           f.Names,
 		PricePerKgPaise: i.PricePerKgPaise,
+		StockedAt:       i.StockedAt,
+		ListedAt:        i.CreatedAt,
 		Available:       i.Status == inventory.StatusInStock,
 		MinOrderGrams:   i.MinOrderGrams,
 		StepGrams:       i.StepGrams,
@@ -142,5 +166,50 @@ func newItem(i dbgen.VendorItem, f dbgen.Fish, cuts []Cut) Item {
 	if item.Cuts == nil {
 		item.Cuts = []Cut{}
 	}
+	// The deal is cached with its end, whenever that is: an entry made a
+	// moment before a deal ends is read for half a minute after.
+	if i.DealPricePerKgPaise != nil && i.DealEndsAt != nil {
+		item.Deal = &inventory.Deal{PricePerKgPaise: *i.DealPricePerKgPaise, EndsAt: *i.DealEndsAt}
+	}
 	return item
+}
+
+// At returns the item as it stands at now: without a deal that has ended, and
+// saying whether it is fresh today and whether it is new. The receiver, which
+// may be shared with other requests, is not changed.
+func (i Item) At(now time.Time) Item {
+	if i.Deal != nil && !now.Before(i.Deal.EndsAt) {
+		i.Deal = nil
+	}
+	i.FreshToday = i.Available && i.StockedAt != nil && sameDayInIndia(*i.StockedAt, now)
+	i.New = now.Sub(i.ListedAt) < NewFor
+	return i
+}
+
+// PayPerKgPaise is what a kilogram costs the customer: the deal's price when
+// there is a deal, the usual price otherwise. It is meant for an Item that
+// has been through At.
+func (i Item) PayPerKgPaise() int32 {
+	if i.Deal != nil {
+		return i.Deal.PricePerKgPaise
+	}
+	return i.PricePerKgPaise
+}
+
+// PercentOff is how far below the usual price a deal is, as a percentage; 0
+// with no deal.
+func (i Item) PercentOff() float64 {
+	if i.Deal == nil {
+		return 0
+	}
+	return 100 * float64(i.PricePerKgPaise-i.Deal.PricePerKgPaise) / float64(i.PricePerKgPaise)
+}
+
+// sameDayInIndia reports whether two moments fall on one calendar day where
+// the stores are. A store that stocked at six this morning is fresh today
+// until midnight in Kolkata, whatever the server's own time zone.
+func sameDayInIndia(a, b time.Time) bool {
+	ay, am, ad := a.In(vendors.IST).Date()
+	by, bm, bd := b.In(vendors.IST).Date()
+	return ay == by && am == bm && ad == bd
 }

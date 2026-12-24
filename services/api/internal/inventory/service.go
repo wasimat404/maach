@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,12 @@ var (
 	// ErrNeedsStock means in_stock was asked for without enough stock to fill
 	// one minimum order.
 	ErrNeedsStock = errors.New("inventory: in_stock needs at least one minimum order of stock")
+	// ErrDealNotBelowPrice means a deal would not be cheaper than the listing's
+	// own price, whether because of the deal asked for or the price asked for.
+	ErrDealNotBelowPrice = errors.New("inventory: a deal must be below the listing's price")
+	// ErrDealEnd means a deal's end is not in the future, or is further off
+	// than MaxDealLength.
+	ErrDealEnd = errors.New("inventory: a deal must end in the future, within the longest a deal may run")
 )
 
 // Service manages a store's listings. Every method takes the store's id and
@@ -38,11 +45,14 @@ type Service struct {
 	pool    *pgxpool.Pool
 	queries *dbgen.Queries
 	catalog *catalog.Service
+	// now is the clock deals start and end by, the same one orders are priced
+	// by; time.Now outside tests.
+	now func() time.Time
 }
 
 // NewService returns the inventory service.
-func NewService(pool *pgxpool.Pool, cat *catalog.Service) *Service {
-	return &Service{pool: pool, queries: dbgen.New(pool), catalog: cat}
+func NewService(pool *pgxpool.Pool, cat *catalog.Service, now func() time.Time) *Service {
+	return &Service{pool: pool, queries: dbgen.New(pool), catalog: cat, now: now}
 }
 
 // NewItem is a listing to add.
@@ -59,6 +69,8 @@ type NewItem struct {
 	// Status is optional. Left nil, the listing goes on sale if it has stock.
 	Status *string
 	Cuts   []Cut
+	// Deal is optional: a listing can start out on a deal.
+	Deal *Deal
 }
 
 // Create lists a catalogue fish in the store.
@@ -73,23 +85,32 @@ func (s *Service) Create(ctx context.Context, vendorID uuid.UUID, in NewItem) (I
 	if err != nil {
 		return Item{}, err
 	}
+	now := s.now()
+	params := dbgen.CreateVendorItemParams{
+		VendorID:        vendorID,
+		FishID:          in.FishID,
+		Sku:             in.Sku,
+		NamesOverride:   names,
+		PricePerKgPaise: in.PricePerKgPaise,
+		StockGrams:      in.StockGrams,
+		MinOrderGrams:   in.MinOrderGrams,
+		StepGrams:       in.StepGrams,
+		Grade:           in.Grade,
+		Tags:            normaliseTags(in.Tags),
+		Status:          in.Status,
+		Now:             now,
+	}
+	if in.Deal != nil {
+		if !endsWithinADeal(in.Deal.EndsAt, now) {
+			return Item{}, ErrDealEnd
+		}
+		params.DealPricePerKgPaise, params.DealEndsAt = &in.Deal.PricePerKgPaise, &in.Deal.EndsAt
+	}
 
 	var id uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		row, err := q.CreateVendorItem(ctx, dbgen.CreateVendorItemParams{
-			VendorID:        vendorID,
-			FishID:          in.FishID,
-			Sku:             in.Sku,
-			NamesOverride:   names,
-			PricePerKgPaise: in.PricePerKgPaise,
-			StockGrams:      in.StockGrams,
-			MinOrderGrams:   in.MinOrderGrams,
-			StepGrams:       in.StepGrams,
-			Grade:           in.Grade,
-			Tags:            normaliseTags(in.Tags),
-			Status:          in.Status,
-		})
+		row, err := q.CreateVendorItem(ctx, params)
 		if err != nil {
 			return err
 		}
@@ -116,6 +137,9 @@ type Patch struct {
 	Status        *string
 	// Cuts, when not nil, becomes the listing's complete set of cuts.
 	Cuts []Cut
+	// Deal, when set, puts the listing on that deal; set to nothing, it ends
+	// the deal the listing is on.
+	Deal httpx.Nullable[Deal]
 }
 
 // Update applies a patch to one of the store's listings.
@@ -133,6 +157,14 @@ func (s *Service) Update(ctx context.Context, vendorID, id uuid.UUID, p Patch) (
 		SetGrade:         p.Grade.Set,
 		Grade:            p.Grade.Value,
 		SetNamesOverride: p.NamesOverride.Set,
+		SetDeal:          p.Deal.Set,
+		Now:              s.now(),
+	}
+	if deal := p.Deal.Value; deal != nil {
+		if !endsWithinADeal(deal.EndsAt, params.Now) {
+			return Item{}, ErrDealEnd
+		}
+		params.DealPricePerKgPaise, params.DealEndsAt = &deal.PricePerKgPaise, &deal.EndsAt
 	}
 	if p.Tags != nil {
 		params.Tags = normaliseTags(*p.Tags)
@@ -311,9 +343,16 @@ func translate(op string, err error) error {
 			return ErrSkuTaken
 		case "vendor_items_in_stock_needs_stock":
 			return ErrNeedsStock
+		case "vendor_items_deal_is_below_price":
+			return ErrDealNotBelowPrice
 		}
 	}
 	return fmt.Errorf("inventory: %s: %w", op, err)
+}
+
+// endsWithinADeal reports whether a deal ending at endsAt may be set at now.
+func endsWithinADeal(endsAt, now time.Time) bool {
+	return endsAt.After(now) && !endsAt.After(now.Add(MaxDealLength))
 }
 
 func normaliseOverride(names i18n.Names) (i18n.Names, error) {

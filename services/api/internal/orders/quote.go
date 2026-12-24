@@ -12,6 +12,7 @@ import (
 	"maach/services/api/internal/catalog"
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/i18n"
+	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/vendors"
 )
 
@@ -111,7 +112,7 @@ func quote(ctx context.Context, q *dbgen.Queries, customerID uuid.UUID, cart Car
 	if err != nil {
 		return Quote{}, err
 	}
-	lines, err := priceCart(cart, items)
+	lines, err := priceCart(cart, items, now)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -183,10 +184,11 @@ func loadItems(ctx context.Context, q *dbgen.Queries, cart Cart, lock bool) (map
 	return listings, nil
 }
 
-// priceCart checks every line against its listing and prices it. All the
-// problems are collected, not just the first, so a customer with two sold-out
-// fish hears about both at once.
-func priceCart(cart Cart, listings map[uuid.UUID]*listing) ([]Line, error) {
+// priceCart checks every line against its listing and prices it as of now: a
+// listing on a deal that is still running costs the deal's price, and its own
+// the moment the deal has ended. All the problems are collected, not just the
+// first, so a customer with two sold-out fish hears about both at once.
+func priceCart(cart Cart, listings map[uuid.UUID]*listing, now time.Time) ([]Line, error) {
 	problems := map[int]string{}
 	lines := make([]Line, 0, len(cart.Lines))
 	// An item may appear on several lines, one per cut. Its stock has to cover
@@ -228,7 +230,7 @@ func priceCart(cart Cart, listings map[uuid.UUID]*listing) ([]Line, error) {
 		lines = append(lines, priceLine(Line{
 			VendorItemID: cl.VendorItemID, Fish: catalog.NewFishResponse(l.item.Fish),
 			Names: names, CutCode: cl.CutCode, CutNames: cut.names,
-			QuantityGrams: cl.QuantityGrams, PricePerKgPaise: l.item.PricePerKgPaise,
+			QuantityGrams: cl.QuantityGrams, PricePerKgPaise: inventory.PayPerKgPaise(l.item.VendorItem, now),
 			CutSurchargePerKgPaise: cut.surchargePerKgPaise,
 		}))
 	}

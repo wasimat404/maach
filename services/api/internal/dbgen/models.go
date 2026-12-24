@@ -261,6 +261,9 @@ type VendorItem struct {
 	DeletedAt                *time.Time
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
+	DealPricePerKgPaise      *int32
+	DealEndsAt               *time.Time
+	StockedAt                *time.Time
 }
 
 type VendorItemCut struct {
