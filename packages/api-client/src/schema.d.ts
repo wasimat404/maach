@@ -685,6 +685,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the caller has saved
+         * @description The fish on the caller's wish list and the shops that are their
+         *     favourites, each list with the most recently saved first. Neither
+         *     holds more than 100, so both come whole.
+         *
+         *     A fish the catalogue has retired, and a shop that is no longer
+         *     approved, are left out while that lasts. They are not forgotten.
+         */
+        get: operations["listSaved"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/saved/fish/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A fish's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a fish on the wish list
+         * @description Saves a fish of the catalogue, not one shop's listing of it. Saving a
+         *     fish that is already saved succeeds and changes nothing.
+         */
+        put: operations["saveFish"];
+        post?: never;
+        /** Take a fish off the wish list */
+        delete: operations["unsaveFish"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/saved/shops/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shop's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make a shop a favourite
+         * @description Only an approved shop can be saved. Saving one again changes nothing.
+         */
+        put: operations["saveShop"];
+        post?: never;
+        /** Stop a shop being a favourite */
+        delete: operations["unsaveShop"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/push-subscriptions": {
         parameters: {
             query?: never;
@@ -1563,6 +1637,24 @@ export interface components {
          * @enum {string}
          */
         PaymentMethod: "cod" | "razorpay";
+        Saved: {
+            fish: components["schemas"]["Fish"][];
+            shops: components["schemas"]["SavedShop"][];
+        };
+        /**
+         * @description A favourite shop: enough to name it and link to its page. Whether it
+         *     is open and how far away it is depend on where the caller is, which
+         *     `GET /v1/vendors` answers.
+         */
+        SavedShop: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            /** @description Null until someone has reviewed the shop. */
+            rating_avg: number | null;
+            rating_count: number;
+        };
         NewOrder: components["schemas"]["Cart"] & {
             payment_method: components["schemas"]["PaymentMethod"];
             customer_note?: string | null;
@@ -1980,6 +2072,15 @@ export interface components {
         };
         /** @description The body is not valid JSON, has unknown fields, or a query parameter is invalid. */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The caller already has 100 of these saved (`saved_limit_reached`). */
+        SavedLimitReached: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3272,6 +3373,121 @@ export interface operations {
                     };
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listSaved: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Both lists. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    saveFish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A fish's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fish is on the list. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SavedLimitReached"];
+        };
+    };
+    unsaveFish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A fish's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fish is not on the list. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    saveShop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shop's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shop is a favourite. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SavedLimitReached"];
+        };
+    };
+    unsaveShop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shop's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shop is not a favourite. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
     };
