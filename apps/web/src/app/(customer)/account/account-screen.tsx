@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, ChevronRight, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
+import { Bell, ChevronRight, Heart, MapPin, ReceiptIndianRupee, type LucideIcon } from "lucide-react";
 
 import { UnreadBadge, useUnreadCount } from "@/components/account-link";
 import { ListSkeleton } from "@/components/list-skeleton";
@@ -25,6 +25,7 @@ interface Row {
 
 const ROWS: readonly Row[] = [
   { href: "/orders", icon: ReceiptIndianRupee, title: "Orders", subtitle: "Track an order or look back at old ones" },
+  { href: "/account/saved", icon: Heart, title: "Saved", subtitle: "Your wish list and favourite shops" },
   { href: "/notifications", icon: Bell, title: "Notifications", subtitle: "News of your orders" },
   { href: "/account/addresses", icon: MapPin, title: "Addresses", subtitle: "Where your fish is delivered" },
 ];
