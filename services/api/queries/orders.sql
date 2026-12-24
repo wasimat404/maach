@@ -224,19 +224,48 @@ SELECT id FROM orders WHERE status = 'placed' AND placed_at < @cutoff ORDER BY p
 -- name: ListPartiesForOrders :many
 -- Who each order is between: the store's public name and number, and the
 -- number the store rings when it is at the customer's door.
+-- The store's usual delivery time comes with it, and when it was worked out,
+-- for vendors.UsualDeliveryMinutes to decide whether it is still worth saying.
 SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone AS vendor_phone,
-       u.phone AS customer_phone
+       u.phone AS customer_phone, v.typical_delivery_minutes, v.typical_delivery_as_of
   FROM orders o
   JOIN vendors v ON v.id = o.vendor_id
   JOIN users u ON u.id = o.customer_id
  WHERE o.id = ANY (@order_ids::uuid[]);
 
--- name: LockVendorForRating :exec
--- Reviews of one store are written one at a time, so that each recomputes the
--- store's rating from every review before it. NO KEY UPDATE is the lock an
--- ordinary UPDATE of the row takes; unlike FOR UPDATE it does not hold up
--- orders being placed at the store, which only need the row to keep existing.
+-- name: LockVendorFigures :exec
+-- A store carries two figures worked out from everything that came before:
+-- its rating, from its reviews, and its usual delivery time, from its recent
+-- deliveries. Whatever is about to work one out again takes this lock first,
+-- so that two of them at once go one after the other and the second counts
+-- what the first one wrote. NO KEY UPDATE is the lock an ordinary UPDATE of
+-- the row takes; unlike FOR UPDATE it does not hold up orders being placed at
+-- the store, which only need the row to keep existing.
 SELECT 1 FROM vendors WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: RefreshVendorDeliveryTime :exec
+-- Works out the store's usual delivery time again: the median, over its most
+-- recent deliveries since a given moment, of the time from the order being
+-- placed to its being delivered, to the nearest five minutes and never under
+-- five. With fewer than enough deliveries there is no figure.
+--
+-- The deliveries are found through orders_vendor_delivered_idx.
+UPDATE vendors v
+   SET typical_delivery_minutes = t.minutes,
+       typical_delivery_as_of   = CASE WHEN t.minutes IS NOT NULL THEN @as_of::timestamptz END
+  FROM (SELECT (CASE WHEN count(*) >= @enough::integer
+                     THEN least(1440, greatest(5, round(percentile_cont(0.5) WITHIN GROUP
+                              (ORDER BY extract(epoch FROM r.delivered_at - r.placed_at)) / 300) * 5))
+                END)::smallint AS minutes
+          FROM (SELECT o.placed_at, o.delivered_at
+                  FROM orders o
+                 WHERE o.vendor_id = @vendor_id
+                   AND o.delivered_at >= @since::timestamptz
+                   AND o.status = 'delivered'
+                   AND o.placed_at IS NOT NULL
+                 ORDER BY o.delivered_at DESC
+                 LIMIT @recent) r) t
+ WHERE v.id = @vendor_id;
 
 -- name: CreateReview :one
 -- The id is chosen by the caller, because a review's photographs are written

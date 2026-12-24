@@ -63,6 +63,9 @@ type Quote struct {
 	NextOpenAt *time.Time
 	// MeetsMinimum is false when the goods fall short of the store's minimum.
 	MeetsMinimum bool
+	// UsualDeliveryMinutes is how long the store usually takes to deliver,
+	// nil if that cannot be said.
+	UsualDeliveryMinutes *int16
 }
 
 // itemRow is a listing with the catalogue's entry for its fish, as both item
@@ -127,6 +130,7 @@ func quote(ctx context.Context, q *dbgen.Queries, customerID uuid.UUID, cart Car
 	taking := store.Vendor.AcceptingOrders && !store.Vendor.VacationMode
 	week := vendors.WeekFrom(hours)
 	out.StoreOpen = taking && week.OpenAt(now)
+	out.UsualDeliveryMinutes = vendors.UsualDeliveryMinutes(out.Store.TypicalDeliveryMinutes, out.Store.TypicalDeliveryAsOf, now)
 	if taking && !out.StoreOpen {
 		if next, ok := week.NextOpening(now); ok {
 			out.NextOpenAt = &next

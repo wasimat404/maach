@@ -259,6 +259,8 @@ type Vendor struct {
 	RejectedReason         *string
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	TypicalDeliveryMinutes *int16
+	TypicalDeliveryAsOf    *time.Time
 }
 
 type VendorDocument struct {

@@ -48,6 +48,9 @@ type Summary struct {
 	dbgen.Order
 	Items   []dbgen.ListOrderItemsRow
 	Parties dbgen.ListPartiesForOrdersRow
+	// UsualDeliveryMinutes is how long the order's store usually takes to
+	// deliver, nil if that cannot be said.
+	UsualDeliveryMinutes *int16
 	// Review is nil until the customer has reviewed the order.
 	Review *Reviewed
 	// Issue is nil unless the customer has reported a problem with the order.
@@ -67,6 +70,10 @@ type StoreResponse struct {
 	Name  string    `json:"name"`
 	Slug  string    `json:"slug"`
 	Phone string    `json:"phone"`
+	// UsualDeliveryMinutes is how long the store usually takes from an order
+	// being placed to its arriving, measured from its recent deliveries. Null
+	// when there are too few to say.
+	UsualDeliveryMinutes *int16 `json:"usual_delivery_minutes"`
 }
 
 // ItemResponse is one line of an order as JSON.
@@ -147,7 +154,10 @@ func NewResponse(s Summary) Response {
 	o := s.Order
 	res := Response{
 		ID: o.ID, Number: o.Number,
-		Store:         StoreResponse{ID: o.VendorID, Name: s.Parties.VendorName, Slug: s.Parties.VendorSlug, Phone: s.Parties.VendorPhone},
+		Store: StoreResponse{
+			ID: o.VendorID, Name: s.Parties.VendorName, Slug: s.Parties.VendorSlug, Phone: s.Parties.VendorPhone,
+			UsualDeliveryMinutes: s.UsualDeliveryMinutes,
+		},
 		CustomerPhone: s.Parties.CustomerPhone,
 		Status:        o.Status, PaymentMethod: o.PaymentMethod, PaymentStatus: o.PaymentStatus,
 		SubtotalPaise: o.SubtotalPaise, CuttingPaise: o.CuttingPaise,

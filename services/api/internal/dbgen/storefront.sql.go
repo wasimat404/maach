@@ -14,7 +14,7 @@ import (
 )
 
 const getApprovedShopBySlug = `-- name: GetApprovedShopBySlug :one
-SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at FROM vendors WHERE slug = $1 AND status = 'approved'
+SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of FROM vendors WHERE slug = $1 AND status = 'approved'
 `
 
 // A store that is not approved does not exist as far as the public is concerned.
@@ -50,6 +50,8 @@ func (q *Queries) GetApprovedShopBySlug(ctx context.Context, slug string) (Vendo
 		&i.RejectedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TypicalDeliveryMinutes,
+		&i.TypicalDeliveryAsOf,
 	)
 	return i, err
 }
@@ -286,7 +288,7 @@ func (q *Queries) ListShopItems(ctx context.Context, vendorID uuid.UUID) ([]List
 
 const listShopsNearCell = `-- name: ListShopsNearCell :many
 
-SELECT v.id, v.owner_user_id, v.name, v.slug, v.description, v.phone, v.email, v.line1, v.line2, v.city, v.pincode, v.location, v.delivery_radius_m, v.accepting_orders, v.vacation_mode, v.status, v.cod_enabled, v.min_order_paise, v.delivery_fee_paise, v.free_delivery_above_paise, v.commission_bps, v.rating_avg, v.rating_count, v.logo_key, v.approved_at, v.rejected_reason, v.created_at, v.updated_at
+SELECT v.id, v.owner_user_id, v.name, v.slug, v.description, v.phone, v.email, v.line1, v.line2, v.city, v.pincode, v.location, v.delivery_radius_m, v.accepting_orders, v.vacation_mode, v.status, v.cod_enabled, v.min_order_paise, v.delivery_fee_paise, v.free_delivery_above_paise, v.commission_bps, v.rating_avg, v.rating_count, v.logo_key, v.approved_at, v.rejected_reason, v.created_at, v.updated_at, v.typical_delivery_minutes, v.typical_delivery_as_of
   FROM vendors v
  WHERE v.status = 'approved'
    AND ST_DWithin(v.location, $1::geography, 50000 + $2::float8, false)
@@ -351,6 +353,8 @@ func (q *Queries) ListShopsNearCell(ctx context.Context, arg ListShopsNearCellPa
 			&i.RejectedReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TypicalDeliveryMinutes,
+			&i.TypicalDeliveryAsOf,
 		); err != nil {
 			return nil, err
 		}

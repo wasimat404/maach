@@ -15,7 +15,7 @@ import (
 )
 
 const getVendorByID = `-- name: GetVendorByID :one
-SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at FROM vendors WHERE id = $1
+SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of FROM vendors WHERE id = $1
 `
 
 func (q *Queries) GetVendorByID(ctx context.Context, id uuid.UUID) (Vendor, error) {
@@ -50,12 +50,14 @@ func (q *Queries) GetVendorByID(ctx context.Context, id uuid.UUID) (Vendor, erro
 		&i.RejectedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TypicalDeliveryMinutes,
+		&i.TypicalDeliveryAsOf,
 	)
 	return i, err
 }
 
 const getVendorByOwner = `-- name: GetVendorByOwner :one
-SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at FROM vendors WHERE owner_user_id = $1
+SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of FROM vendors WHERE owner_user_id = $1
 `
 
 func (q *Queries) GetVendorByOwner(ctx context.Context, ownerUserID uuid.UUID) (Vendor, error) {
@@ -90,6 +92,8 @@ func (q *Queries) GetVendorByOwner(ctx context.Context, ownerUserID uuid.UUID) (
 		&i.RejectedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TypicalDeliveryMinutes,
+		&i.TypicalDeliveryAsOf,
 	)
 	return i, err
 }
@@ -128,7 +132,7 @@ func (q *Queries) ListVendorHours(ctx context.Context, vendorID uuid.UUID) ([]Ve
 }
 
 const listVendorsForAdmin = `-- name: ListVendorsForAdmin :many
-SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at
+SELECT id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of
   FROM vendors
  WHERE ($1::text IS NULL OR status = $1::text)
    AND ($2::timestamptz IS NULL
@@ -188,6 +192,8 @@ func (q *Queries) ListVendorsForAdmin(ctx context.Context, arg ListVendorsForAdm
 			&i.RejectedReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TypicalDeliveryMinutes,
+			&i.TypicalDeliveryAsOf,
 		); err != nil {
 			return nil, err
 		}
@@ -218,7 +224,7 @@ ON CONFLICT (owner_user_id) DO UPDATE
        status            = 'pending_review',
        rejected_reason   = NULL
  WHERE vendors.status IN ('draft', 'rejected')
-RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at
+RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of
 `
 
 type RegisterVendorParams struct {
@@ -284,6 +290,8 @@ func (q *Queries) RegisterVendor(ctx context.Context, arg RegisterVendorParams) 
 		&i.RejectedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TypicalDeliveryMinutes,
+		&i.TypicalDeliveryAsOf,
 	)
 	return i, err
 }
@@ -296,7 +304,7 @@ UPDATE vendors
        accepting_orders = CASE WHEN $1::text = 'approved' THEN accepting_orders ELSE false END
  WHERE id = $3
    AND status = ANY ($4::text[])
-RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at
+RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of
 `
 
 type SetVendorStatusParams struct {
@@ -345,6 +353,8 @@ func (q *Queries) SetVendorStatus(ctx context.Context, arg SetVendorStatusParams
 		&i.RejectedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TypicalDeliveryMinutes,
+		&i.TypicalDeliveryAsOf,
 	)
 	return i, err
 }
@@ -362,7 +372,7 @@ UPDATE vendors
                                         ELSE free_delivery_above_paise END
  WHERE id = $9
    AND status = 'approved'
-RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at
+RETURNING id, owner_user_id, name, slug, description, phone, email, line1, line2, city, pincode, location, delivery_radius_m, accepting_orders, vacation_mode, status, cod_enabled, min_order_paise, delivery_fee_paise, free_delivery_above_paise, commission_bps, rating_avg, rating_count, logo_key, approved_at, rejected_reason, created_at, updated_at, typical_delivery_minutes, typical_delivery_as_of
 `
 
 type UpdateVendorSettingsParams struct {
@@ -421,6 +431,8 @@ func (q *Queries) UpdateVendorSettings(ctx context.Context, arg UpdateVendorSett
 		&i.RejectedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TypicalDeliveryMinutes,
+		&i.TypicalDeliveryAsOf,
 	)
 	return i, err
 }
