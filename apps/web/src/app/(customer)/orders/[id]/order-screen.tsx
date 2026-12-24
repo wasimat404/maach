@@ -382,9 +382,16 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
         </p>
       ) : null}
       {mayCancel ? (
-        <Button variant="secondary" fullWidth className="mt-6" onClick={onCancel}>
-          {t.cancel}
-        </Button>
+        <>
+          <Button variant="secondary" fullWidth className="mt-6" onClick={onCancel}>
+            {t.cancel}
+          </Button>
+          <p className="mt-2 text-center text-xs text-text-secondary">{t.cancelUntil}</p>
+        </>
+      ) : null}
+      {/* Past the point of cancelling and not yet delivered: say so, and say what can be done. */}
+      {!mayCancel && moving ? (
+        <p className="mt-6 text-center text-xs text-text-secondary">{t.cancelTooLate(order.store.name)}</p>
       ) : null}
       {/* A finished order can be had again; one still on its way cannot be doubled by a slip of the thumb. */}
       {isFinal(order.status) ? <OrderAgain order={order} /> : null}

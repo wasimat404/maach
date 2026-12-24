@@ -80,6 +80,10 @@ export const orders = {
     call: (shop: string) => `Call ${shop}`,
     cancel: "Cancel order",
     cancelling: "Cancelling…",
+    // The rule, said before it matters and after it has passed.
+    cancelUntil: "You can cancel until the shop starts preparing your fish. You pay nothing if you do.",
+    cancelTooLate: (shop: string) =>
+      `${shop} has started on your fish, so this order can no longer be cancelled here. Call the shop if something is wrong.`,
     confirm: {
       title: "Cancel this order?",
       line: "The shop will be told, and the fish goes back on sale.",

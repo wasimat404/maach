@@ -58,6 +58,7 @@ export const cart: typeof source = {
   payCash: (total) => `मछली पहुंचने पर ${total} नकद दें।`,
   place: "ऑर्डर करें",
   placeFor: (total) => `ऑर्डर करें · ${total}`,
+  unsure: "यह पता नहीं चल सका कि आपका ऑर्डर पहुंचा या नहीं। बटन फिर दबाएं: ऑर्डर दो बार नहीं होगा।",
   placing: "आपका ऑर्डर किया जा रहा है…",
   placed: {
     title: "ऑर्डर हो गया",
