@@ -7,7 +7,8 @@
 // each with "id:" and "data:" lines; lines starting with ":" are keep-alives.
 import type { Schemas } from "@maach/api-client";
 
-import { openStream } from "@/lib/api";
+import { api, openStream } from "@/lib/api";
+import { retryWait } from "@/lib/backoff";
 
 export type OrderEvent = Schemas["OrderEvent"];
 
@@ -18,10 +19,10 @@ export function isFinal(status: string): boolean {
   return FINAL.has(status);
 }
 
-// How long to wait before reconnecting after the stream drops, and the most
-// that wait grows to when it keeps dropping.
-const RETRY_FIRST_MS = 1_000;
-const RETRY_MAX_MS = 15_000;
+// After this many failures in a row the stream is taken to be not getting
+// through (some networks hold back a response that never ends), and the order
+// is asked for plainly each time round until the stream works again.
+const ASK_PLAINLY_AFTER = 2;
 
 function parseBlock(block: string): OrderEvent | null {
   const data = block
@@ -40,16 +41,57 @@ function parseBlock(block: string): OrderEvent | null {
 }
 
 /**
+ * Waits ms, or less: it ends early when the phone comes back online or the
+ * tab is brought to the front, which are the moments someone is looking at
+ * the order again after a gap.
+ */
+function waitOrWake(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", done);
+      document.removeEventListener("visibilitychange", onVisible);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        done();
+      }
+    };
+    const timer = window.setTimeout(done, ms);
+    window.addEventListener("online", done);
+    document.addEventListener("visibilitychange", onVisible);
+    signal.addEventListener("abort", done);
+  });
+}
+
+/**
  * Calls onEvent for each step of the order after afterId, in order, for as
- * long as the order is in flight. The server ends the stream every ten
- * minutes and whenever it restarts; this reconnects from the last event seen.
- * It stops when the order reaches a final status or the returned function is
- * called.
+ * long as the order is in flight. It stops when the order reaches a final
+ * status or the returned function is called.
+ *
+ * The steps come over a stream. The server ends the stream every ten minutes
+ * and whenever it restarts, and a phone loses it in a lift; each time, this
+ * reconnects from the last step seen, after a wait that grows and is never
+ * the same for two people (lib/backoff.ts). If the stream keeps failing, the
+ * order is also asked for in the ordinary way each time round, so the page
+ * still moves, a little behind, on a network a stream cannot cross.
  */
 export function followOrder(orderId: string, afterId: number, onEvent: (event: OrderEvent) => void): () => void {
   const abort = new AbortController();
   let lastId = afterId;
   let finished = false;
+
+  // One step, from either source. The id check drops anything seen already:
+  // a reconnect may replay, and the stream and the plain answer overlap.
+  const take = (event: OrderEvent) => {
+    if (event.id > lastId) {
+      lastId = event.id;
+      finished = isFinal(event.to_status);
+      onEvent(event);
+    }
+  };
 
   const readOnce = async () => {
     const response = await openStream(`/v1/orders/${encodeURIComponent(orderId)}/events?after=${lastId}`, abort.signal);
@@ -72,29 +114,48 @@ export function followOrder(orderId: string, afterId: number, onEvent: (event: O
       while ((end = buffer.indexOf("\n\n")) >= 0) {
         const event = parseBlock(buffer.slice(0, end));
         buffer = buffer.slice(end + 2);
-        // The id check drops anything a reconnect might replay.
-        if (event && event.id > lastId) {
-          lastId = event.id;
-          finished = isFinal(event.to_status);
-          onEvent(event);
+        if (event) {
+          take(event);
         }
       }
     }
   };
 
+  // The order as the API has it now, for its steps. A failure here is one
+  // more thing that did not get through; the loop comes round again.
+  const askPlainly = async () => {
+    try {
+      const { data, response } = await api.GET("/v1/orders/{id}", { params: { path: { id: orderId } }, signal: abort.signal });
+      if (data) {
+        (data.events ?? []).forEach(take);
+      } else if (response.status === 404 || response.status === 401) {
+        finished = true;
+      }
+    } catch {
+      // Offline, or stopped.
+    }
+  };
+
   void (async () => {
-    let wait = RETRY_FIRST_MS;
+    let failures = 0;
     while (!finished && !abort.signal.aborted) {
       try {
         await readOnce();
-        wait = RETRY_FIRST_MS; // a clean end: the server closed a healthy stream
+        failures = 0; // a clean end: the server closed a healthy stream
       } catch {
-        wait = Math.min(wait * 2, RETRY_MAX_MS);
+        failures++;
       }
       if (finished || abort.signal.aborted) {
         return;
       }
-      await new Promise((resolve) => window.setTimeout(resolve, wait));
+      if (failures >= ASK_PLAINLY_AFTER) {
+        await askPlainly();
+        if (finished || abort.signal.aborted) {
+          return;
+        }
+      }
+      // After a clean end the reconnect is prompt, but still not on the dot.
+      await waitOrWake(retryWait(Math.max(1, failures), Math.random()), abort.signal);
     }
   })();
 

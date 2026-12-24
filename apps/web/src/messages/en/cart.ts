@@ -58,6 +58,9 @@ export const cart = {
   place: "Place order",
   placeFor: (total: string) => `Place order · ${total}`,
   placing: "Placing your order…",
+  // The connection dropped as the order was sent, and trying again did not get through either.
+  unsure:
+    "We could not tell whether your order went through. Press the button again: it will not be placed twice.",
   placed: {
     title: "Order placed",
     accept: (shop: string) => `${shop} has ten minutes to accept it.`,

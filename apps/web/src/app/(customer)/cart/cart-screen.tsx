@@ -15,6 +15,7 @@ import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api, describeError } from "@/lib/api";
+import { retryWait } from "@/lib/backoff";
 import { cartLines, clearCart, setLineGrams, type Cart } from "@/lib/cart";
 import { rupees } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
@@ -89,6 +90,9 @@ function recognise(said: string, weight: (grams: number) => string): LineProblem
   }
   return { kind: "unknown" };
 }
+
+// How many times an order that got no answer is sent again before the person is asked to.
+const PLACE_RETRIES = 2;
 
 function CartScreen() {
   const cart = useCart();
@@ -200,10 +204,24 @@ function CartScreen() {
     setPlacing(true);
     setError(null);
     try {
-      const { data, error: failure, response } = await api.POST("/v1/orders", {
-        params: { header: { "Idempotency-Key": attempt.current.key } },
-        body,
-      });
+      // A request that never got an answer is sent again, twice at most, a
+      // moment apart: most dropped connections are back within seconds. It
+      // carries the same key each time, so however many arrive, one order is
+      // made, and whichever answer comes back is the answer.
+      const key = attempt.current.key;
+      const send = () => api.POST("/v1/orders", { params: { header: { "Idempotency-Key": key } }, body });
+      let answer: Awaited<ReturnType<typeof send>> | undefined;
+      for (let tries = 1; answer === undefined; tries++) {
+        try {
+          answer = await send();
+        } catch (reason) {
+          if (tries > PLACE_RETRIES) {
+            throw reason;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, retryWait(tries, Math.random())));
+        }
+      }
+      const { data, error: failure, response } = answer;
       if (data) {
         clearCart();
         markJustPlaced(data.id);
@@ -222,8 +240,10 @@ function CartScreen() {
       setError(describeError(failure, response, errors));
     } catch {
       // The request may or may not have arrived. Pressing the button again
-      // sends the same key, so it cannot order twice.
-      setError(errors.network);
+      // sends the same key, so it cannot order twice; say so, since "did it
+      // go through?" is the one thing the person is wondering.
+      haptic("warning");
+      setError(t.unsure);
     } finally {
       setPlacing(false);
     }

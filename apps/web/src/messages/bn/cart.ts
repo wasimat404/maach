@@ -58,6 +58,7 @@ export const cart: typeof source = {
   payCash: (total) => `মাছ পৌঁছলে ${total} নগদে দিন।`,
   place: "অর্ডার করুন",
   placeFor: (total) => `অর্ডার করুন · ${total}`,
+  unsure: "আপনার অর্ডার পৌঁছেছে কি না বোঝা গেল না। বোতামটি আবার টিপুন: অর্ডার দু-বার হবে না।",
   placing: "আপনার অর্ডার করা হচ্ছে…",
   placed: {
     title: "অর্ডার হয়ে গেছে",
