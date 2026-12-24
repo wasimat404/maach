@@ -13,6 +13,7 @@ import { PlaceBar } from "@/components/place-bar";
 import { TodayToggles } from "@/components/today-toggles";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { VoiceSearch } from "@/components/voice-search";
 import {
   arrangementFrom,
   narrowings,
@@ -110,6 +111,11 @@ function Catalogue({ place }: { place: Place }) {
   }, [typed]);
   const searching = [...query].length >= MIN_QUERY_LENGTH;
 
+  // While someone is speaking, the field shows what has been made out so far
+  // without it being searched for: half a sentence is not a search.
+  const [hearing, setHearing] = React.useState<string | null>(null);
+  const [voiceProblem, setVoiceProblem] = React.useState<string | null>(null);
+
   // Puts a choice in the address bar without adding a history entry for every
   // chip pressed or letter typed.
   const show = React.useCallback(
@@ -144,12 +150,27 @@ function Catalogue({ place }: { place: Place }) {
         <input
           id="explore-search"
           type="search"
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          placeholder="Find your favorite catch"
-          className="h-[3.25rem] w-full rounded-field bg-primary-soft/70 pl-12 pr-4 text-base text-text transition-shadow duration-200 ease-soft placeholder:text-text-secondary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/15"
+          value={hearing ?? typed}
+          readOnly={hearing !== null}
+          onChange={(event) => {
+            setVoiceProblem(null);
+            setTyped(event.target.value);
+          }}
+          placeholder={hearing === null ? "Find your favorite catch" : "Listening…"}
+          className="h-[3.25rem] w-full rounded-field bg-primary-soft/70 pl-12 pr-14 text-base text-text transition-shadow duration-200 ease-soft placeholder:text-text-secondary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/15"
+        />
+        <VoiceSearch
+          // English as it is spoken in India, until the app has a language setting to follow.
+          lang="en-IN"
+          onHearing={setHearing}
+          onQuery={setTyped}
+          onProblem={setVoiceProblem}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2"
         />
       </div>
+      <p aria-live="polite" className={voiceProblem || hearing !== null ? "mt-2 text-sm text-text-secondary" : "sr-only"}>
+        {voiceProblem ?? (hearing !== null ? "Listening. Say the name of a fish." : "")}
+      </p>
 
       <div className="mt-4">
         <PlaceBar place={place} />
