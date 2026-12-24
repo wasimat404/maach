@@ -144,6 +144,20 @@ type Review struct {
 	UpdatedAt  time.Time
 }
 
+type SavedFish struct {
+	UserID    uuid.UUID
+	FishID    uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type SavedVendor struct {
+	UserID    uuid.UUID
+	VendorID  uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type Session struct {
 	ID               uuid.UUID
 	UserID           uuid.UUID

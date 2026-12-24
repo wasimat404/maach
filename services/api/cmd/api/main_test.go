@@ -24,6 +24,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/saved"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -64,6 +65,7 @@ func probeDeps(checks map[string]httpx.Check) routerDeps {
 		catalogAdmin: catalog.NewHandler(nil, zap.NewNop()),
 		storefront:   storefront.NewHandler(nil, zap.NewNop(), time.Now),
 		inventory:    inventory.NewHandler(nil, zap.NewNop()),
+		saved:        saved.NewHandler(nil, zap.NewNop()),
 		admin:        admin.NewHandler(nil, nil, func(context.Context, string) {}, zap.NewNop()),
 	}
 }

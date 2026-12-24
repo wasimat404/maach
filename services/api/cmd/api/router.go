@@ -16,6 +16,7 @@ import (
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/push"
+	"maach/services/api/internal/saved"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -30,6 +31,7 @@ type routerDeps struct {
 	vendors   *vendors.Handler
 	addresses *addresses.Handler
 	inbox     *notifications.Handler
+	saved     *saved.Handler
 	// push is nil when Web Push is not set up; its routes are then absent.
 	push *push.Handler
 	// catalog serves the public catalogue from the browse pool; catalogAdmin
@@ -121,6 +123,7 @@ func newRouter(d routerDeps) http.Handler {
 			capped(r, d.throttles.account)
 			r.Mount("/addresses", d.addresses.Routes())
 			r.Mount("/notifications", d.inbox.Routes())
+			r.Mount("/saved", d.saved.Routes())
 			if d.push != nil {
 				r.Post("/push-subscriptions", d.push.Subscribe)
 				r.Delete("/push-subscriptions", d.push.Unsubscribe)

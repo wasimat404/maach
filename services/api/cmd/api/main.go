@@ -33,6 +33,7 @@ import (
 	"maach/services/api/internal/platform/redis"
 	"maach/services/api/internal/platform/storage"
 	"maach/services/api/internal/push"
+	"maach/services/api/internal/saved"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -192,6 +193,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
 		inbox:        notifications.NewHandler(notifications.NewService(pool, time.Now), log),
+		saved:        saved.NewHandler(saved.NewService(pool), log),
 		push:         pushHandler,
 		catalog:      catalog.NewHandler(browseCatalog, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),

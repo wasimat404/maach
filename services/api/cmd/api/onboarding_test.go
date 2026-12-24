@@ -29,6 +29,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/saved"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
 )
@@ -122,6 +123,7 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 		vendors:      vendors.NewHandler(vendors.NewService(pool), documents, log),
 		addresses:    addresses.NewHandler(addresses.NewService(pool), log),
 		inbox:        notifications.NewHandler(notifications.NewService(pool, clock), log),
+		saved:        saved.NewHandler(saved.NewService(pool), log),
 		push:         a.push.handler,
 		catalog:      catalog.NewHandler(catalogSvc, log),
 		catalogAdmin: catalog.NewHandler(catalogSvc, log),
