@@ -13,18 +13,20 @@
  * its blur placeholder as one (which is also why images may be data: URLs).
  * A stylesheet cannot read the token.
  *
- * apiOrigin is the one other place a page may connect to.
+ * apiOrigin is the API. mediaOrigin is the bucket that holds the photographs
+ * of reviews: a page may show images from it, and send it the upload of one.
+ * Those are the only two places outside this site a page may reach.
  */
-export function contentPolicy(nonce: string, apiOrigin: string, development: boolean): string {
+export function contentPolicy(nonce: string, apiOrigin: string, mediaOrigin: string, development: boolean): string {
   // React's development build evaluates code to rebuild stack traces.
   const evaluate = development ? " 'unsafe-eval'" : "";
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${evaluate}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob: ${mediaOrigin}`,
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin}`,
+    `connect-src 'self' ${apiOrigin} ${mediaOrigin}`,
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",

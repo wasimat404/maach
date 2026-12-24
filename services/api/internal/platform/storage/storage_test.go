@@ -196,3 +196,39 @@ func TestCopyIsIndependentOfItsSource(t *testing.T) {
 		t.Fatalf("copying what is not there: %v, want ErrNotFound", err)
 	}
 }
+
+func TestReadAndWrite(t *testing.T) {
+	bucket := dbtest.NewBucket(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	body := []byte("the bytes of a small photograph")
+	if err := bucket.Write(ctx, "reviews/a/1.jpg", "image/jpeg", body); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	got, err := bucket.Read(ctx, "reviews/a/1.jpg", int64(len(body)))
+	if err != nil || string(got) != string(body) {
+		t.Fatalf("Read at exactly the limit = %q, %v", got, err)
+	}
+	if object, err := bucket.Head(ctx, "reviews/a/1.jpg"); err != nil || object.ContentType != "image/jpeg" || object.Size != int64(len(body)) {
+		t.Fatalf("Head = %+v, %v", object, err)
+	}
+
+	// One byte over the limit is refused, and so is anything much bigger.
+	for _, limit := range []int64{int64(len(body)) - 1, 1, 0} {
+		if _, err := bucket.Read(ctx, "reviews/a/1.jpg", limit); !errors.Is(err, storage.ErrTooLarge) {
+			t.Errorf("Read with a limit of %d: %v, want ErrTooLarge", limit, err)
+		}
+	}
+	if _, err := bucket.Read(ctx, "reviews/a/2.jpg", 100); !errors.Is(err, storage.ErrNotFound) {
+		t.Errorf("Read of nothing: %v, want ErrNotFound", err)
+	}
+
+	// Writing again replaces.
+	if err := bucket.Write(ctx, "reviews/a/1.jpg", "image/jpeg", []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := bucket.Read(ctx, "reviews/a/1.jpg", 100); err != nil || string(got) != "new" {
+		t.Fatalf("after a second Write: %q, %v", got, err)
+	}
+}

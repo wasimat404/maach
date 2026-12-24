@@ -11,7 +11,7 @@ func clearEnv(t *testing.T) {
 	for _, key := range []string{
 		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "DATABASE_READ_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
-		"AWS_REGION", "S3_KYC_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "OTP_MAX_SENDS_PER_MINUTE",
+		"AWS_REGION", "S3_KYC_BUCKET", "S3_MEDIA_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "OTP_MAX_SENDS_PER_MINUTE",
 	} {
 		t.Setenv(key, "")
 	}
@@ -57,6 +57,7 @@ func TestLoad(t *testing.T) {
 		t.Setenv("TRUSTED_PROXY_HOPS", "1")
 		t.Setenv("AWS_REGION", "ap-south-2")
 		t.Setenv("S3_KYC_BUCKET", "maach-kyc")
+		t.Setenv("S3_MEDIA_BUCKET", "maach-media")
 		t.Setenv("S3_ENDPOINT", "http://localhost:4566/")
 
 		cfg, err := Load()
@@ -128,6 +129,7 @@ func TestValidateServe(t *testing.T) {
 		MSG91AuthKey:       "key",
 		MSG91OTPTemplateID: "tmpl",
 		KYCBucket:          "maach-kyc",
+		MediaBucket:        "maach-media",
 
 		trustedProxyHopsSet: true,
 	}
@@ -157,6 +159,8 @@ func TestValidateServe(t *testing.T) {
 		{"msg91 needs its key", func(c *Config) { c.MSG91AuthKey = "" }, "MSG91_AUTH_KEY"},
 		{"msg91 needs its template", func(c *Config) { c.MSG91OTPTemplateID = "" }, "MSG91_OTP_TEMPLATE_ID"},
 		{"kyc bucket is required", func(c *Config) { c.KYCBucket = "" }, "S3_KYC_BUCKET"},
+		{"media bucket is required", func(c *Config) { c.MediaBucket = "" }, "S3_MEDIA_BUCKET"},
+		{"media bucket is not the kyc bucket", func(c *Config) { c.MediaBucket = c.KYCBucket }, "S3_MEDIA_BUCKET must not be"},
 		{"s3 endpoint must be a url", func(c *Config) { c.S3Endpoint = "localhost:4566" }, "S3_ENDPOINT"},
 		{"unknown provider", func(c *Config) { c.SMSProvider = "twilio" }, "SMS_PROVIDER"},
 		{"smtp transport is refused in production", func(c *Config) { c.SMSProvider = SMSProviderSMTP }, "not allowed in production"},

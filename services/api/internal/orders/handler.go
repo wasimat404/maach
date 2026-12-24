@@ -2,6 +2,7 @@ package orders
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -48,6 +49,7 @@ func (h *Handler) CustomerRoutes(r chi.Router, placing func(http.Handler) http.H
 	r.Get("/{id}/events", h.stream)
 	r.Post("/{id}/cancel", h.move(customer, StatusCancelled, false))
 	r.Post("/{id}/review", h.review)
+	r.Post("/{id}/review/photos", h.presignReviewPhoto)
 }
 
 // VendorRoutes mounts a store's orders. The caller is behind RequireStore.
@@ -68,6 +70,12 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	r.Get("/", h.listAll)
 	r.Get("/{id}", h.get(admin))
 	r.Post("/{id}/cancel", h.move(admin, StatusCancelled, true))
+}
+
+// AdminReviewRoutes mounts what an admin can do to a review. The caller is an admin.
+func (h *Handler) AdminReviewRoutes(r chi.Router) {
+	r.Post("/{id}/hide", h.hideReview(true))
+	r.Post("/{id}/unhide", h.hideReview(false))
 }
 
 // An actorFunc says in what capacity the caller of a route acts. It is false
@@ -286,10 +294,16 @@ func (h *Handler) actorAndOrder(w http.ResponseWriter, r *http.Request, as actor
 	return who, id, true
 }
 
-// reviewBody is what a customer says about a delivered order.
+// reviewBody is what a customer says about a delivered order. The overall
+// rating is asked of everyone; the rest is theirs to add.
 type reviewBody struct {
-	Rating int16   `json:"rating" validate:"required,min=1,max=5"`
-	Text   *string `json:"text" validate:"omitempty,max=1000"`
+	Rating         int16   `json:"rating" validate:"required,min=1,max=5"`
+	FishRating     *int16  `json:"fish_rating" validate:"omitempty,min=1,max=5"`
+	DeliveryRating *int16  `json:"delivery_rating" validate:"omitempty,min=1,max=5"`
+	Text           *string `json:"text" validate:"omitempty,max=1000"`
+	// Photos are keys from POST /v1/orders/{id}/review/photos, in the order
+	// they are to be shown.
+	Photos []string `json:"photos" validate:"omitempty,max=3,dive,min=1,max=200"`
 }
 
 func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +324,10 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 			text = nil
 		}
 	}
-	order, err := h.svc.Review(r.Context(), who.UserID, id, body.Rating, text)
+	order, err := h.svc.Review(r.Context(), who.UserID, id, NewReview{
+		Rating: body.Rating, FishRating: body.FishRating, DeliveryRating: body.DeliveryRating,
+		Text: text, Photos: body.Photos,
+	})
 	if err != nil {
 		h.fail(w, r, "review order", err)
 		return
@@ -521,9 +538,68 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, op string, err er
 		httpx.WriteError(w, r, http.StatusConflict, "order_not_delivered", "an order can be reviewed once it has been delivered")
 	case errors.Is(err, ErrAlreadyReviewed):
 		httpx.WriteError(w, r, http.StatusConflict, "already_reviewed", "this order has been reviewed already")
+	case errors.Is(err, ErrPhotoMissing):
+		httpx.WriteInvalidField(w, r, "photos", "names a photograph that was not uploaded for this review")
+	case errors.Is(err, ErrPhotoInvalid):
+		httpx.WriteInvalidField(w, r, "photos", "must be JPEG photographs of at most 1.5 MB and 2048 pixels a side")
+	case errors.Is(err, ErrTooManyPhotos):
+		httpx.WriteInvalidField(w, r, "photos", "can hold at most three photographs, each once")
 	case errors.Is(err, ErrInvalidTransition):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_transition", "the order has moved on and can no longer do that")
 	default:
 		httpx.WriteInternal(w, r, h.log, op, err)
+	}
+}
+
+// presignPhotoBody is the size of the photograph about to be uploaded. The
+// upload URL accepts exactly that many bytes of JPEG.
+type presignPhotoBody struct {
+	SizeBytes int64 `json:"size_bytes" validate:"required,min=1,max=1500000"`
+}
+
+// presignReviewPhoto handles POST /v1/orders/{id}/review/photos: where to
+// upload one photograph for the review of a delivered order.
+func (h *Handler) presignReviewPhoto(w http.ResponseWriter, r *http.Request) {
+	who, id, ok := h.actorAndOrder(w, r, customer)
+	if !ok {
+		return
+	}
+	var body presignPhotoBody
+	if !httpx.Bind(w, r, &body) {
+		return
+	}
+	upload, err := h.svc.PresignReviewPhoto(r.Context(), who.UserID, id, body.SizeBytes)
+	var limit *PhotoUploadLimitError
+	if errors.As(err, &limit) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limit.RetryAfter.Seconds()))))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, "rate_limited", "too many uploads; try again later")
+		return
+	}
+	if err != nil {
+		h.fail(w, r, "presign review photo", err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, upload)
+}
+
+// hideReview handles POST /v1/admin/reviews/{id}/hide and /unhide.
+func (h *Handler) hideReview(hidden bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(chi.URLParam(r, "id"))
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusNotFound, "not_found", "review not found")
+			return
+		}
+		review, err := h.svc.SetReviewHidden(r.Context(), id, hidden)
+		if errors.Is(err, ErrReviewNotFound) {
+			httpx.WriteError(w, r, http.StatusNotFound, "not_found", "review not found")
+			return
+		}
+		if err != nil {
+			httpx.WriteInternal(w, r, h.log, "hide review", err)
+			return
+		}
+		httpx.AddLogField(r.Context(), "review_id", id.String())
+		httpx.WriteJSON(w, http.StatusOK, newReviewResponse(review))
 	}
 }

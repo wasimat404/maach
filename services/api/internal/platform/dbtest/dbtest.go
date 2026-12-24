@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -212,4 +213,30 @@ func randomHex(t *testing.T) string {
 		t.Fatalf("dbtest: random: %v", err)
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// Keys lists what a test bucket holds under a prefix, in key order. Tests use
+// it to see that nothing was left behind; the API itself never lists a bucket.
+func Keys(t *testing.T, bucket *storage.Bucket, prefix string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(TestRegion))
+	if err != nil {
+		t.Fatalf("dbtest: aws config: %v", err)
+	}
+	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(requireEnv(t, "TEST_S3_ENDPOINT"))
+		o.UsePathStyle = true
+	})
+	listed, err := client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket.Name()), Prefix: aws.String(prefix)})
+	if err != nil {
+		t.Fatalf("dbtest: list %s under %q: %v", bucket.Name(), prefix, err)
+	}
+	keys := make([]string, len(listed.Contents))
+	for i, obj := range listed.Contents {
+		keys[i] = aws.ToString(obj.Key)
+	}
+	slices.Sort(keys)
+	return keys
 }

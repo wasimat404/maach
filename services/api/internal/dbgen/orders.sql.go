@@ -14,6 +14,30 @@ import (
 	"maach/services/api/internal/i18n"
 )
 
+const addReviewPhoto = `-- name: AddReviewPhoto :exec
+INSERT INTO review_photos (review_id, position, key, width, height)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddReviewPhotoParams struct {
+	ReviewID uuid.UUID
+	Position int16
+	Key      string
+	Width    int32
+	Height   int32
+}
+
+func (q *Queries) AddReviewPhoto(ctx context.Context, arg AddReviewPhotoParams) error {
+	_, err := q.db.Exec(ctx, addReviewPhoto,
+		arg.ReviewID,
+		arg.Position,
+		arg.Key,
+		arg.Width,
+		arg.Height,
+	)
+	return err
+}
+
 const countOrdersInHand = `-- name: CountOrdersInHand :one
 SELECT count(*) FILTER (WHERE status IN ('created', 'placed', 'accepted', 'preparing',
                                          'ready_for_pickup', 'out_for_delivery'))::int AS unfinished,
@@ -170,25 +194,33 @@ func (q *Queries) CreateOrderEvent(ctx context.Context, arg CreateOrderEventPara
 }
 
 const createReview = `-- name: CreateReview :one
-INSERT INTO reviews (order_id, customer_id, vendor_id, rating, text)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at
+INSERT INTO reviews (id, order_id, customer_id, vendor_id, rating, fish_rating, delivery_rating, text)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at, fish_rating, delivery_rating, hidden_at
 `
 
 type CreateReviewParams struct {
-	OrderID    uuid.UUID
-	CustomerID uuid.UUID
-	VendorID   uuid.UUID
-	Rating     int16
-	Text       *string
+	ID             uuid.UUID
+	OrderID        uuid.UUID
+	CustomerID     uuid.UUID
+	VendorID       uuid.UUID
+	Rating         int16
+	FishRating     *int16
+	DeliveryRating *int16
+	Text           *string
 }
 
+// The id is chosen by the caller, because a review's photographs are written
+// to the bucket under it before the row exists.
 func (q *Queries) CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error) {
 	row := q.db.QueryRow(ctx, createReview,
+		arg.ID,
 		arg.OrderID,
 		arg.CustomerID,
 		arg.VendorID,
 		arg.Rating,
+		arg.FishRating,
+		arg.DeliveryRating,
 		arg.Text,
 	)
 	var i Review
@@ -201,6 +233,9 @@ func (q *Queries) CreateReview(ctx context.Context, arg CreateReviewParams) (Rev
 		&i.Text,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FishRating,
+		&i.DeliveryRating,
+		&i.HiddenAt,
 	)
 	return i, err
 }
@@ -288,6 +323,29 @@ func (q *Queries) GetOrderByIdempotencyKey(ctx context.Context, arg GetOrderById
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getReviewByOrder = `-- name: GetReviewByOrder :one
+SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at, fish_rating, delivery_rating, hidden_at FROM reviews WHERE order_id = $1
+`
+
+func (q *Queries) GetReviewByOrder(ctx context.Context, orderID uuid.UUID) (Review, error) {
+	row := q.db.QueryRow(ctx, getReviewByOrder, orderID)
+	var i Review
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Rating,
+		&i.Text,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FishRating,
+		&i.DeliveryRating,
+		&i.HiddenAt,
 	)
 	return i, err
 }
@@ -865,8 +923,100 @@ func (q *Queries) ListPartiesForOrders(ctx context.Context, orderIds []uuid.UUID
 	return items, nil
 }
 
+const listPhotosForReviews = `-- name: ListPhotosForReviews :many
+SELECT id, review_id, position, key, width, height, created_at, updated_at FROM review_photos
+ WHERE review_id = ANY ($1::uuid[])
+ ORDER BY review_id, position
+`
+
+func (q *Queries) ListPhotosForReviews(ctx context.Context, reviewIds []uuid.UUID) ([]ReviewPhoto, error) {
+	rows, err := q.db.Query(ctx, listPhotosForReviews, reviewIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReviewPhoto{}
+	for rows.Next() {
+		var i ReviewPhoto
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.Position,
+			&i.Key,
+			&i.Width,
+			&i.Height,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPublicReviews = `-- name: ListPublicReviews :many
+SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at, fish_rating, delivery_rating, hidden_at
+  FROM reviews
+ WHERE vendor_id = $1
+   AND hidden_at IS NULL
+   AND ($2::timestamptz IS NULL
+        OR (created_at, id) < ($2::timestamptz, $3::uuid))
+ ORDER BY created_at DESC, id DESC
+ LIMIT $4
+`
+
+type ListPublicReviewsParams struct {
+	VendorID        uuid.UUID
+	BeforeCreatedAt *time.Time
+	BeforeID        uuid.NullUUID
+	PageLimit       int32
+}
+
+// A store's reviews as anyone may read them, newest first, keyset-paginated on
+// (created_at, id). Walks reviews_public_idx.
+func (q *Queries) ListPublicReviews(ctx context.Context, arg ListPublicReviewsParams) ([]Review, error) {
+	rows, err := q.db.Query(ctx, listPublicReviews,
+		arg.VendorID,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Review{}
+	for rows.Next() {
+		var i Review
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.CustomerID,
+			&i.VendorID,
+			&i.Rating,
+			&i.Text,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FishRating,
+			&i.DeliveryRating,
+			&i.HiddenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReviewsForOrders = `-- name: ListReviewsForOrders :many
-SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at FROM reviews WHERE order_id = ANY ($1::uuid[])
+SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at, fish_rating, delivery_rating, hidden_at FROM reviews WHERE order_id = ANY ($1::uuid[])
 `
 
 func (q *Queries) ListReviewsForOrders(ctx context.Context, orderIds []uuid.UUID) ([]Review, error) {
@@ -887,6 +1037,9 @@ func (q *Queries) ListReviewsForOrders(ctx context.Context, orderIds []uuid.UUID
 			&i.Text,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FishRating,
+			&i.DeliveryRating,
+			&i.HiddenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1018,6 +1171,30 @@ func (q *Queries) LockOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 	return i, err
 }
 
+const lockReview = `-- name: LockReview :one
+SELECT id, order_id, customer_id, vendor_id, rating, text, created_at, updated_at, fish_rating, delivery_rating, hidden_at FROM reviews WHERE id = $1 FOR UPDATE
+`
+
+// For an admin taking a review down or putting it back.
+func (q *Queries) LockReview(ctx context.Context, id uuid.UUID) (Review, error) {
+	row := q.db.QueryRow(ctx, lockReview, id)
+	var i Review
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.CustomerID,
+		&i.VendorID,
+		&i.Rating,
+		&i.Text,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FishRating,
+		&i.DeliveryRating,
+		&i.HiddenAt,
+	)
+	return i, err
+}
+
 const lockVendorForRating = `-- name: LockVendorForRating :exec
 SELECT 1 FROM vendors WHERE id = $1 FOR NO KEY UPDATE
 `
@@ -1035,12 +1212,13 @@ const refreshVendorRating = `-- name: RefreshVendorRating :exec
 UPDATE vendors v
    SET rating_avg = r.average, rating_count = r.reviews
   FROM (SELECT round(avg(rating), 2) AS average, count(*)::integer AS reviews
-          FROM reviews WHERE vendor_id = $1) r
+          FROM reviews WHERE vendor_id = $1 AND hidden_at IS NULL) r
  WHERE v.id = $1
 `
 
 // The store's rating is the mean of its reviews, to two places as the column
-// holds it. Recomputed from the reviews themselves, so it cannot drift.
+// holds it. Recomputed from the reviews themselves, so it cannot drift. A
+// review an admin has taken down is not one of them.
 func (q *Queries) RefreshVendorRating(ctx context.Context, vendorID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, refreshVendorRating, vendorID)
 	return err
@@ -1142,6 +1320,23 @@ func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const setReviewHidden = `-- name: SetReviewHidden :exec
+UPDATE reviews
+   SET hidden_at = CASE WHEN $1::boolean THEN coalesce(hidden_at, $2::timestamptz) END
+ WHERE id = $3
+`
+
+type SetReviewHiddenParams struct {
+	Hidden bool
+	At     time.Time
+	ID     uuid.UUID
+}
+
+func (q *Queries) SetReviewHidden(ctx context.Context, arg SetReviewHiddenParams) error {
+	_, err := q.db.Exec(ctx, setReviewHidden, arg.Hidden, arg.At, arg.ID)
+	return err
 }
 
 const vendorOrderStats = `-- name: VendorOrderStats :one

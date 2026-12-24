@@ -111,6 +111,7 @@ func newRouter(d routerDeps) http.Handler {
 			r.Get("/cut-types", d.catalog.ListCutTypes)
 			r.Get("/vendors", d.storefront.Nearby)
 			r.Get("/vendors/{slug}", d.storefront.Shop)
+			r.Get("/vendors/{slug}/reviews", d.storefront.Reviews)
 			r.Get("/search", d.storefront.Search)
 			if d.push != nil {
 				r.Get("/push/key", d.push.Key)
@@ -165,6 +166,7 @@ func newRouter(d routerDeps) http.Handler {
 			capped(r, d.throttles.account)
 			r.Mount("/fish", d.catalogAdmin.AdminRoutes())
 			r.Route("/orders", d.orders.AdminRoutes)
+			r.Route("/reviews", d.orders.AdminReviewRoutes)
 			r.Mount("/", d.admin.Routes())
 		})
 	})

@@ -5,7 +5,7 @@ export const units: typeof source = {
   kilograms: (n) => `${n} কেজি`,
   metres: (n) => `${n} মি`,
   kilometres: (n) => `${n} কিমি`,
-  under100m: "১০০ মিটারের মধ্যে",
+  under100m: "100 মিটারের মধ্যে",
   perKg: "/কেজি",
   opensAt: (clock) => `${clock}-এ খুলবে`,
   opensTomorrowAt: (clock) => `কাল ${clock}-এ খুলবে`,

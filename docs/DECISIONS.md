@@ -770,3 +770,31 @@ The owner asked for location to be part of a smooth experience. Finding the devi
 
 - A place found from the device's position used to be called "Current location" and nothing more. It is now called after the neighbourhood it is in ("Near Gariahat"), when it is within 2.5 km of the middle of one of the fifteen on the list; elsewhere it is still "Current location". It tells someone the app has understood roughly where they are.
 - This is a name for a pin, never an address. Turning a position into a street address needs a geocoding service: Google's needs the key that is still owed, and the free ones either forbid this kind of use or would be sent every customer's position. That is the owner's decision to make, and the address form still asks for the address to be typed.
+
+## Reviews with photographs (2026-12-24)
+
+The owner asked for customer reviews with photographs, and feedback on the food and on the delivery.
+
+**What a review holds**
+
+- The overall rating, as before, is the one thing asked of everyone and the one that makes a shop's rating. A rating each for the fish and for the delivery are optional and are shown beside the review; they are not averaged into anything yet. A second average per shop would need enough of them to mean something.
+- Up to three photographs. A review is still written once and cannot be edited.
+- A shop's reviews are public on its page, newest first, without who wrote them or which order they were for.
+
+**Photographs**
+
+- The browser shrinks a photograph to 1600 pixels on its longer side and sends it straight to the bucket through a URL that takes one JPEG of a stated size. Nothing that large should pass through the API, and a phone's camera file is several megabytes.
+- The API then reads each upload, decodes it and writes it out again as a new JPEG, and deletes the upload. The copy it made is the one kept and shown. A phone writes where a photograph was taken into the file, to a few metres, and a review is public and usually written at home; a re-encoded image has pixels and nothing else. It also means whatever is served was produced by our encoder, not sent by a stranger. The browser's own shrinking does the same, and is not relied on.
+- Limits the API holds: JPEG only, 1.5 MB, 2048 pixels a side (checked from the header before any memory is set aside for the pixels), three to a review, thirty upload URLs an hour per account, two decodes at a time per process.
+- The work on photographs is done before the transaction that writes the review, never under its row locks. If the transaction then fails (the order was reviewed a moment before), the copies are removed.
+- The bucket is private, and separate from the one holding stores' KYC documents; the API will not start if the two are the same. A photograph is seen through a link good for fifteen minutes. That means a browser cannot keep one between visits; when there is a CDN in front of the bucket, review photographs should move to stable addresses behind it.
+- The page's content policy now names the bucket's origin for images and uploads (`NEXT_PUBLIC_MEDIA_ORIGIN`), and still nothing else outside the site and the API.
+
+**Moderation**
+
+- An admin can take a review down and put it back, from its order in the admin screen. A review that is down is not listed and does not count towards the shop's rating; its author still sees it on their order, told that it was taken down. Nothing is deleted.
+- There is no queue of new photographs for an admin to look through, and no automatic check of what a photograph shows. Reviews are tied to delivered orders, which bounds who can write one, but before launch someone has to decide who looks at new photographs and how often.
+
+**Caching**
+
+- The first page of a shop's reviews is cached per shop for thirty seconds and dropped when a review is written or taken down. Later pages are read each time: a cursor is the caller's to invent, and a cache keyed on one would be theirs to fill. The cache holds a photograph's key, not its link, so a cached review never carries a link that has run out.

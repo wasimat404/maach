@@ -1,12 +1,15 @@
 // Package storage is the S3 access the API needs: presigned browser uploads and
-// downloads for one private bucket, plus the metadata lookup that confirms an
-// upload really happened.
+// downloads for a private bucket, the metadata lookup that confirms an upload
+// really happened, and reading and writing the few objects the API handles
+// itself.
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"time"
 
@@ -57,9 +60,15 @@ func Open(ctx context.Context, opts Options) (*Bucket, error) {
 		// A presigned PUT is sent by a browser, which cannot add the SDK's optional
 		// checksum headers; only send checksums where S3 requires them.
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		// The same for what is read back: an object a browser uploaded has no
+		// checksum to check, and by default the SDK says so in the log each time.
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 	return &Bucket{client: client, presign: s3.NewPresignClient(client), name: opts.Bucket}, nil
 }
+
+// Name is the bucket's name.
+func (b *Bucket) Name() string { return b.name }
 
 // PresignPut returns a URL that accepts one PUT of exactly size bytes with the
 // given content type under key, until ttl has passed. Both values are part of
@@ -118,6 +127,50 @@ func (b *Bucket) Copy(ctx context.Context, from, to string) error {
 			return ErrNotFound
 		}
 		return fmt.Errorf("storage: copy object: %w", err)
+	}
+	return nil
+}
+
+// ErrTooLarge means an object is bigger than the caller was prepared to read.
+var ErrTooLarge = errors.New("storage: object is larger than the limit")
+
+// Read returns the bytes of the object under key, or ErrNotFound. It refuses
+// with ErrTooLarge, without reading it all, an object of more than limit
+// bytes: the caller is about to hold this in memory.
+func (b *Bucket) Read(ctx context.Context, key string, limit int64) ([]byte, error) {
+	out, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(b.name), Key: aws.String(key)})
+	if err != nil {
+		var noKey *types.NoSuchKey
+		var apiErr smithy.APIError
+		if errors.As(err, &noKey) || (errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchKey") {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("storage: get object: %w", err)
+	}
+	defer func() { _ = out.Body.Close() }()
+	// One byte past the limit is enough to know it was exceeded, whatever
+	// length the response claimed.
+	body, err := io.ReadAll(io.LimitReader(out.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("storage: read object: %w", err)
+	}
+	if int64(len(body)) > limit {
+		return nil, ErrTooLarge
+	}
+	return body, nil
+}
+
+// Write stores body under key with the given content type, replacing whatever
+// was there.
+func (b *Bucket) Write(ctx context.Context, key, contentType string, body []byte) error {
+	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(b.name),
+		Key:         aws.String(key),
+		ContentType: aws.String(contentType),
+		Body:        bytes.NewReader(body),
+	})
+	if err != nil {
+		return fmt.Errorf("storage: put object: %w", err)
 	}
 	return nil
 }

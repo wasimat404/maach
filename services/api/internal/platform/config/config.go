@@ -67,6 +67,10 @@ type Config struct {
 	// AWSRegion and KYCBucket locate the private bucket for vendor KYC documents.
 	AWSRegion string
 	KYCBucket string
+	// MediaBucket is the private bucket for what customers upload to be shown:
+	// the photographs of reviews. It is a bucket of its own so that nothing
+	// meant to be seen ever shares a place, or a policy, with a store's papers.
+	MediaBucket string
 	// S3Endpoint overrides the S3 endpoint for LocalStack; empty means AWS.
 	S3Endpoint string
 
@@ -131,9 +135,10 @@ func Load() (Config, error) {
 		MSG91OTPTemplateID: os.Getenv("MSG91_OTP_TEMPLATE_ID"),
 		SMTPAddr:           getenv("SMTP_ADDR", "localhost:1025"),
 
-		AWSRegion:  getenv("AWS_REGION", "ap-south-1"),
-		KYCBucket:  os.Getenv("S3_KYC_BUCKET"),
-		S3Endpoint: strings.TrimRight(os.Getenv("S3_ENDPOINT"), "/"),
+		AWSRegion:   getenv("AWS_REGION", "ap-south-1"),
+		KYCBucket:   os.Getenv("S3_KYC_BUCKET"),
+		MediaBucket: os.Getenv("S3_MEDIA_BUCKET"),
+		S3Endpoint:  strings.TrimRight(os.Getenv("S3_ENDPOINT"), "/"),
 
 		VAPIDPrivateKey: os.Getenv("VAPID_PRIVATE_KEY"),
 		VAPIDSubject:    os.Getenv("VAPID_SUBJECT"),
@@ -190,6 +195,12 @@ func (c Config) ValidateServe() error {
 	}
 	if c.KYCBucket == "" {
 		problems = append(problems, "S3_KYC_BUCKET is required")
+	}
+	if c.MediaBucket == "" {
+		problems = append(problems, "S3_MEDIA_BUCKET is required")
+	}
+	if c.MediaBucket != "" && c.MediaBucket == c.KYCBucket {
+		problems = append(problems, "S3_MEDIA_BUCKET must not be the bucket that holds KYC documents")
 	}
 	if c.S3Endpoint != "" {
 		if u, err := url.Parse(c.S3Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

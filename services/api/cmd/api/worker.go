@@ -16,6 +16,7 @@ import (
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/platform/storage"
 	"maach/services/api/internal/push"
 	"maach/services/api/internal/storefront"
 )
@@ -25,7 +26,7 @@ import (
 // dropped so customers see it at once.
 func newOrders(
 	pool *pgxpool.Pool, feed orders.Announcer, shops *storefront.Service,
-	notified func(context.Context, []uuid.UUID), log *zap.Logger, now func() time.Time,
+	notified func(context.Context, []uuid.UUID), photos *orders.Photos, log *zap.Logger, now func() time.Time,
 ) *orders.Service {
 	queries := dbgen.New(pool)
 	pageChanged := func(ctx context.Context, vendorID uuid.UUID) {
@@ -40,7 +41,7 @@ func newOrders(
 		}
 		shops.Forget(ctx, store.Slug)
 	}
-	return orders.NewService(pool, feed, pageChanged, notified, log, now)
+	return orders.NewService(pool, feed, pageChanged, notified, photos, log, now)
 }
 
 // noPush is what order steps call with their notifications when Web Push is
@@ -116,7 +117,12 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	// The worker only announces changes and drops cached pages; it serves no
 	// streams and no storefront, so the hub is not run and the storefront gets
 	// the one pool there is.
-	shops := storefront.NewService(pool, catalog.NewService(pool), redis.NewCache(rdb, "", log), log)
+	media, err := storage.Open(ctx, storage.Options{Region: cfg.AWSRegion, Bucket: cfg.MediaBucket, Endpoint: cfg.S3Endpoint})
+	if err != nil {
+		return err
+	}
+	photos := orders.NewPhotos(media, redis.NewLimiter(rdb, ""), log)
+	shops := storefront.NewService(pool, catalog.NewService(pool), redis.NewCache(rdb, "", log), photos, log)
 	pushKeys, err := vapidKeys(cfg, log)
 	if err != nil {
 		return err
@@ -134,7 +140,7 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		}
 		defer sender.Shutdown()
 	}
-	svc := newOrders(pool, orders.NewHub(rdb, "", log), shops, notified, log, time.Now)
+	svc := newOrders(pool, orders.NewHub(rdb, "", log), shops, notified, photos, log, time.Now)
 
 	sessions := dbgen.New(pool)
 

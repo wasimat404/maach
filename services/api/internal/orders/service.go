@@ -90,8 +90,10 @@ type Service struct {
 	// the step has committed, so that they can be sent on to people's devices.
 	// The inbox already has them; this is only the nudge.
 	notified func(ctx context.Context, notificationIDs []uuid.UUID)
-	log      *zap.Logger
-	now      func() time.Time
+	// photos keeps the photographs of reviews.
+	photos *Photos
+	log    *zap.Logger
+	now    func() time.Time
 }
 
 // NewService returns a Service. now is the clock that decides whether a store
@@ -99,9 +101,12 @@ type Service struct {
 func NewService(
 	pool *pgxpool.Pool, feed Announcer,
 	pageChanged func(context.Context, uuid.UUID), notified func(context.Context, []uuid.UUID),
-	log *zap.Logger, now func() time.Time,
+	photos *Photos, log *zap.Logger, now func() time.Time,
 ) *Service {
-	return &Service{pool: pool, q: dbgen.New(pool), feed: feed, pageChanged: pageChanged, notified: notified, log: log, now: now}
+	return &Service{
+		pool: pool, q: dbgen.New(pool), feed: feed, pageChanged: pageChanged, notified: notified,
+		photos: photos, log: log, now: now,
+	}
 }
 
 // Quote prices a cart without ordering anything.
@@ -316,6 +321,7 @@ func isOurs(err error) bool {
 		ErrStoreNotFound, ErrAddressNotFound, ErrOutsideDeliveryArea, ErrOrderTooLarge,
 		ErrStoreClosed, ErrBelowMinimum, ErrPaymentMethodUnavailable, ErrKeyReused,
 		ErrNotFound, ErrInvalidTransition, ErrNotDelivered, ErrAlreadyReviewed,
+		ErrPhotoMissing, ErrPhotoInvalid, ErrTooManyPhotos,
 	} {
 		if errors.Is(err, known) {
 			return true
@@ -601,9 +607,13 @@ func (s *Service) summarise(ctx context.Context, orders []dbgen.Order) ([]Summar
 	for _, p := range parties {
 		out[position[p.OrderID]].Parties = p
 	}
-	reviews, err := s.q.ListReviewsForOrders(ctx, ids)
+	rows, err := s.q.ListReviewsForOrders(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("orders: list reviews: %w", err)
+	}
+	reviews, err := s.withPhotos(ctx, rows)
+	if err != nil {
+		return nil, err
 	}
 	for i := range reviews {
 		out[position[reviews[i].OrderID]].Review = &reviews[i]

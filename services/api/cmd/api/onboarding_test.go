@@ -29,6 +29,7 @@ import (
 	"maach/services/api/internal/platform/dbtest"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/platform/redis"
+	"maach/services/api/internal/platform/storage"
 	"maach/services/api/internal/saved"
 	"maach/services/api/internal/storefront"
 	"maach/services/api/internal/vendors"
@@ -65,6 +66,8 @@ type app struct {
 	hub    *orders.Hub
 	orders *orders.Service
 	push   *pushRig
+	// media is the bucket review photographs are kept in.
+	media *storage.Bucket
 }
 
 // newApp builds the API as the server does, against this test's own database.
@@ -96,9 +99,12 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
 	catalogSvc := catalog.NewService(pool)
 	// Tests have one database, so browsing reads from the same pool.
-	storefrontSvc := storefront.NewService(pool, catalogSvc, redis.NewCache(rdb, cacheNamespace, log), log)
+	// A bucket of its own for review photographs, as in production.
+	media := dbtest.NewBucket(t)
+	photos := orders.NewPhotos(media, limiter, log)
+	storefrontSvc := storefront.NewService(pool, catalogSvc, redis.NewCache(rdb, cacheNamespace, log), photos, log)
 
-	a := &app{t: t, pool: pool, rdb: rdb, cacheNamespace: cacheNamespace, inbox: inbox, logs: logs, now: time.Now()}
+	a := &app{t: t, pool: pool, rdb: rdb, cacheNamespace: cacheNamespace, inbox: inbox, logs: logs, now: time.Now(), media: media}
 	clock := func() time.Time { return a.now }
 
 	// The order hub runs for the life of the test, as it does for the life of
@@ -114,7 +120,7 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 		t.Fatal("the order hub did not subscribe")
 	}
 	a.push = newPushRig(t, pool, rdb, log)
-	a.orders = newOrders(pool, a.hub, storefrontSvc, a.push.notified, log, clock)
+	a.orders = newOrders(pool, a.hub, storefrontSvc, a.push.notified, photos, log, clock)
 	deps := routerDeps{
 		log:          log,
 		webOrigin:    testOrigin,

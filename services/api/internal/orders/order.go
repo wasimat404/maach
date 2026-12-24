@@ -48,7 +48,7 @@ type Summary struct {
 	Items   []dbgen.ListOrderItemsRow
 	Parties dbgen.ListPartiesForOrdersRow
 	// Review is nil until the customer has reviewed the order.
-	Review *dbgen.Review
+	Review *Reviewed
 }
 
 // Detail is a Summary with the order's history.
@@ -158,7 +158,7 @@ func NewResponse(s Summary) Response {
 		}
 	}
 	if s.Review != nil {
-		res.Review = &ReviewResponse{Rating: s.Review.Rating, Text: s.Review.Text, CreatedAt: s.Review.CreatedAt}
+		res.Review = newReviewResponse(*s.Review)
 	}
 	return res
 }

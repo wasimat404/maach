@@ -2,7 +2,7 @@ import type { shop as source } from "../en/shop.ts";
 
 export const shop: typeof source = {
   title: "মাছের দোকান",
-  // Worded so that "১০০ মিটারের মধ্যে" fits as well as "1.8 কিমি" does.
+  // Worded so that "100 মিটারের মধ্যে" fits as well as "1.8 কিমি" does.
   away: (distance) => `দূরত্ব ${distance}`,
   back: "সব দোকান",
   loading: "দোকান লোড হচ্ছে…",
