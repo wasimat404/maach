@@ -20,6 +20,7 @@ import { saved } from "./saved.ts";
 import { shop } from "./shop.ts";
 import { shopStatus } from "./shopStatus.ts";
 import { signIn } from "./signIn.ts";
+import { store } from "./store.ts";
 import { units } from "./units.ts";
 
 export const hi: Messages = {
@@ -44,5 +45,6 @@ export const hi: Messages = {
   shop,
   shopStatus,
   signIn,
+  store,
   units,
 };
