@@ -349,6 +349,32 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
 
   /v1/vendor/documents:
+    get:
+      tags: [vendor]
+      operationId: listMyDocuments
+      summary: The documents the caller's store has on file
+      description: |
+        Which kinds have been uploaded and where each stands in review. There
+        is no link to any of them: the owner has the files. A store has one
+        document of a kind at most, so this is always a single page and
+        `next_cursor` is null.
+      responses:
+        "200":
+          description: The store's documents, by kind.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 5
+                    items: { $ref: "#/components/schemas/Document" }
+                  next_cursor: { type: "null" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/StoreNotRegistered" }
     post:
       tags: [vendor]
       operationId: attachDocument

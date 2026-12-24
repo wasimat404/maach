@@ -30,6 +30,8 @@ export SMTP_ADDR ?= localhost:1025
 export NEXT_PUBLIC_API_URL ?= http://localhost:8080
 # Where the web app uploads and shows review photographs: LocalStack's address.
 export NEXT_PUBLIC_MEDIA_ORIGIN ?= http://localhost:4566
+# Where the web app uploads a shop's documents: LocalStack again, another bucket.
+export NEXT_PUBLIC_DOCUMENTS_ORIGIN ?= http://localhost:4566
 # KYC documents and review photographs go to LocalStack, each to a bucket of
 # its own. It only accepts presigned URLs signed with the credentials "test",
 # so these override whatever AWS identity the shell carries.
@@ -120,9 +122,13 @@ migrate-status: ## Show applied and pending migrations
 .PHONY: test
 test: test-api ## Run every test suite
 
+# The API's own package gives every test a database of its own and runs for
+# several minutes under the race detector. Go stops a package at ten minutes
+# unless told otherwise, which a slow or busy machine can reach; twenty is the
+# limit here and in CI, so that a timeout means something is stuck.
 .PHONY: test-api
 test-api: ## Go tests against the real Postgres and Redis (run `make up` first)
-	cd $(API_DIR) && go test -race -count=1 ./...
+	cd $(API_DIR) && go test -race -count=1 -timeout 20m ./...
 
 .PHONY: test-api-short
 test-api-short: ## Go unit tests only, no services needed

@@ -17,3 +17,19 @@ export function mediaOrigin(): string {
   }
   return new URL(url).origin;
 }
+
+// Where a shop's documents are uploaded to when it registers: the origin of
+// the bucket that holds them, which is not the media bucket (see the API's
+// S3_KYC_BUCKET). The browser only ever sends files there; nothing in it is
+// shown on a page, so the policy lets requests go to it and no images come
+// from it. Required for a production build for the reason above.
+export function documentsOrigin(): string {
+  const url = process.env.NEXT_PUBLIC_DOCUMENTS_ORIGIN;
+  if (!url) {
+    if (process.env.NODE_ENV !== "production") {
+      return "http://localhost:4566";
+    }
+    throw new Error("NEXT_PUBLIC_DOCUMENTS_ORIGIN must be set when building for production");
+  }
+  return new URL(url).origin;
+}

@@ -422,3 +422,83 @@ func TestPresignIsRateLimitedPerStore(t *testing.T) {
 	// One store's limit does not affect another's.
 	a.presign(otherToken, "gst", "application/pdf", 100)
 }
+
+// myDocuments lists the caller's own store's documents.
+func (a *app) myDocuments(token string) ([]document, result) {
+	a.t.Helper()
+	res := a.call(http.MethodGet, "/v1/vendor/documents", token, nil)
+	var page struct {
+		Items      []document `json:"items"`
+		NextCursor *string    `json:"next_cursor"`
+	}
+	if res.status == http.StatusOK {
+		res.into(a.t, &page)
+		if page.NextCursor != nil {
+			a.t.Fatalf("a list of at most five has a next page: %s", res.raw)
+		}
+	}
+	return page.Items, res
+}
+
+// A store's owner can see which documents are on file and where each stands,
+// and nothing that would let anyone fetch one.
+func TestAStoreSeesItsOwnDocuments(t *testing.T) {
+	a := newApp(t)
+	owner := a.signIn(dbtest.RandomPhone(t), "vendor")
+	store := a.registerStore(owner, "Lake Market Fish")
+
+	docs, res := a.myDocuments(owner)
+	if res.status != http.StatusOK || len(docs) != 0 || !strings.Contains(string(res.raw), `"items":[]`) {
+		t.Fatalf("before any upload: %d %s", res.status, res.raw)
+	}
+
+	licence := a.upload(owner, "trade_license", "application/pdf", []byte("%PDF-1.7 trade licence"))
+	a.upload(owner, "fssai", "image/png", []byte("\x89PNG food licence"))
+	docs, res = a.myDocuments(owner)
+	if res.status != http.StatusOK || len(docs) != 2 {
+		t.Fatalf("after two uploads: %d %s", res.status, res.raw)
+	}
+	// By kind, alphabetically, as the admin's list is.
+	if docs[0].Kind != "fssai" || docs[1].Kind != "trade_license" || docs[1].ID != licence.ID || docs[1].Status != "pending" {
+		t.Fatalf("documents = %+v", docs)
+	}
+	for _, private := range []string{"vendors/", "uploads/", "s3_key", "url", "X-Amz"} {
+		if strings.Contains(string(res.raw), private) {
+			t.Errorf("the list mentions %q: %s", private, res.raw)
+		}
+	}
+	if got := res.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+
+	t.Run("another store's owner sees their own, which is nothing", func(t *testing.T) {
+		other := a.signIn(dbtest.RandomPhone(t), "vendor")
+		a.registerStore(other, "Gariahat Fish Centre")
+		docs, res := a.myDocuments(other)
+		if res.status != http.StatusOK || len(docs) != 0 {
+			t.Fatalf("the other store: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("an account without a store, a customer and nobody at all are refused", func(t *testing.T) {
+		_, res := a.myDocuments(a.signIn(dbtest.RandomPhone(t), "vendor"))
+		wantCode(t, res, http.StatusNotFound, "vendor_not_registered")
+		_, res = a.myDocuments(a.customer())
+		if res.status != http.StatusForbidden {
+			t.Errorf("a customer: %d %s", res.status, res.raw)
+		}
+		if _, res := a.myDocuments(""); res.status != http.StatusUnauthorized {
+			t.Errorf("signed out: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("it can still be read once the store is approved and its documents are locked", func(t *testing.T) {
+		if res := a.call(http.MethodPost, "/v1/admin/vendors/"+store.ID.String()+"/approve", a.adminToken(), nil); res.status != http.StatusOK {
+			t.Fatalf("approve: %d %s", res.status, res.raw)
+		}
+		docs, res := a.myDocuments(owner)
+		if res.status != http.StatusOK || len(docs) != 2 {
+			t.Fatalf("after approval: %d %s", res.status, res.raw)
+		}
+	})
+}

@@ -15,9 +15,13 @@
  *
  * apiOrigin is the API. mediaOrigin is the bucket that holds the photographs
  * of reviews: a page may show images from it, and send it the upload of one.
- * Those are the only two places outside this site a page may reach.
+ * documentsOrigin is the bucket a shop's documents are uploaded to when it
+ * registers: a page may send files there and may show nothing from it. Those
+ * are the only three places outside this site a page may reach.
  */
-export function contentPolicy(nonce: string, apiOrigin: string, mediaOrigin: string, development: boolean): string {
+export function contentPolicy(nonce: string, apiOrigin: string, mediaOrigin: string, documentsOrigin: string, development: boolean): string {
+  // The two buckets are one origin on a developer's machine; it is named once.
+  const uploads = [...new Set([mediaOrigin, documentsOrigin])].join(" ");
   // React's development build evaluates code to rebuild stack traces.
   const evaluate = development ? " 'unsafe-eval'" : "";
   return [
@@ -26,7 +30,7 @@ export function contentPolicy(nonce: string, apiOrigin: string, mediaOrigin: str
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: ${mediaOrigin}`,
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin} ${mediaOrigin}`,
+    `connect-src 'self' ${apiOrigin} ${uploads}`,
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",

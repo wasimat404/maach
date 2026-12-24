@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Store } from "lucide-react";
 
@@ -108,6 +109,8 @@ function StoreGate({ children }: Readonly<{ children: React.ReactNode }>) {
   let body: string;
   let more: string | null = null;
   let retry = false;
+  // What leads on to the registration screen, for those it can do something for.
+  let onward: string | null = null;
   if (!isShopkeeper) {
     ({ title, body } = t.notAShop);
   } else if (loaded.status === "failed") {
@@ -117,11 +120,17 @@ function StoreGate({ children }: Readonly<{ children: React.ReactNode }>) {
   } else if (loaded.status === "ready" && loaded.shop.status !== "approved") {
     const standing = loaded.shop.status;
     ({ title, body } = t[standing]);
-    if (standing === "rejected" && loaded.shop.rejected_reason) {
-      more = t.rejected.reason(loaded.shop.rejected_reason);
+    if (standing === "rejected") {
+      onward = t.correct;
+      if (loaded.shop.rejected_reason) {
+        more = t.rejected.reason(loaded.shop.rejected_reason);
+      }
+    } else if (standing !== "suspended") {
+      onward = t.documents;
     }
   } else {
     ({ title, body } = t.notRegistered);
+    onward = t.register;
   }
 
   return (
@@ -141,6 +150,11 @@ function StoreGate({ children }: Readonly<{ children: React.ReactNode }>) {
         ) : null}
         <div className="mt-5 flex flex-wrap gap-3">
           {retry ? <Button onClick={() => void load()}>{words.chrome.tryAgain}</Button> : null}
+          {onward ? (
+            <Button asChild>
+              <Link href="/vendor/register">{onward}</Link>
+            </Button>
+          ) : null}
           <Button variant="secondary" disabled={leaving} onClick={() => void leave()}>
             {t.signOut}
           </Button>
