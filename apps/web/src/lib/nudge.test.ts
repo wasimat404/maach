@@ -29,8 +29,8 @@ function rohu(change: Partial<Item> = {}): Item {
     grade: null,
     tags: [],
     cuts: [
-      { code: "whole", names: { en: "Whole" }, surcharge_per_kg_paise: 0 },
-      { code: "bengali_cut", names: { en: "Bengali cut" }, surcharge_per_kg_paise: 2000 },
+      { code: "whole", names: { en: "Whole" }, surcharge_per_kg_paise: 0, after_cut_percent: null, pieces_per_kg: null },
+      { code: "bengali_cut", names: { en: "Bengali cut" }, surcharge_per_kg_paise: 2000, after_cut_percent: null, pieces_per_kg: null },
     ],
     ...change,
   };

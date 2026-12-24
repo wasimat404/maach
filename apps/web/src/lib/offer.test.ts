@@ -35,8 +35,8 @@ function ilish(change: Partial<Item> = {}): Item {
     grade: null,
     tags: [],
     cuts: [
-      { code: "whole", names: { en: "Whole" }, surcharge_per_kg_paise: 0 },
-      { code: "bengali_cut", names: { en: "Bengali cut" }, surcharge_per_kg_paise: 5000 },
+      { code: "whole", names: { en: "Whole" }, surcharge_per_kg_paise: 0, after_cut_percent: null, pieces_per_kg: null },
+      { code: "bengali_cut", names: { en: "Bengali cut" }, surcharge_per_kg_paise: 5000, after_cut_percent: null, pieces_per_kg: null },
     ],
     ...change,
   };
@@ -82,7 +82,7 @@ test("the percentage is rounded down, and under one percent is not a label", () 
 test("cutting is charged in full during a deal", () => {
   const item = ilish({
     deal: { price_per_kg_paise: 153000, ends_at: TONIGHT },
-    cuts: [{ code: "bengali_cut", names: { en: "Bengali cut" }, surcharge_per_kg_paise: 5000 }],
+    cuts: [{ code: "bengali_cut", names: { en: "Bengali cut" }, surcharge_per_kg_paise: 5000, after_cut_percent: null, pieces_per_kg: null }],
   });
   // 500 g: 76500 for the fish at the deal's price, 2500 for the cut.
   assert.deepEqual(starterPack(item, NOON), { cut: item.cuts[0], grams: 500, pricePaise: 79000, usualPaise: 92500 });

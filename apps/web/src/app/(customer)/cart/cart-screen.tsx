@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ShoppingBag } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { AfterCut } from "@/components/after-cut";
 import { InfoBanner } from "@/components/info-banner";
 import { Stepper } from "@/components/stepper";
 import { TopBar } from "@/components/top-bar";
@@ -293,6 +294,14 @@ function CartScreen() {
                     <div className="min-w-0">
                       <h2 className="font-heading text-text">{fish}</h2>
                       <p className="text-sm text-text-secondary">{named(line.cutNames).name}</p>
+                      {priced ? (
+                        <AfterCut
+                          grams={priced.quantity_grams}
+                          afterCutPercent={priced.after_cut_percent}
+                          piecesPerKg={priced.pieces_per_kg}
+                          className="mt-1"
+                        />
+                      ) : null}
                     </div>
                     {priced ? (
                       <p key={priced.line_total_paise} className="tabular shrink-0 animate-fade font-heading text-text">

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bike, Check, ChefHat, Clock, Package, Phone, ThumbsUp, X, type LucideIcon } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
+import { AfterCut } from "@/components/after-cut";
 import { InfoBanner } from "@/components/info-banner";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { OrderAgain } from "@/components/order-again";
@@ -333,12 +334,21 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
         <h3 className="font-heading text-text">{t.ordered}</h3>
         <ul className="tabular mt-3 grid gap-2 text-sm">
           {order.items.map((item) => (
-            <li key={`${item.vendor_item_id}:${item.cut_code}`} className="flex justify-between gap-3">
-              <span className="text-text">
-                {named(item.names).name}, {f.weight(item.quantity_grams)}
-                <span className="text-text-secondary"> · {named(item.cut_names).name}</span>
-              </span>
-              <span className="shrink-0 text-text">{rupees(item.line_total_paise)}</span>
+            <li key={`${item.vendor_item_id}:${item.cut_code}`}>
+              <div className="flex justify-between gap-3">
+                <span className="text-text">
+                  {named(item.names).name}, {f.weight(item.quantity_grams)}
+                  <span className="text-text-secondary"> · {named(item.cut_names).name}</span>
+                </span>
+                <span className="shrink-0 text-text">{rupees(item.line_total_paise)}</span>
+              </div>
+              {/* As the customer was told when they ordered. */}
+              <AfterCut
+                grams={item.quantity_grams}
+                afterCutPercent={item.after_cut_percent}
+                piecesPerKg={item.pieces_per_kg}
+                className="mt-0.5"
+              />
             </li>
           ))}
         </ul>

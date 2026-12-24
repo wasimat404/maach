@@ -8,5 +8,10 @@ export const catalogue: typeof source = {
     sea: { label: "समुद्री मछली", line: "पॉम्फ्रेट, सुरमई, बांगड़ा" },
   },
   kinds: { prawn: "झींगा", crab: "केकड़ा", dried: "सूखी मछली" },
+  cut: {
+    weighedWhole: "काटने से पहले तौलकर दाम लगाया जाता है।",
+    leaves: (low, high) => (low === high ? `काटने के बाद लगभग ${low}` : `काटने के बाद लगभग ${low} से ${high}`),
+    makes: (low, high) => (low === high ? `लगभग ${low} टुकड़े` : `लगभग ${low} से ${high} टुकड़े`),
+  },
   pictures: { ilish: "बर्फ़ पर रखी हिल्सा" },
 };
