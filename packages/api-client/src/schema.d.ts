@@ -204,7 +204,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The documents the caller's store has on file
+         * @description Which kinds have been uploaded and where each stands in review. There
+         *     is no link to any of them: the owner has the files. A store has one
+         *     document of a kind at most, so this is always a single page and
+         *     `next_cursor` is null.
+         */
+        get: operations["listMyDocuments"];
         put?: never;
         /**
          * Record an uploaded KYC document
@@ -3131,6 +3138,32 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listMyDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The store's documents, by kind. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Document"][];
+                        next_cursor: null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StoreNotRegistered"];
         };
     };
     attachDocument: {

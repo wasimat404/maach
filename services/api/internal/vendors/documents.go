@@ -230,6 +230,18 @@ func (d *Documents) filedAs(ctx context.Context, vendorID uuid.UUID, kind, kept 
 	return dbgen.VendorDocument{}, false, nil
 }
 
+// List returns the store's documents as its owner may see them: which kinds
+// are on file and where each stands, without a link to any of them. An owner
+// has the files; what they need is to know which have arrived and whether
+// one was turned down.
+func (d *Documents) List(ctx context.Context, vendorID uuid.UUID) ([]dbgen.VendorDocument, error) {
+	rows, err := d.queries.ListVendorDocuments(ctx, vendorID)
+	if err != nil {
+		return nil, fmt.Errorf("vendors: list documents: %w", err)
+	}
+	return rows, nil
+}
+
 // ForAdmin returns the store's documents, each with a link that works for
 // DownloadURLTTL.
 func (d *Documents) ForAdmin(ctx context.Context, vendorID uuid.UUID) ([]AdminDocument, error) {
@@ -265,6 +277,26 @@ func NewDocumentResponse(d dbgen.VendorDocument) DocumentResponse {
 		ID: d.ID, Kind: d.Kind, ContentType: d.ContentType,
 		SizeBytes: d.SizeBytes, Status: d.Status, UploadedAt: d.CreatedAt,
 	}
+}
+
+// ListDocuments handles GET /v1/vendor/documents: the documents the caller's
+// store has on file. It runs behind RequireStore. A store has at most one
+// document of each kind, so the list is one page of five at most and says so
+// in the shape every list has.
+func (h *Handler) ListDocuments(w http.ResponseWriter, r *http.Request) {
+	store, _ := StoreFrom(r.Context())
+	rows, err := h.docs.List(r.Context(), store.ID)
+	if err != nil {
+		httpx.WriteInternal(w, r, h.log, "list documents", err)
+		return
+	}
+	page := httpx.Page[DocumentResponse]{Items: make([]DocumentResponse, len(rows))}
+	for i, row := range rows {
+		page.Items[i] = NewDocumentResponse(row)
+	}
+	// What is on file changes when the owner uploads; nothing should hold an old answer.
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 func writeDocumentsLocked(w http.ResponseWriter, r *http.Request) {
