@@ -22,6 +22,7 @@ import { saved } from "./saved.ts";
 import { shop } from "./shop.ts";
 import { shopStatus } from "./shopStatus.ts";
 import { signIn } from "./signIn.ts";
+import { store } from "./store.ts";
 import { units } from "./units.ts";
 
 export const en = {
@@ -46,5 +47,6 @@ export const en = {
   shop,
   shopStatus,
   signIn,
+  store,
   units,
 };
