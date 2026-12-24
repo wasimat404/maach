@@ -10,6 +10,7 @@ import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card, CardLink } from "@/components/ui/card";
 import { api, describeError } from "@/lib/api";
+import { useAgainWhenOnline } from "@/lib/connection";
 import type { Language } from "@/lib/i18n/languages";
 import { useFormat, useLanguage, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
@@ -101,6 +102,7 @@ function NotificationList() {
       void load(null, []);
     }
   }, [signedIn, load]);
+  useAgainWhenOnline(signedIn && listing.status === "failed", () => void load(null, []));
 
   return (
     <main className="pb-10">

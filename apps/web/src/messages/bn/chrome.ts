@@ -12,6 +12,10 @@ export const chrome: typeof source = {
     },
   },
   loading: "লোড হচ্ছে…",
+  connection: {
+    offline: "ইন্টারনেট সংযোগ নেই। যা দেখছেন তা পুরোনো হতে পারে।",
+    back: "সংযোগ ফিরে এসেছে",
+  },
   tryAgain: "আবার চেষ্টা করুন",
   signIn: "সাইন ইন",
   account: "অ্যাকাউন্ট",

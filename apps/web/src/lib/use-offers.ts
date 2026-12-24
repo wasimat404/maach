@@ -4,6 +4,7 @@ import * as React from "react";
 import type { paths, Schemas } from "@maach/api-client";
 
 import { api, describeError } from "@/lib/api";
+import { useAgainWhenOnline } from "@/lib/connection";
 import { useT } from "@/lib/i18n/provider";
 import type { Place } from "@/lib/place";
 import { keyFor, recall, remember } from "@/lib/remembered";
@@ -130,6 +131,7 @@ function useOffers(place: Place, filter: OfferFilter) {
   React.useEffect(() => {
     void load(null, []);
   }, [load]);
+  useAgainWhenOnline(state.status === "failed", () => void load(null, []));
 
   return {
     state,

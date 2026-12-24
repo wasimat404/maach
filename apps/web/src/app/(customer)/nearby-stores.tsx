@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardLink } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, describeError } from "@/lib/api";
+import { useAgainWhenOnline } from "@/lib/connection";
 import { initials } from "@/lib/format";
 import { useFormat, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
@@ -77,6 +78,7 @@ function NearbyStores({ place }: { place: Place }) {
   React.useEffect(() => {
     void load(null, []);
   }, [load]);
+  useAgainWhenOnline(listing.status === "failed", () => void load(null, []));
 
   if (listing.status === "loading") {
     return (
