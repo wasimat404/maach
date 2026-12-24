@@ -40,6 +40,7 @@ export const errors = {
     already_listed: "This fish is already on your list. Change that listing instead.",
     sku_taken: "Another of your listings already has that code.",
     store_not_approved: "Your shop is not approved to do that yet.",
+    already_registered: "Your shop is already with MAACH.",
     no_open_day: "A shop that takes orders needs at least one day it is open. Open a day first.",
   },
 };
