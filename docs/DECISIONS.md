@@ -829,3 +829,11 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - **What the cart is short of.** The cart screen says, from the API's quote, how much more would meet the shop's minimum, and once that is met, how much more would save the delivery fee (`free_delivery_above_paise` is now in the quote, and null where there is no fee to save). The bar that follows the customer round the app says the same, reckoned from the shop's page as the tab last saw it with the API's own arithmetic; where that page has not been seen there is nothing to reckon from and the bar says nothing. It never invents a figure.
 - A minimum comes before free delivery: until it is met there is no order to deliver.
 - None of the quick-commerce companies describes a free-delivery progress bar in its own words; teardowns criticise Blinkit for not showing its threshold while adding. This is built because not being told is the worse experience, not because someone else does it.
+
+## The typefaces are in the repository (2026-12-24)
+
+- DM Sans, Noto Sans Bengali and Noto Sans Devanagari were fetched from Google's servers each time the app was built. A build in CI failed when one of those fetches came back malformed; nothing in the change being built was wrong. A build should not depend on another company's server answering, least of all a deploy made in a hurry.
+- The four files the app uses are now in `apps/web/src/fonts`, with their licences (all SIL Open Font License 1.1) and a note of where each came from. They are the published files, unchanged.
+- Each is declared with the range of characters it covers, so a browser fetches a file only when a page has a character from it: an English page fetches DM Sans alone, a Bengali page one more, a Hindi page one more.
+- Bengali and Hindi share the sentence-ending danda, and both fonts have it. The font list is ordered per language so that a Hindi page draws it from the Devanagari font it already has.
+- No font package was added as a dependency; four files that change once in years are not worth a place in the lockfile.
