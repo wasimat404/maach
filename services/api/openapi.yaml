@@ -3001,6 +3001,7 @@ components:
         - free_delivery_above_paise
         - rating_avg
         - rating_count
+        - usual_delivery_minutes
         - open_now
         - next_open_at
         - distance_m
@@ -3018,6 +3019,15 @@ components:
           description: Orders of at least this much are delivered free; null if never.
         rating_avg: { type: [number, "null"], minimum: 1, maximum: 5 }
         rating_count: { type: integer }
+        usual_delivery_minutes:
+          type: [integer, "null"]
+          minimum: 5
+          description: |
+            How long the store usually takes from an order being placed to its
+            arriving: the median of its most recent deliveries (up to twenty,
+            in the last thirty days), to the nearest five minutes. Measured,
+            not promised by anyone. Null when the store has delivered fewer
+            than five orders lately.
         open_now:
           type: boolean
           description: Whether the store would take an order placed now.
@@ -3239,12 +3249,21 @@ components:
 
     OrderStore:
       type: object
-      required: [id, name, slug, phone]
+      required: [id, name, slug, phone, usual_delivery_minutes]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         slug: { type: string }
         phone: { $ref: "#/components/schemas/Phone" }
+        usual_delivery_minutes:
+          type: [integer, "null"]
+          minimum: 5
+          description: |
+            How long the store usually takes from an order being placed to its
+            arriving: the median of its most recent deliveries (up to twenty,
+            in the last thirty days), to the nearest five minutes. Measured,
+            not promised by anyone. Null when the store has delivered fewer
+            than five orders lately.
 
     OrderItem:
       type: object

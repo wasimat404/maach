@@ -443,7 +443,7 @@ func (q *Queries) GetReviewByOrder(ctx context.Context, orderID uuid.UUID) (Revi
 }
 
 const getStoreForCheckout = `-- name: GetStoreForCheckout :one
-SELECT v.id, v.owner_user_id, v.name, v.slug, v.description, v.phone, v.email, v.line1, v.line2, v.city, v.pincode, v.location, v.delivery_radius_m, v.accepting_orders, v.vacation_mode, v.status, v.cod_enabled, v.min_order_paise, v.delivery_fee_paise, v.free_delivery_above_paise, v.commission_bps, v.rating_avg, v.rating_count, v.logo_key, v.approved_at, v.rejected_reason, v.created_at, v.updated_at,
+SELECT v.id, v.owner_user_id, v.name, v.slug, v.description, v.phone, v.email, v.line1, v.line2, v.city, v.pincode, v.location, v.delivery_radius_m, v.accepting_orders, v.vacation_mode, v.status, v.cod_enabled, v.min_order_paise, v.delivery_fee_paise, v.free_delivery_above_paise, v.commission_bps, v.rating_avg, v.rating_count, v.logo_key, v.approved_at, v.rejected_reason, v.created_at, v.updated_at, v.typical_delivery_minutes, v.typical_delivery_as_of,
        ST_DWithin(v.location, $1::geography, v.delivery_radius_m, false)::boolean AS delivers
   FROM vendors v
  WHERE v.id = $2
@@ -494,6 +494,8 @@ func (q *Queries) GetStoreForCheckout(ctx context.Context, arg GetStoreForChecko
 		&i.Vendor.RejectedReason,
 		&i.Vendor.CreatedAt,
 		&i.Vendor.UpdatedAt,
+		&i.Vendor.TypicalDeliveryMinutes,
+		&i.Vendor.TypicalDeliveryAsOf,
 		&i.Delivers,
 	)
 	return i, err
@@ -1095,7 +1097,7 @@ func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVend
 
 const listPartiesForOrders = `-- name: ListPartiesForOrders :many
 SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone AS vendor_phone,
-       u.phone AS customer_phone
+       u.phone AS customer_phone, v.typical_delivery_minutes, v.typical_delivery_as_of
   FROM orders o
   JOIN vendors v ON v.id = o.vendor_id
   JOIN users u ON u.id = o.customer_id
@@ -1103,15 +1105,19 @@ SELECT o.id AS order_id, v.name AS vendor_name, v.slug AS vendor_slug, v.phone A
 `
 
 type ListPartiesForOrdersRow struct {
-	OrderID       uuid.UUID
-	VendorName    string
-	VendorSlug    string
-	VendorPhone   string
-	CustomerPhone *string
+	OrderID                uuid.UUID
+	VendorName             string
+	VendorSlug             string
+	VendorPhone            string
+	CustomerPhone          *string
+	TypicalDeliveryMinutes *int16
+	TypicalDeliveryAsOf    *time.Time
 }
 
 // Who each order is between: the store's public name and number, and the
 // number the store rings when it is at the customer's door.
+// The store's usual delivery time comes with it, and when it was worked out,
+// for vendors.UsualDeliveryMinutes to decide whether it is still worth saying.
 func (q *Queries) ListPartiesForOrders(ctx context.Context, orderIds []uuid.UUID) ([]ListPartiesForOrdersRow, error) {
 	rows, err := q.db.Query(ctx, listPartiesForOrders, orderIds)
 	if err != nil {
@@ -1127,6 +1133,8 @@ func (q *Queries) ListPartiesForOrders(ctx context.Context, orderIds []uuid.UUID
 			&i.VendorSlug,
 			&i.VendorPhone,
 			&i.CustomerPhone,
+			&i.TypicalDeliveryMinutes,
+			&i.TypicalDeliveryAsOf,
 		); err != nil {
 			return nil, err
 		}
@@ -1445,16 +1453,63 @@ func (q *Queries) LockReview(ctx context.Context, id uuid.UUID) (Review, error) 
 	return i, err
 }
 
-const lockVendorForRating = `-- name: LockVendorForRating :exec
+const lockVendorFigures = `-- name: LockVendorFigures :exec
 SELECT 1 FROM vendors WHERE id = $1 FOR NO KEY UPDATE
 `
 
-// Reviews of one store are written one at a time, so that each recomputes the
-// store's rating from every review before it. NO KEY UPDATE is the lock an
-// ordinary UPDATE of the row takes; unlike FOR UPDATE it does not hold up
-// orders being placed at the store, which only need the row to keep existing.
-func (q *Queries) LockVendorForRating(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockVendorForRating, id)
+// A store carries two figures worked out from everything that came before:
+// its rating, from its reviews, and its usual delivery time, from its recent
+// deliveries. Whatever is about to work one out again takes this lock first,
+// so that two of them at once go one after the other and the second counts
+// what the first one wrote. NO KEY UPDATE is the lock an ordinary UPDATE of
+// the row takes; unlike FOR UPDATE it does not hold up orders being placed at
+// the store, which only need the row to keep existing.
+func (q *Queries) LockVendorFigures(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockVendorFigures, id)
+	return err
+}
+
+const refreshVendorDeliveryTime = `-- name: RefreshVendorDeliveryTime :exec
+UPDATE vendors v
+   SET typical_delivery_minutes = t.minutes,
+       typical_delivery_as_of   = CASE WHEN t.minutes IS NOT NULL THEN $1::timestamptz END
+  FROM (SELECT (CASE WHEN count(*) >= $3::integer
+                     THEN least(1440, greatest(5, round(percentile_cont(0.5) WITHIN GROUP
+                              (ORDER BY extract(epoch FROM r.delivered_at - r.placed_at)) / 300) * 5))
+                END)::smallint AS minutes
+          FROM (SELECT o.placed_at, o.delivered_at
+                  FROM orders o
+                 WHERE o.vendor_id = $2
+                   AND o.delivered_at >= $4::timestamptz
+                   AND o.status = 'delivered'
+                   AND o.placed_at IS NOT NULL
+                 ORDER BY o.delivered_at DESC
+                 LIMIT $5) r) t
+ WHERE v.id = $2
+`
+
+type RefreshVendorDeliveryTimeParams struct {
+	AsOf     time.Time
+	VendorID uuid.UUID
+	Enough   int32
+	Since    time.Time
+	Recent   int32
+}
+
+// Works out the store's usual delivery time again: the median, over its most
+// recent deliveries since a given moment, of the time from the order being
+// placed to its being delivered, to the nearest five minutes and never under
+// five. With fewer than enough deliveries there is no figure.
+//
+// The deliveries are found through orders_vendor_delivered_idx.
+func (q *Queries) RefreshVendorDeliveryTime(ctx context.Context, arg RefreshVendorDeliveryTimeParams) error {
+	_, err := q.db.Exec(ctx, refreshVendorDeliveryTime,
+		arg.AsOf,
+		arg.VendorID,
+		arg.Enough,
+		arg.Since,
+		arg.Recent,
+	)
 	return err
 }
 

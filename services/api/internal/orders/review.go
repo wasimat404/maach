@@ -142,7 +142,7 @@ func (s *Service) Review(ctx context.Context, customerID, orderID uuid.UUID, in 
 			return ErrNotDelivered
 		}
 
-		if err := q.LockVendorForRating(ctx, order.VendorID); err != nil {
+		if err := q.LockVendorFigures(ctx, order.VendorID); err != nil {
 			return err
 		}
 		if _, err := q.CreateReview(ctx, dbgen.CreateReviewParams{
@@ -227,7 +227,7 @@ func (s *Service) SetReviewHidden(ctx context.Context, reviewID uuid.UUID, hidde
 		}
 		// The store's row is locked for the reason it is when a review is
 		// written: its rating is about to be recomputed from all of them.
-		if err := q.LockVendorForRating(ctx, found.VendorID); err != nil {
+		if err := q.LockVendorFigures(ctx, found.VendorID); err != nil {
 			return err
 		}
 		if err := q.SetReviewHidden(ctx, dbgen.SetReviewHiddenParams{ID: reviewID, Hidden: hidden, At: s.now()}); err != nil {

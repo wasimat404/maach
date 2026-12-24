@@ -1809,6 +1809,14 @@ export interface components {
             free_delivery_above_paise: number | null;
             rating_avg: number | null;
             rating_count: number;
+            /**
+             * @description How long the store usually takes from an order being placed to its
+             *     arriving: the median of its most recent deliveries (up to twenty,
+             *     in the last thirty days), to the nearest five minutes. Measured,
+             *     not promised by anyone. Null when the store has delivered fewer
+             *     than five orders lately.
+             */
+            usual_delivery_minutes: number | null;
             /** @description Whether the store would take an order placed now. */
             open_now: boolean;
             /**
@@ -1952,6 +1960,14 @@ export interface components {
             name: string;
             slug: string;
             phone: components["schemas"]["Phone"];
+            /**
+             * @description How long the store usually takes from an order being placed to its
+             *     arriving: the median of its most recent deliveries (up to twenty,
+             *     in the last thirty days), to the nearest five minutes. Measured,
+             *     not promised by anyone. Null when the store has delivered fewer
+             *     than five orders lately.
+             */
+            usual_delivery_minutes: number | null;
         };
         /** @description One line, at the names and prices of the moment it was priced. */
         OrderItem: {

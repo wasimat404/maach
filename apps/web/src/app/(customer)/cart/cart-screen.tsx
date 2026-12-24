@@ -8,6 +8,7 @@ import type { Schemas } from "@maach/api-client";
 
 import { AfterCut } from "@/components/after-cut";
 import { InfoBanner } from "@/components/info-banner";
+import { UsualDelivery } from "@/components/shop-status";
 import { Stepper } from "@/components/stepper";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
@@ -372,6 +373,8 @@ function CartScreen() {
                   </option>
                 ))}
               </Select>
+              {/* How long it usually takes to get there, where the shop has delivered enough to say. */}
+              {quote ? <UsualDelivery shop={quote.store} full className="mt-3" /> : null}
             </section>
 
             <div aria-live="polite">

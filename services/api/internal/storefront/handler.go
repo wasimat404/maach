@@ -51,7 +51,11 @@ type ShopResponse struct {
 	FreeDeliveryAbovePaise *int32    `json:"free_delivery_above_paise"`
 	RatingAvg              *float64  `json:"rating_avg"`
 	RatingCount            int32     `json:"rating_count"`
-	OpenNow                bool      `json:"open_now"`
+	// UsualDeliveryMinutes is how long the store usually takes from an order
+	// being placed to its arriving, measured from its recent deliveries. Null
+	// when there are too few to say.
+	UsualDeliveryMinutes *int16 `json:"usual_delivery_minutes"`
+	OpenNow              bool   `json:"open_now"`
 	// NextOpenAt is when a closed store opens again. It is null for an open
 	// store, and for a closed one that has not said when it will be back.
 	NextOpenAt *time.Time `json:"next_open_at"`
@@ -65,7 +69,8 @@ func newShopResponse(s Shop, now time.Time, distanceM *float64) ShopResponse {
 		ID: s.ID, Slug: s.Slug, Name: s.Name, Description: s.Description, City: s.City,
 		CodEnabled: s.CodEnabled, MinOrderPaise: s.MinOrderPaise, DeliveryFeePaise: s.DeliveryFeePaise,
 		FreeDeliveryAbovePaise: s.FreeDeliveryAbovePaise, RatingAvg: s.RatingAvg, RatingCount: s.RatingCount,
-		OpenNow: s.OpenAt(now),
+		UsualDeliveryMinutes: vendors.UsualDeliveryMinutes(s.TypicalDeliveryMinutes, s.TypicalDeliveryAsOf, now),
+		OpenNow:              s.OpenAt(now),
 	}
 	if !res.OpenNow {
 		res.NextOpenAt = s.NextOpening(now)

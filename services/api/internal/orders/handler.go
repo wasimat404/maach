@@ -164,7 +164,10 @@ func (h *Handler) Price(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res := QuoteResponse{
-		Store:         StoreResponse{ID: q.Store.ID, Name: q.Store.Name, Slug: q.Store.Slug, Phone: q.Store.Phone},
+		Store: StoreResponse{
+			ID: q.Store.ID, Name: q.Store.Name, Slug: q.Store.Slug, Phone: q.Store.Phone,
+			UsualDeliveryMinutes: q.UsualDeliveryMinutes,
+		},
 		Items:         make([]ItemResponse, len(q.Lines)),
 		SubtotalPaise: q.Totals.SubtotalPaise, CuttingPaise: q.Totals.CuttingPaise,
 		DeliveryFeePaise: q.Totals.DeliveryFeePaise, TotalPaise: q.Totals.TotalPaise,

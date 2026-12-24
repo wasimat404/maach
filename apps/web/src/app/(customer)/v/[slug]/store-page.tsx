@@ -10,7 +10,7 @@ import { ItemCard } from "@/components/item-card";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { SaveButton } from "@/components/save-button";
 import { ShopReviews } from "@/components/shop-reviews";
-import { deliveryTerms, ShopRating, ShopStatus } from "@/components/shop-status";
+import { deliveryTerms, ShopRating, ShopStatus, UsualDelivery } from "@/components/shop-status";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -168,6 +168,11 @@ function StorePage({ slug }: { slug: string }) {
                   <Bike className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                   {deliveryTerms(page.shop, words.shopStatus)}
                 </li>
+                {page.shop.usual_delivery_minutes !== null ? (
+                  <li>
+                    <UsualDelivery shop={page.shop} full className="gap-3" />
+                  </li>
+                ) : null}
               </ul>
 
               <details className="group mt-4 border-t border-border pt-4 text-sm">

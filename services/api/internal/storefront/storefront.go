@@ -45,6 +45,12 @@ type Shop struct {
 	FreeDeliveryAbovePaise *int32    `json:"free_delivery_above_paise"`
 	RatingAvg              *float64  `json:"rating_avg"`
 	RatingCount            int32     `json:"rating_count"`
+	// TypicalDeliveryMinutes is how long the store's recent deliveries took,
+	// and TypicalDeliveryAsOf when that was worked out. Whether it is still
+	// worth showing depends on the moment it is shown at
+	// (vendors.UsualDeliveryMinutes), so both are kept.
+	TypicalDeliveryMinutes *int16     `json:"typical_delivery_minutes"`
+	TypicalDeliveryAsOf    *time.Time `json:"typical_delivery_as_of"`
 	// TakingOrders is the vendor's own switch: on, and not on holiday. Opening
 	// hours are applied on top of it.
 	TakingOrders bool         `json:"taking_orders"`
@@ -58,6 +64,7 @@ func newShop(v dbgen.Vendor, hours []dbgen.VendorHour) Shop {
 		Location: v.Location, DeliveryRadiusM: v.DeliveryRadiusM,
 		CodEnabled: v.CodEnabled, MinOrderPaise: v.MinOrderPaise, DeliveryFeePaise: v.DeliveryFeePaise,
 		FreeDeliveryAbovePaise: v.FreeDeliveryAbovePaise, RatingAvg: v.RatingAvg, RatingCount: v.RatingCount,
+		TypicalDeliveryMinutes: v.TypicalDeliveryMinutes, TypicalDeliveryAsOf: v.TypicalDeliveryAsOf,
 		TakingOrders: v.AcceptingOrders && !v.VacationMode,
 		Hours:        vendors.WeekFrom(hours),
 	}

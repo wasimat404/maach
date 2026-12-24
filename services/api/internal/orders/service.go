@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 
 	"maach/services/api/internal/dbgen"
+	"maach/services/api/internal/vendors"
 )
 
 // Errors placing or changing an order can end in.
@@ -461,6 +462,13 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 			returned = true
 		}
 
+		// A delivery is one more to work out the store's usual time from.
+		if to == StatusDelivered {
+			if err := refreshDeliveryTime(ctx, q, order.VendorID, params.At); err != nil {
+				return err
+			}
+		}
+
 		if _, err := q.CreateOrderEvent(ctx, dbgen.CreateOrderEventParams{
 			OrderID: orderID, FromStatus: &current.Status, ToStatus: to,
 			ActorUserID: uuid.NullUUID{UUID: actor.UserID, Valid: actor.Role != RoleSystem},
@@ -488,6 +496,20 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 		s.pageChanged(ctx, order.VendorID)
 	}
 	return s.Get(ctx, orderID)
+}
+
+// refreshDeliveryTime works out a store's usual delivery time again, inside
+// the transaction that has just delivered one more of its orders. The store's
+// row is locked first, for the reason it is before its rating is worked out:
+// of two deliveries at once, the second must count the first.
+func refreshDeliveryTime(ctx context.Context, q *dbgen.Queries, vendorID uuid.UUID, now time.Time) error {
+	if err := q.LockVendorFigures(ctx, vendorID); err != nil {
+		return err
+	}
+	return q.RefreshVendorDeliveryTime(ctx, dbgen.RefreshVendorDeliveryTimeParams{
+		VendorID: vendorID, AsOf: now, Since: now.Add(-vendors.DeliveryTimeWindow),
+		Recent: vendors.DeliveryTimeOrders, Enough: vendors.DeliveryTimeEnough,
+	})
 }
 
 // paymentAfter is the payment status an order has once it reaches a status.
@@ -610,8 +632,11 @@ func (s *Service) summarise(ctx context.Context, orders []dbgen.Order) ([]Summar
 		at := position[it.OrderItem.OrderID]
 		out[at].Items = append(out[at].Items, it)
 	}
+	now := s.now()
 	for _, p := range parties {
-		out[position[p.OrderID]].Parties = p
+		at := position[p.OrderID]
+		out[at].Parties = p
+		out[at].UsualDeliveryMinutes = vendors.UsualDeliveryMinutes(p.TypicalDeliveryMinutes, p.TypicalDeliveryAsOf, now)
 	}
 	rows, err := s.q.ListReviewsForOrders(ctx, ids)
 	if err != nil {
