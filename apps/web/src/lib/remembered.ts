@@ -25,6 +25,25 @@ interface Kept {
 // oldest-out-first store needs: reading or writing an entry moves it to the end.
 const kept = new Map<string, Kept>();
 
+// How many times something has been remembered. Something on screen that is
+// worked out from what another screen remembered (the cart bar, from a shop's
+// page) watches this to know when to look again.
+let changes = 0;
+const watchers = new Set<() => void>();
+
+/** Calls watcher whenever something is remembered. */
+export function watchMemory(watcher: () => void): () => void {
+  watchers.add(watcher);
+  return () => {
+    watchers.delete(watcher);
+  };
+}
+
+/** A number that is different after every change, for useSyncExternalStore. */
+export function memoryChanges(): number {
+  return changes;
+}
+
 /** What was last remembered under key, unless it is older than KEEP_MS. */
 export function recall<T>(key: string, now: number = Date.now()): T | undefined {
   const entry = kept.get(key);
@@ -49,6 +68,10 @@ export function remember<T>(key: string, value: T, now: number = Date.now()): vo
     if (oldest !== undefined) {
       kept.delete(oldest);
     }
+  }
+  changes++;
+  for (const watcher of watchers) {
+    watcher();
   }
 }
 

@@ -407,6 +407,70 @@ func (q *Queries) GetStoreForCheckout(ctx context.Context, arg GetStoreForChecko
 	return i, err
 }
 
+const listBoughtBefore = `-- name: ListBoughtBefore :many
+SELECT bought.fish_id, bought.vendor_id, bought.vendor_item_id, bought.cut_code, bought.quantity_grams, bought.delivered_at
+  FROM (
+        SELECT DISTINCT ON (i.fish_id)
+               i.fish_id, o.vendor_id, l.vendor_item_id, l.cut_code, l.quantity_grams, o.delivered_at
+          FROM orders o
+          JOIN order_items l ON l.order_id = o.id
+          JOIN vendor_items i ON i.id = l.vendor_item_id
+         WHERE o.customer_id = $1
+           AND o.status = 'delivered'
+         ORDER BY i.fish_id, o.delivered_at DESC, l.line_number
+       ) bought
+ ORDER BY bought.delivered_at DESC, bought.fish_id
+ LIMIT $2
+`
+
+type ListBoughtBeforeParams struct {
+	CustomerID uuid.UUID
+	MaxFish    int32
+}
+
+type ListBoughtBeforeRow struct {
+	FishID        uuid.UUID
+	VendorID      uuid.UUID
+	VendorItemID  uuid.UUID
+	CutCode       string
+	QuantityGrams int32
+	DeliveredAt   *time.Time
+}
+
+// What a customer has had delivered before, one row per fish: the last time
+// they bought it, from whom, in which cut and how much. It is what "Buy
+// again" is built from. Most recently bought first.
+//
+// Only delivered orders count: an order that was declined or cancelled is not
+// something they have bought. A customer's orders are few, and are found by
+// orders_customer_idx.
+func (q *Queries) ListBoughtBefore(ctx context.Context, arg ListBoughtBeforeParams) ([]ListBoughtBeforeRow, error) {
+	rows, err := q.db.Query(ctx, listBoughtBefore, arg.CustomerID, arg.MaxFish)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBoughtBeforeRow{}
+	for rows.Next() {
+		var i ListBoughtBeforeRow
+		if err := rows.Scan(
+			&i.FishID,
+			&i.VendorID,
+			&i.VendorItemID,
+			&i.CutCode,
+			&i.QuantityGrams,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItemsForQuote = `-- name: ListItemsForQuote :many
 SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.price_per_kg_paise, i.wholesale_price_per_kg_paise, i.wholesale_min_kg, i.stock_grams, i.status, i.min_order_grams, i.step_grams, i.grade, i.tags, i.deleted_at, i.created_at, i.updated_at, i.deal_price_per_kg_paise, i.deal_ends_at, i.stocked_at, f.id, f.slug, f.names, f.aliases, f.category, f.default_image_key, f.is_active, f.search_text, f.created_at, f.updated_at, f.habitat
   FROM vendor_items i

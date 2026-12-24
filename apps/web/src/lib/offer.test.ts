@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { Schemas } from "@maach/api-client";
 
-import { dealOn, payPerKg, percentOff, starterPack } from "./offer.ts";
+import { dealOn, packAsBefore, packAt, payPerKg, percentOff, starterPack } from "./offer.ts";
 
 type Item = Schemas["ShopItem"];
 
@@ -90,4 +90,35 @@ test("cutting is charged in full during a deal", () => {
 
 test("a fish with no cuts has no pack", () => {
   assert.equal(starterPack(ilish({ cuts: [] }), NOON), null);
+});
+
+test("buying again takes the cut and weight of last time, at today's price", () => {
+  const item = ilish({ deal: { price_per_kg_paise: 153000, ends_at: TONIGHT } });
+  // 750 g as a Bengali cut: 114750 for the fish at the deal's price, 3750 for the cut.
+  assert.deepEqual(packAsBefore(item, "bengali_cut", 750, NOON), {
+    cut: item.cuts[1],
+    grams: 750,
+    pricePaise: 118500,
+    usualPaise: 138750,
+  });
+});
+
+test("buying again falls through when the shop no longer sells it that way", () => {
+  const item = ilish();
+  assert.equal(packAsBefore(item, "fillet", 500, NOON), null, "a cut the shop does not offer");
+  assert.equal(packAsBefore(item, "whole", 250, NOON), null, "less than the shop sells");
+  assert.equal(packAsBefore(item, "whole", 600, NOON), null, "a weight off the shop's steps");
+  assert.equal(packAsBefore(item, "whole", 6250, NOON), null, "more than the shop has");
+  assert.notEqual(packAsBefore(item, "whole", 6000, NOON), null, "exactly what the shop has");
+  assert.equal(packAsBefore(ilish({ available: false, available_grams: 0 }), "whole", 500, NOON), null, "sold out");
+});
+
+test("a pack at another weight keeps its cut and is priced for the weight", () => {
+  const item = ilish({ deal: { price_per_kg_paise: 153000, ends_at: TONIGHT } });
+  const pack = packAsBefore(item, "bengali_cut", 750, NOON);
+  assert.ok(pack);
+  // 1.25 kg: 191250 for the fish at the deal's price, 6250 for the cut; 225000 + 6250 usually.
+  assert.deepEqual(packAt(item, pack, 1250, NOON), { cut: item.cuts[1], grams: 1250, pricePaise: 197500, usualPaise: 231250 });
+  // After the deal there is no usual price to set beside it.
+  assert.deepEqual(packAt(item, pack, 500, Date.parse(TONIGHT)), { cut: item.cuts[1], grams: 500, pricePaise: 92500, usualPaise: null });
 });

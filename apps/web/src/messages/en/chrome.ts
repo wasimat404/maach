@@ -5,6 +5,13 @@ export const chrome = {
   cartBar: {
     summary: (count: number, shop: string) => `${count} ${count === 1 ? "item" : "items"} from ${shop}`,
     view: "View cart",
+    // A second line, when the shop's page has been seen and the cart can be
+    // reckoned: what it is short of. `more` is an amount of money.
+    nudge: {
+      minimum: (more: string) => `${more} more for this shop's minimum order`,
+      "free-delivery": (more: string) => `${more} more for free delivery`,
+      "free-delivery-reached": "Free delivery on this order",
+    },
   },
   loading: "Loading…",
   tryAgain: "Try again",

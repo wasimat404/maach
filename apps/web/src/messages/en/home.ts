@@ -34,6 +34,7 @@ export const home = {
       line: "On a counter near you for the first time this week",
       seeAll: "See all that is new",
     },
+    again: { heading: "Buy again", line: "What you had before, as you had it", seeAll: "See your orders" },
     // For the rail of one water, whose heading is the water's own name.
     seeAllOf: (water: string) => `See all ${water.toLowerCase()}`,
   },

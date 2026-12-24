@@ -7,12 +7,14 @@ import { BadgeIndianRupee, Check, Plus, Star } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { SaveButton } from "@/components/save-button";
+import { Stepper } from "@/components/stepper";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { addToCart, belongsToAnotherStore, getCart } from "@/lib/cart";
+import { addToCart, belongsToAnotherStore, getCart, setLineGrams, type CartLine } from "@/lib/cart";
+import { haptic } from "@/lib/haptics";
 import { rupees } from "@/lib/format";
 import { useFormat, useNames, useT } from "@/lib/i18n/provider";
-import { payPerKg, percentOff, starterPack, type Pack } from "@/lib/offer";
+import { packAt, payPerKg, percentOff, starterPack, type Pack } from "@/lib/offer";
 import { useCart } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
 import { usePicture } from "@/lib/use-picture";
@@ -68,14 +70,28 @@ function PackPrice({ pack, className }: { pack: Pack; className?: string }) {
   );
 }
 
+/** The cart's line for a fish in a cut from a shop, if it has one. */
+function useLineInCart(offer: Offer, pack: Pack | null): CartLine | undefined {
+  const cart = useCart();
+  if (!pack || cart?.store.id !== offer.shop.id) {
+    return undefined;
+  }
+  return cart.lines.find((line) => line.itemId === offer.item.id && line.cutCode === pack.cut.code);
+}
+
 /**
- * The square "+" that puts a fish's starter pack in the cart. An order comes
- * from one shop, so adding from another asks first, as the shop's own page does.
+ * The square "+" that puts a fish's pack in the cart. Once it is there, the
+ * "+" gives way to a stepper, so more or less of it is a tap here and not a
+ * trip to the cart. An order comes from one shop, so adding from another asks
+ * first, as the shop's own page does.
  */
 function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; className?: string }) {
   const cart = useCart();
-  const t = useT().offers;
+  const words = useT();
+  const t = words.offers;
+  const f = useFormat();
   const named = useNames();
+  const line = useLineInCart(offer, pack);
   const packLabel = usePackLabel();
   const [confirming, setConfirming] = React.useState(false);
   const [added, setAdded] = React.useState(false);
@@ -111,6 +127,34 @@ function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; classN
     setConfirming(false);
     setAdded(true);
   };
+
+  if (line) {
+    const fish = named(item.names).name;
+    const step = item.step_grams;
+    return (
+      <div className={className}>
+        <Stepper
+          label={f.weight(line.grams)}
+          less={{
+            // One step down from the least the shop sells takes the fish out.
+            label: line.grams - step < item.min_order_grams ? words.shop.stepper.remove(fish) : words.shop.stepper.less(fish),
+            onPress: () => {
+              haptic("tap");
+              setLineGrams(item.id, line.cutCode, line.grams - step);
+            },
+          }}
+          more={{
+            label: words.shop.stepper.more(fish),
+            disabled: !item.available || inCart + step > item.available_grams,
+            onPress: () => {
+              haptic("tap");
+              setLineGrams(item.id, line.cutCode, line.grams + step);
+            },
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -151,22 +195,33 @@ function QuickAdd({ offer, pack, className }: { offer: Offer; pack: Pack; classN
 /**
  * A fish as a tile in the home screen's grid: picture, name, pack and price,
  * with the "+" in the corner. The tile leads to the shop selling it.
+ *
+ * `as` is the pack to offer in place of the starter pack: for "buy again", the
+ * cut and weight the customer took last time.
  */
-function OfferTile({ offer }: { offer: Offer }) {
+function OfferTile({ offer, as }: { offer: Offer; as?: Pack }) {
   const named = useNames();
   const packLabel = usePackLabel();
   const { item, shop } = offer;
-  const pack = starterPack(item);
+  const pack = as ?? starterPack(item);
   const photo = usePicture()(item.fish);
+  const line = useLineInCart(offer, pack);
+  const inCart = line !== undefined;
   if (!pack) {
     return null;
   }
+  // With the fish in the cart, the tile says what the cart holds of it.
+  const shown = line ? packAt(item, pack, line.grams) : pack;
   return (
     <div className="lift relative rounded-tile border border-border bg-card shadow-card">
       <Link
         href={`/v/${shop.slug}`}
         data-ripple=""
-        className="relative block rounded-tile p-2 pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        // The stepper is wider than the "+" it replaces: it gets a row of its own under the price.
+        className={cn(
+          "relative block rounded-tile p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          inCart ? "pb-16" : "pb-4",
+        )}
       >
         <span className="relative block">
           <Image
@@ -180,13 +235,13 @@ function OfferTile({ offer }: { offer: Offer }) {
         </span>
         <span className="mt-3 block px-1">
           <span className="block truncate font-heading text-text">{named(item.names).name}</span>
-          <span className="mt-1 block truncate text-xs text-text-secondary">{packLabel(pack)}</span>
+          <span className="mt-1 block truncate text-xs text-text-secondary">{packLabel(shown)}</span>
           <span className="mt-1 block truncate text-xs text-text-muted">{shop.name}</span>
-          <PackPrice pack={pack} className="mt-2" />
+          <PackPrice pack={shown} className="mt-2" />
         </span>
       </Link>
       <SaveButton fish={item.fish} className="absolute right-3.5 top-3.5" />
-      <QuickAdd offer={offer} pack={pack} className="absolute bottom-3 right-3" />
+      <QuickAdd offer={offer} pack={pack} className={cn("absolute bottom-3", inCart ? "inset-x-0 flex justify-center" : "right-3")} />
     </div>
   );
 }
@@ -204,15 +259,23 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
   const { item, shop } = offer;
   const pack = starterPack(item);
   const photo = usePicture()(item.fish);
+  const line = useLineInCart(offer, pack);
+  const inCart = line !== undefined;
   if (!pack) {
     return null;
   }
+  // With the fish in the cart, the row says what the cart holds of it.
+  const shown = line ? packAt(item, pack, line.grams) : pack;
   return (
     <div className="lift relative rounded-tile border border-border bg-card shadow-card">
       <Link
         href={`/v/${shop.slug}`}
         data-ripple=""
-        className="relative flex gap-3 rounded-tile p-3 pr-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        // With the fish in the cart, the stepper sits on a row of its own below the price.
+        className={cn(
+          "relative flex gap-3 rounded-tile p-3 pr-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          inCart && "pb-16",
+        )}
       >
         <Image
           src={photo.image}
@@ -236,7 +299,7 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
               line may run to a second one, which it does in Hindi and Bengali
               on a narrow phone, rather than lose the weight off its end. */}
           <span className="tabular mt-0.5 block w-full text-xs text-text-secondary">
-            {rupees(payPerKg(item))}{words.units.perKg} · {packLabel(pack)}
+            {rupees(payPerKg(item))}{words.units.perKg} · {packLabel(shown)}
           </span>
           <span className="mt-1.5 flex w-full items-center gap-1.5 text-xs text-text-secondary">
             {shop.rating_avg !== null && shop.rating_count > 0 ? (
@@ -250,7 +313,7 @@ function OfferRow({ offer, bestPrice = false }: { offer: Offer; bestPrice?: bool
             ) : null}
             <span className="truncate">{shop.name}</span>
           </span>
-          <PackPrice pack={pack} className="mt-auto pt-1.5" />
+          <PackPrice pack={shown} className="mt-auto pt-1.5" />
         </span>
       </Link>
       <SaveButton fish={item.fish} className="absolute right-3 top-3" />

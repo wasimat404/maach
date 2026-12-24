@@ -34,6 +34,7 @@ export const home: typeof source = {
       line: "इस हफ़्ते पहली बार आपके पास की दुकान पर",
       seeAll: "जो नई है सब देखें",
     },
+    again: { heading: "फिर से खरीदें", line: "जो पहले ली थी, जैसे ली थी", seeAll: "अपने ऑर्डर देखें" },
     seeAllOf: (water) => `सभी ${water} देखें`,
   },
   shops: {

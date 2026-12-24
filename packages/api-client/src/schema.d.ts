@@ -890,6 +890,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orders/bought-before": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the customer has had delivered before
+         * @description One entry per fish, the most recently bought first, at most twenty:
+         *     the last time it was delivered, from which store, in which cut and how
+         *     much. Only delivered orders count. It says what was bought, not what
+         *     can be bought now; a client sets it against what is on sale near the
+         *     customer to offer "buy again".
+         */
+        get: operations["listBoughtBefore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orders/{id}": {
         parameters: {
             query?: never;
@@ -1841,6 +1865,22 @@ export interface components {
             /** @description Fish plus cutting for this line. */
             line_total_paise: number;
         };
+        /** @description A fish the customer has had delivered, as they last took it. */
+        BoughtBefore: {
+            /** Format: uuid */
+            fish_id: string;
+            /** Format: uuid */
+            vendor_id: string;
+            /**
+             * Format: uuid
+             * @description The store's listing it was bought from, which may since have been removed.
+             */
+            vendor_item_id: string;
+            cut_code: components["schemas"]["CutCode"];
+            quantity_grams: number;
+            /** Format: date-time */
+            delivered_at: string;
+        };
         Quote: {
             store: components["schemas"]["OrderStore"];
             items: components["schemas"]["OrderItem"][];
@@ -1853,6 +1893,13 @@ export interface components {
             /** @description The store's minimum for fish and cutting together. */
             min_order_paise: number;
             meets_minimum: boolean;
+            /**
+             * @description The value of fish and cutting at which this store delivers free.
+             *     Null if the store charges no fee, or charges it on every order.
+             *     Set against `subtotal_paise` plus `cutting_paise`, it says how
+             *     much more would save the fee.
+             */
+            free_delivery_above_paise: number | null;
             /** @description Whether the store would take this order right now. */
             store_open: boolean;
             /**
@@ -3983,6 +4030,30 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listBoughtBefore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fish, most recently bought first. Empty for someone who has had nothing delivered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BoughtBefore"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getMyOrder: {

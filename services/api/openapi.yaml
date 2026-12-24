@@ -1516,6 +1516,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /v1/orders/bought-before:
+    get:
+      tags: [orders]
+      operationId: listBoughtBefore
+      summary: What the customer has had delivered before
+      description: |
+        One entry per fish, the most recently bought first, at most twenty:
+        the last time it was delivered, from which store, in which cut and how
+        much. Only delivered orders count. It says what was bought, not what
+        can be bought now; a client sets it against what is on sale near the
+        customer to offer "buy again".
+      responses:
+        "200":
+          description: The fish, most recently bought first. Empty for someone who has had nothing delivered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/BoughtBefore" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /v1/orders/{id}:
     get:
       tags: [orders]
@@ -3052,11 +3078,26 @@ components:
           type: integer
           description: Fish plus cutting for this line.
 
+    BoughtBefore:
+      type: object
+      description: A fish the customer has had delivered, as they last took it.
+      required: [fish_id, vendor_id, vendor_item_id, cut_code, quantity_grams, delivered_at]
+      properties:
+        fish_id: { type: string, format: uuid }
+        vendor_id: { type: string, format: uuid }
+        vendor_item_id:
+          type: string
+          format: uuid
+          description: The store's listing it was bought from, which may since have been removed.
+        cut_code: { $ref: "#/components/schemas/CutCode" }
+        quantity_grams: { type: integer }
+        delivered_at: { type: string, format: date-time }
+
     Quote:
       type: object
       required:
         [store, items, subtotal_paise, cutting_paise, delivery_fee_paise, total_paise, min_order_paise,
-         meets_minimum, store_open, next_open_at, payment_methods]
+         meets_minimum, free_delivery_above_paise, store_open, next_open_at, payment_methods]
       properties:
         store: { $ref: "#/components/schemas/OrderStore" }
         items:
@@ -3074,6 +3115,13 @@ components:
           type: integer
           description: The store's minimum for fish and cutting together.
         meets_minimum: { type: boolean }
+        free_delivery_above_paise:
+          type: [integer, "null"]
+          description: |
+            The value of fish and cutting at which this store delivers free.
+            Null if the store charges no fee, or charges it on every order.
+            Set against `subtotal_paise` plus `cutting_paise`, it says how
+            much more would save the fee.
         store_open:
           type: boolean
           description: Whether the store would take this order right now.

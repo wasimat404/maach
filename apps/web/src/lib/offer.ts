@@ -64,5 +64,42 @@ function starterPack(item: Item, now?: number): Pack | null {
   };
 }
 
-export { dealOn, payPerKg, percentOff, starterPack };
+/**
+ * The pack a customer took last time, if the shop still sells the fish that
+ * way: the same cut, and the same weight where that is still a weight the
+ * shop sells and has. Null when it does not, so the caller can fall back to
+ * the starter pack. It is for "buy again", where the point is not to choose
+ * the cut a second time.
+ */
+function packAsBefore(item: Item, cutCode: string, grams: number, now?: number): Pack | null {
+  const cut = item.cuts.find((offered) => offered.code === cutCode);
+  const sold = grams >= item.min_order_grams && (grams - item.min_order_grams) % item.step_grams === 0;
+  if (!cut || !sold || !item.available || grams > item.available_grams) {
+    return null;
+  }
+  const cutting = amount(grams, cut.surcharge_per_kg_paise);
+  return {
+    cut,
+    grams,
+    pricePaise: amount(grams, payPerKg(item, now)) + cutting,
+    usualPaise: dealOn(item, now) ? amount(grams, item.price_per_kg_paise) + cutting : null,
+  };
+}
+
+/**
+ * A pack at another weight: the same fish in the same cut, priced for grams.
+ * A tile whose fish is in the cart shows what the cart holds of it, not the
+ * pack it started from.
+ */
+function packAt(item: Item, pack: Pack, grams: number, now?: number): Pack {
+  const cutting = amount(grams, pack.cut.surcharge_per_kg_paise);
+  return {
+    cut: pack.cut,
+    grams,
+    pricePaise: amount(grams, payPerKg(item, now)) + cutting,
+    usualPaise: dealOn(item, now) ? amount(grams, item.price_per_kg_paise) + cutting : null,
+  };
+}
+
+export { dealOn, packAsBefore, packAt, payPerKg, percentOff, starterPack };
 export type { Pack };

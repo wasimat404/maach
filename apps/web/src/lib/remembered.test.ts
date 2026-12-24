@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { forgetEverything, keyFor, recall, remember } from "./remembered.ts";
+import { forgetEverything, keyFor, memoryChanges, recall, remember, watchMemory } from "./remembered.ts";
 
 beforeEach(forgetEverything);
 
@@ -47,4 +47,20 @@ test("a key does not depend on the order of the question or on what was left out
   assert.notEqual(keyFor("offers", { q: "ilish" }), keyFor("offers", { q: "ilis" }));
   // False is an answer; undefined is no answer.
   assert.notEqual(keyFor("offers", { fresh: false }), keyFor("offers", { fresh: undefined }));
+});
+
+test("a watcher is told of everything remembered, until it stops watching", () => {
+  let told = 0;
+  const before = memoryChanges();
+  const stop = watchMemory(() => told++);
+  remember("a", 1, 0);
+  remember("a", 2, 0);
+  assert.equal(told, 2);
+  assert.equal(memoryChanges(), before + 2);
+  // Recalling changes nothing.
+  recall("a", 0);
+  assert.equal(memoryChanges(), before + 2);
+  stop();
+  remember("b", 1, 0);
+  assert.equal(told, 2);
 });

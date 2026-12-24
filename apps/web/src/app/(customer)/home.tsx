@@ -19,8 +19,9 @@ import { Water } from "@/components/water";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
-import { percentOff } from "@/lib/offer";
+import { packAsBefore, percentOff, type Pack } from "@/lib/offer";
 import { choosePlace, placeFromAddress, type Place } from "@/lib/place";
+import { useBoughtBefore } from "@/lib/use-bought-before";
 import { useOffers, type Offers } from "@/lib/use-offers";
 import { usePlace } from "@/lib/use-place";
 import { usePlaceName } from "@/lib/use-place-name";
@@ -158,6 +159,15 @@ function Storefront({ place }: { place: Place }) {
   const fish = onePerFish(offers);
   // Every shop's deal counts, not one per fish: two shops marking ilish down
   // are two deals. The deepest comes first.
+  // Each fish bought before that is on sale near here now: from the same shop
+  // where that shop still has it, from the nearest otherwise, and in the cut
+  // and weight of last time where the shop still sells it that way.
+  const bought = useBoughtBefore();
+  const again = bought.flatMap((before) => {
+    const offer =
+      offers.find((o) => o.item.id === before.vendor_item_id) ?? fish.find((o) => o.item.fish.id === before.fish_id);
+    return offer ? [{ offer, pack: packAsBefore(offer.item, before.cut_code, before.quantity_grams) ?? undefined }] : [];
+  });
   const deals = offers
     .map((offer) => ({ offer, off: percentOff(offer.item) }))
     .filter((deal): deal is { offer: Offer; off: number } => deal.off !== null)
@@ -272,6 +282,17 @@ function Storefront({ place }: { place: Place }) {
         </div>
       </section>
 
+      {/* What this customer has had before and can have again now, as they had it. */}
+      <Rail
+        id="again"
+        heading={t.rails.again.heading}
+        line={t.rails.again.line}
+        href="/orders"
+        seeAll={t.rails.again.seeAll}
+        offers={again.map((entry) => entry.offer)}
+        packs={again.map((entry) => entry.pack)}
+      />
+
       {/* What is true today and may not be tomorrow. Each rail is there only when it has something in it. */}
       <Rail
         id="deals"
@@ -329,10 +350,12 @@ interface RailProps {
   href: string;
   seeAll: string;
   offers: Offer[];
+  /** The pack to offer for each, where it is not the starter pack. */
+  packs?: (Pack | undefined)[];
 }
 
 /** A row of fish that scrolls sideways under a heading. Left out when there is nothing to put in it. */
-function Rail({ id, heading, line, href, seeAll, offers }: RailProps) {
+function Rail({ id, heading, line, href, seeAll, offers, packs }: RailProps) {
   const t = useT().home;
   if (offers.length === 0) {
     return null;
@@ -356,9 +379,9 @@ function Rail({ id, heading, line, href, seeAll, offers }: RailProps) {
         </Link>
       </div>
       <ul className="mt-4 flex snap-x scroll-px-gutter gap-3 overflow-x-auto px-gutter pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {offers.slice(0, RAIL).map((offer) => (
+        {offers.slice(0, RAIL).map((offer, index) => (
           <li key={offer.item.id} className="w-44 shrink-0 snap-start">
-            <OfferTile offer={offer} />
+            <OfferTile offer={offer} as={packs?.[index]} />
           </li>
         ))}
       </ul>

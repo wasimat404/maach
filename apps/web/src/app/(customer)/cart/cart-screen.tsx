@@ -405,6 +405,15 @@ function CartScreen() {
                 {!quote.meets_minimum ? (
                   <InfoBanner className="mt-4">{t.belowMinimum(rupees(quote.min_order_paise))}</InfoBanner>
                 ) : null}
+                {/* Said only when it would change something: the minimum is met, a fee is being charged, and there is an amount that saves it. */}
+                {quote.meets_minimum &&
+                quote.delivery_fee_paise > 0 &&
+                quote.free_delivery_above_paise !== null &&
+                quote.subtotal_paise + quote.cutting_paise < quote.free_delivery_above_paise ? (
+                  <InfoBanner className="mt-4">
+                    {t.freeDeliveryAt(rupees(quote.free_delivery_above_paise - quote.subtotal_paise - quote.cutting_paise))}
+                  </InfoBanner>
+                ) : null}
                 {!canPay ? (
                   <InfoBanner className="mt-4">{t.noCash}</InfoBanner>
                 ) : null}

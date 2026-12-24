@@ -293,3 +293,25 @@ SELECT
       WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::integer AS delivered,
     (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
       WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::bigint AS revenue_paise;
+
+-- name: ListBoughtBefore :many
+-- What a customer has had delivered before, one row per fish: the last time
+-- they bought it, from whom, in which cut and how much. It is what "Buy
+-- again" is built from. Most recently bought first.
+--
+-- Only delivered orders count: an order that was declined or cancelled is not
+-- something they have bought. A customer's orders are few, and are found by
+-- orders_customer_idx.
+SELECT bought.*
+  FROM (
+        SELECT DISTINCT ON (i.fish_id)
+               i.fish_id, o.vendor_id, l.vendor_item_id, l.cut_code, l.quantity_grams, o.delivered_at
+          FROM orders o
+          JOIN order_items l ON l.order_id = o.id
+          JOIN vendor_items i ON i.id = l.vendor_item_id
+         WHERE o.customer_id = @customer_id
+           AND o.status = 'delivered'
+         ORDER BY i.fish_id, o.delivered_at DESC, l.line_number
+       ) bought
+ ORDER BY bought.delivered_at DESC, bought.fish_id
+ LIMIT @max_fish;
