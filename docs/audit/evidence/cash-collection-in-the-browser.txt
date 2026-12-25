@@ -1,0 +1,9 @@
+Recording cash, checked in a browser (Chromium, 360x760) against a stack built from
+the cash-and-ledger branch: API on :8480, web on :3480, its own database.
+2026-12-25. A customer places two cash orders through the API; the shop's owner
+takes them to the door in the browser and records the cash, one in full and one
+short; the customer then looks at both.
+
+ok  two cash orders placed: FC-20003 and FC-20004, ₹425 each
+ok  a delivered order is not shown as paid; the shop is asked what the customer paid
+ok  the whole bill is recorded with one press, and the desk becomes the record

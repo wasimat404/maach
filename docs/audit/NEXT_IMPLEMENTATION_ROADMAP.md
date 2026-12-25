@@ -103,6 +103,7 @@ changed by the owner without rework elsewhere unless noted.
 - **Evidence**: `service.go:608`.
 - **Change**: delivery and collection become two facts. A delivered cash order stays `cod_due` until the shop (or rider) records the cash taken, with the amount. A shortfall opens a dispute. Revenue counts what was collected.
 - **Verified by**: tests for deliver-then-collect, collect twice (one record), short collection, collection on an undelivered order (refused), two collectors at once.
+- **Status**: **done**, except that a short collection only marks the order `cod_short`; the dispute it should open is N13. `services/api/cmd/api/cash_test.go`; in a browser, `evidence/cash-collection-in-the-browser.txt`.
 
 ### N8 (P0). No ledger
 - **Where**: nothing: `payments`, `refunds`, `payouts` are in the handoff's schema and no migration.
@@ -110,6 +111,7 @@ changed by the owner without rework elsewhere unless noted.
 - **Impact**: no commission, no settlement, no answer to "what does this shop owe or is owed".
 - **Change**: an append-only, double-entry `ledger_entries` table (each transfer sums to zero, enforced by a deferred constraint trigger; update and delete refused), written in the same transaction as the event it records: cash collected, online payment captured, refund, commission, payout. Balances are sums over it, never stored.
 - **Verified by**: a property test that random sequences of events keep every transfer balanced and every balance equal to its recomputation; SQL integrity checks added to `load/integrity.sql`.
+- **Status**: **done for cash**: the ledger, its rules in the database, and the commission on each collection. Online payments, refunds and payouts write to the same ledger as they are built (N9 to N12). `services/api/internal/ledger/ledger_test.go`.
 
 ### N9 (P0). No online payment
 - **Where**: `service.go`, `Place` (`ErrPaymentMethodUnavailable` for anything but cash); `machine.go` (no arrow touches `created` or `payment_failed`); `apps/web/.../cart/cart-screen.tsx:229` (`payment_method: "cod"`).
