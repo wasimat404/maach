@@ -283,7 +283,7 @@ jobs:
           fi
       - name: start the web app from the image and ask it for a page
         run: |
-          docker run -d --name web $HARDENED --tmpfs /app/apps/web/.next/cache:uid=65532,gid=65532 maach-web:ci
+          docker run -d --name web $HARDENED --tmpfs /app/apps/web/.next/cache:rw,mode=1777 maach-web:ci
           for _ in $(seq 1 30); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
             [ "$code" = "200" ] && exit 0
