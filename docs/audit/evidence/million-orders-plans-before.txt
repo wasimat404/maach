@@ -1,0 +1,92 @@
+psql:<stdin>:20: ERROR:  new row for relation "order_issues" violates check constraint "order_issues_resolved_in_full"
+DETAIL:  Failing row contains (148e9dbf-d3dc-4498-8823-2569531e45e3, cee94b48-f674-4b9b-b541-bd538a133575, ab3d92db-a236-4b70-a365-f9745c5848ab, 70738b6f-f8c3-4a32-a115-da095e79436d, not_fresh, null, resolved, Refunded in cash., null, 2026-12-25 03:06:26.643086+00, 2026-12-25 03:06:26.643086+00, 2026-12-25 03:06:26.643086+00).
+== 1. a customer's orders, newest first (first page)
+ Limit (actual rows=21 loops=1)
+   Buffers: shared hit=15 read=3
+     ->  Limit (actual rows=1 loops=1)
+           Buffers: shared hit=1
+           ->  Seq Scan on orders orders_1 (actual rows=1 loops=1)
+                 Buffers: shared hit=1
+   ->  Index Scan using orders_customer_idx on orders (actual rows=21 loops=1)
+         Index Cond: (customer_id = $0)
+         Buffers: shared hit=15 read=3
+   Buffers: shared hit=312 read=23
+ Execution Time: 0.197 ms
+== 2. a shop's orders waiting to be accepted
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=203 read=363 dirtied=325
+     ->  Limit (actual rows=1 loops=1)
+           Buffers: shared hit=1
+           ->  Seq Scan on orders orders_1 (actual rows=1 loops=1)
+                 Buffers: shared hit=1
+   ->  Sort (actual rows=51 loops=1)
+         Sort Key: orders.created_at DESC, orders.id DESC
+         Sort Method: top-N heapsort  Memory: 64kB
+         Buffers: shared hit=203 read=363 dirtied=325
+               Buffers: shared hit=197 read=363 dirtied=325
+               ->  Bitmap Index Scan on orders_vendor_status_idx (actual rows=10000 loops=1)
+                     Index Cond: ((vendor_id = $0) AND (status = ANY ('{placed}'::text[])))
+                     Buffers: shared hit=1 read=125
+   Buffers: shared hit=58
+ Execution Time: 12.922 ms
+== 3. a shop's orders, all statuses, deep page (keyset after the 5000th)
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=35 read=21 dirtied=15
+     ->  Limit (actual rows=1 loops=1)
+           Buffers: shared hit=1
+           ->  Seq Scan on orders orders_1 (actual rows=1 loops=1)
+                 Buffers: shared hit=1
+   ->  Index Scan using orders_vendor_created_idx on orders (actual rows=51 loops=1)
+         Index Cond: ((vendor_id = $0) AND (ROW(created_at, id) < ROW((now() - '300 days'::interval), '00000000-0000-0000-0000-000000000000'::uuid)))
+         Buffers: shared hit=35 read=21 dirtied=15
+   Buffers: shared hit=2
+ Execution Time: 0.841 ms
+== 4. admin: every order, newest first
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=8 read=46
+   ->  Index Scan using orders_created_idx on orders (actual rows=51 loops=1)
+         Buffers: shared hit=8 read=46
+   Buffers: shared hit=1
+ Execution Time: 0.801 ms
+== 5. admin: orders waiting on a shop (status = placed)
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=849 read=1773 dirtied=1564
+   ->  Index Scan using orders_created_idx on orders (actual rows=51 loops=1)
+         Filter: (status = ANY ('{placed}'::text[]))
+         Rows Removed by Filter: 2547
+         Buffers: shared hit=849 read=1773 dirtied=1564
+   Buffers: shared hit=1
+ Execution Time: 40.948 ms
+== 6. admin: orders that were declined (a rarer status)
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=1715
+   ->  Index Scan using orders_created_idx on orders (actual rows=51 loops=1)
+         Filter: (status = ANY ('{declined}'::text[]))
+         Rows Removed by Filter: 1646
+         Buffers: shared hit=1715
+   Buffers: shared hit=1
+ Execution Time: 6.745 ms
+== 7. admin: orders with a problem still open (five exist)
+ Limit (actual rows=5 loops=1)
+   Buffers: shared hit=22
+   ->  Sort (actual rows=5 loops=1)
+         Sort Key: orders.created_at DESC, orders.id DESC
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=22
+               Buffers: shared hit=22
+                     Buffers: shared hit=2
+                     ->  Bitmap Index Scan on order_issues_open_idx (actual rows=5 loops=1)
+                           Buffers: shared hit=1
+               ->  Index Scan using orders_pkey on orders (actual rows=1 loops=5)
+                     Index Cond: (id = i.order_id)
+                     Buffers: shared hit=20
+   Buffers: shared hit=109
+ Execution Time: 0.128 ms
+== 8. the worker: orders a shop has left unanswered
+ Limit (actual rows=100 loops=1)
+   Buffers: shared hit=77 read=25 dirtied=29
+   ->  Index Scan using orders_awaiting_vendor_idx on orders (actual rows=100 loops=1)
+         Index Cond: (placed_at < (now() - '00:10:00'::interval))
+         Buffers: shared hit=77 read=25 dirtied=29
+   Buffers: shared hit=1
+ Execution Time: 0.644 ms

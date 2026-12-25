@@ -1,0 +1,60 @@
+time="2026-12-25T07:00:34+05:30" level=info msg="5000 buyers for 40 kg of puti at load-test-stall-00000" source=console
+time="2026-12-25T07:00:59+05:30" level=info msg="stock: 40000 g before, 0 g after" source=console
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration{name:POST /v1/orders}
+    ✗ 'p(95)<1000' p(95)=3.55s
+    ✗ 'p(99)<2000' p(99)=3.72s
+
+    http_req_failed
+    ✓ 'rate==0' rate=0.00%
+
+    orders_placed
+    ✓ 'count==40' count=40
+
+    orders_refused_sold_out
+    ✓ 'count==4960' count=4960
+
+    unexpected_answers
+    ✓ 'count==0' count=0
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 5000    198.149835/s
+    checks_succeeded...: 100.00% 5000 out of 5000
+    checks_failed......: 0.00%   0 out of 5000
+
+    ✓ placed, or told it is sold out
+
+    CUSTOM
+    orders_placed..................: 40     1.585199/s
+    orders_refused_sold_out........: 4960   196.564637/s
+    throttled......................: 0.00%  0 out of 5000
+    unexpected_answers.............: 0      0/s
+
+    HTTP
+    http_req_duration..............: avg=1.78s  min=16.15ms med=1.24s  p(90)=3.47s  p(95)=3.52s  p(99)=3.63s  max=4.35s
+      { expected_response:true }...: avg=1.78s  min=16.15ms med=1.24s  p(90)=3.47s  p(95)=3.52s  p(99)=3.63s  max=4.35s
+      { name:POST /v1/orders }.....: avg=2.61s  min=113.4ms med=2.91s  p(90)=3.52s  p(95)=3.55s  p(99)=3.72s  max=4.35s
+    http_req_failed................: 0.00%  0 out of 10003
+    http_reqs......................: 10003  396.418561/s
+
+    EXECUTION
+    iteration_duration.............: avg=23.84s min=22.1s   med=23.88s p(90)=24.49s p(95)=24.61s p(99)=24.81s max=24.9s
+    iterations.....................: 5000   198.149835/s
+    vus............................: 2034   min=0          max=5000
+    vus_max........................: 5000   min=2109       max=5000
+
+    NETWORK
+    data_received..................: 65 MB  2.6 MB/s
+    data_sent......................: 6.2 MB 245 kB/s
+
+
+
+time="2026-12-25T07:00:59+05:30" level=error msg="thresholds on metrics 'http_req_duration{name:POST /v1/orders}' have been crossed"

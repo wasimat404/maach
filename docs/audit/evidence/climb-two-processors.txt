@@ -1,0 +1,25 @@
+WITHOUT load shedding
+read mix; API on 2 processors (taskset 0,1; GOMAXPROCS=2); k6 on processors 2-5; 30 s per step; from k6's per-request CSV
+step  offered/s  answered-200/s  p50ms   p95ms   p99ms  answered-503/s  other/s
+ 1        488        488           5    1004    2428         0       0.0
+ 2        812        812         395    1355    2028         0       0.0
+ 3        373        287        3720   12015   15609        86       0.0
+ 4        223        138       13354   24284   27192        85       0.2
+ 5        318        199       16168   28067   30361       117       2.7
+ 6        269        152       18492   28880   30183       102      13.9
+ 7        172         83       17581   28366   30150        70      19.5
+ 8        284        151       18322   28965   30587       113      20.9
+ 9        175        114       14672   27277   28793        59       2.5
+
+WITH load shedding (64 requests in flight per processor)
+read mix; API on 2 processors (taskset 0,1; GOMAXPROCS=2); k6 on processors 2-5; 30 s per step; from k6's per-request CSV
+step  offered/s  answered-200/s  p50ms   p95ms   p99ms  answered-503/s  other/s
+ 1        501        488           2      29     588        13       0.0
+ 2        918        917           1      15     139         0       0.0
+ 3       1418       1411           2      27      80         6       0.0
+ 4       1916       1881           8      70     137        35       0.0
+ 5       2408       1937          46     128     207       471       0.0
+ 6       2897       2291          44     108     155       606       0.0
+ 7       3418       2119          48     138     270      1299       0.0
+ 8       3902       1896          60     150     228      2006       0.0
+

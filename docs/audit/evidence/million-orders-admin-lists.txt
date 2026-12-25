@@ -1,0 +1,117 @@
+######## BEFORE: no index leading with status
+== a status nothing is in (out_for_delivery)
+                                QUERY PLAN                                 
+---------------------------------------------------------------------------
+ Limit (actual rows=0 loops=1)
+   Buffers: shared hit=3391 read=38282
+   ->  Sort (actual rows=0 loops=1)
+         Sort Key: created_at DESC, id DESC
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=3391 read=38282
+         ->  Gather (actual rows=0 loops=1)
+               Workers Planned: 2
+               Workers Launched: 2
+               Buffers: shared hit=3385 read=38282
+               ->  Parallel Seq Scan on orders (actual rows=0 loops=3)
+                     Filter: (status = ANY ('{out_for_delivery}'::text[]))
+                     Rows Removed by Filter: 333333
+                     Buffers: shared hit=3385 read=38282
+ Planning:
+   Buffers: shared hit=443 read=11 dirtied=1
+ Planning Time: 7.011 ms
+ Execution Time: 730.590 ms
+(18 rows)
+== problems still open (five exist), asked of every order
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Limit (actual rows=5 loops=1)
+   Buffers: shared hit=592741 read=415409 written=1
+   ->  Index Scan using orders_created_idx on orders (actual rows=5 loops=1)
+         Filter: (hashed SubPlan 2)
+         Rows Removed by Filter: 999995
+         Buffers: shared hit=592741 read=415409 written=1
+         SubPlan 2
+           ->  Bitmap Heap Scan on order_issues i (actual rows=5 loops=1)
+                 Recheck Cond: (status = 'open'::text)
+                 Heap Blocks: exact=1
+                 Buffers: shared read=2
+                 ->  Bitmap Index Scan on order_issues_open_idx (actual rows=5 loops=1)
+                       Buffers: shared read=1
+ Planning:
+   Buffers: shared hit=79 read=4
+ Planning Time: 1.484 ms
+ Execution Time: 2962.893 ms
+(17 rows)
+== a deep page of every order, under a kept plan
+                                                                                                                                     QUERY PLAN                                                                                                                                     
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=508398 read=362684
+   ->  Index Scan using orders_created_idx on orders (actual rows=51 loops=1)
+         Filter: ((($1 IS NULL) OR (vendor_id = $1)) AND (($3 IS NULL) OR (created_at >= $3)) AND (($4 IS NULL) OR (created_at < $4)) AND (($6 IS NULL) OR (ROW(created_at, id) < ROW($6, $7))) AND (($2 IS NULL) OR (status = ANY ($2))) AND (($5 IS NULL) OR (hashed SubPlan 2)))
+         Rows Removed by Filter: 863982
+         Buffers: shared hit=508398 read=362684
+         SubPlan 2
+           ->  Seq Scan on order_issues i (never executed)
+                 Filter: (status = $5)
+ Planning:
+   Buffers: shared hit=4 read=19
+ Planning Time: 1.292 ms
+ Execution Time: 1304.105 ms
+(13 rows)
+######## AFTER: migration 26, the problem queue from the reports, plans made for the values
+== a status nothing is in (out_for_delivery)
+                                        QUERY PLAN                                        
+------------------------------------------------------------------------------------------
+ Limit (actual rows=0 loops=1)
+   Buffers: shared read=3
+   ->  Sort (actual rows=0 loops=1)
+         Sort Key: created_at DESC, id DESC
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared read=3
+         ->  Index Scan using orders_status_created_idx on orders (actual rows=0 loops=1)
+               Index Cond: (status = ANY ('{out_for_delivery}'::text[]))
+               Buffers: shared read=3
+ Planning:
+   Buffers: shared hit=209 read=12
+ Planning Time: 4.470 ms
+ Execution Time: 0.095 ms
+(13 rows)
+== problems still open (five exist), from the reports
+                                         QUERY PLAN                                         
+--------------------------------------------------------------------------------------------
+ Limit (actual rows=5 loops=1)
+   Buffers: shared hit=6 read=16
+   ->  Sort (actual rows=5 loops=1)
+         Sort Key: orders.created_at DESC, orders.id DESC
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=6 read=16
+         ->  Nested Loop (actual rows=5 loops=1)
+               Buffers: shared hit=6 read=16
+               ->  Bitmap Heap Scan on order_issues i (actual rows=5 loops=1)
+                     Recheck Cond: (status = 'open'::text)
+                     Heap Blocks: exact=1
+                     Buffers: shared read=2
+                     ->  Bitmap Index Scan on order_issues_open_idx (actual rows=5 loops=1)
+                           Buffers: shared read=1
+               ->  Index Scan using orders_pkey on orders (actual rows=1 loops=5)
+                     Index Cond: (id = i.order_id)
+                     Buffers: shared hit=6 read=14
+ Planning:
+   Buffers: shared hit=24 read=3
+ Planning Time: 0.429 ms
+ Execution Time: 0.209 ms
+(21 rows)
+== a deep page of every order
+                                                                        QUERY PLAN                                                                        
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual rows=51 loops=1)
+   Buffers: shared hit=53 read=2
+   ->  Index Scan using orders_created_idx on orders (actual rows=51 loops=1)
+         Index Cond: (ROW(created_at, id) < ROW('2026-02-28 03:13:24.271274+00'::timestamp with time zone, '00000000-0000-0000-0000-000000000000'::uuid))
+         Buffers: shared hit=53 read=2
+ Planning:
+   Buffers: shared hit=1
+ Planning Time: 0.085 ms
+ Execution Time: 0.100 ms
+(9 rows)

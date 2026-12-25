@@ -1,0 +1,56 @@
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    dropped_iterations
+    ✓ 'count==0' count=0
+
+    http_req_duration{name:POST /v1/orders}
+    ✓ 'p(95)<1000' p(95)=122.27ms
+    ✓ 'p(99)<2000' p(99)=170.18ms
+
+    http_req_failed
+    ✓ 'rate<0.001' rate=0.00%
+
+    unexpected_answers
+    ✓ 'count==0' count=0
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 1202    10.01111/s
+    checks_succeeded...: 100.00% 1202 out of 1202
+    checks_failed......: 0.00%   0 out of 1202
+
+    ✓ three copies of one order place at most one
+    ✓ and every copy that got an order got the same one
+
+    CUSTOM
+    orders_placed..................: 6001   49.980594/s
+    orders_sent_three_times........: 601    5.005555/s
+    throttled......................: 0.00%  0 out of 7203
+    unexpected_answers.............: 0      0/s
+
+    HTTP
+    http_req_duration..............: avg=54.66ms min=7.52ms med=43.93ms p(90)=103.69ms p(95)=122.27ms p(99)=170.18ms max=620.34ms
+      { expected_response:true }...: avg=54.66ms min=7.52ms med=43.93ms p(90)=103.69ms p(95)=122.27ms p(99)=170.18ms max=620.34ms
+      { name:POST /v1/orders }.....: avg=54.66ms min=7.52ms med=43.93ms p(90)=103.69ms p(95)=122.27ms p(99)=170.18ms max=620.34ms
+    http_req_failed................: 0.00%  0 out of 7203
+    http_reqs......................: 7203   59.991704/s
+
+    EXECUTION
+    dropped_iterations.............: 0      0/s
+    iteration_duration.............: avg=57.22ms min=8.75ms med=47.4ms  p(90)=106.72ms p(95)=125.11ms p(99)=176.96ms max=627.72ms
+    iterations.....................: 6001   49.980594/s
+    vus............................: 6      min=0         max=10 
+    vus_max........................: 100    min=100       max=100
+
+    NETWORK
+    data_received..................: 14 MB  120 kB/s
+    data_sent......................: 5.5 MB 46 kB/s
+
+
+

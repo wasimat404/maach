@@ -8,6 +8,8 @@ app with route groups for customers, vendors and admins.
 - Decisions the spec does not cover: [`docs/DECISIONS.md`](docs/DECISIONS.md)
 - API contract: [`services/api/openapi.yaml`](services/api/openapi.yaml)
 
+> **Launch audit, 2026-12-25.** What was tested, what was fixed and what stands between this code and a launch is in [`docs/audit/`](docs/audit/README.md). The verdict: not ready for a public launch; a small cash-on-delivery pilot is supportable once six conditions are met.
+
 ## Prerequisites
 
 Go 1.26, Node 22, pnpm, and Docker (or podman with a compose provider). `k6` is
