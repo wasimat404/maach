@@ -214,3 +214,150 @@ jobs:
       - name: api log
         if: failure()
         run: cat "$RUNNER_TEMP/api.log"
+
+  # The app as its three kinds of user meet it, in a browser: the API, the
+  # worker and a production build of the web app, on a freshly seeded
+  # database. e2e/README.md says what each spec covers.
+  #
+  # The specs share one demo shop and so run one at a time, which takes about
+  # a quarter of an hour. They are dealt out between three runners instead,
+  # each with a whole stack of its own, so that no two specs ever meet.
+  e2e:
+    name: e2e (${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: maach
+          POSTGRES_PASSWORD: maach
+          POSTGRES_DB: maach
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U maach -d maach"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      localstack:
+        image: localstack/localstack:3.8
+        env:
+          SERVICES: s3
+          S3_SKIP_SIGNATURE_VALIDATION: "0"
+        ports: ["4566:4566"]
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      # Where sign-in codes go instead of to a phone; the suite reads them back over HTTP.
+      mailpit:
+        image: axllent/mailpit:v1.35
+        ports: ["1025:1025", "8025:8025"]
+    env:
+      MAACH_ENV: development
+      DATABASE_URL: postgres://maach:maach@localhost:5432/maach?sslmode=disable
+      REDIS_URL: redis://localhost:6379/0
+      WEB_ORIGIN: http://localhost:3000
+      AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      SMS_PROVIDER: smtp
+      SMTP_ADDR: localhost:1025
+      AWS_REGION: ap-south-1
+      S3_ENDPOINT: http://localhost:4566
+      S3_KYC_BUCKET: maach-kyc-ci
+      S3_MEDIA_BUCKET: maach-media-ci
+      # The fixed credentials LocalStack checks presigned URLs against.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      # A production build refuses to guess where the API is.
+      NEXT_PUBLIC_API_URL: http://localhost:8080
+      NEXT_PUBLIC_MEDIA_ORIGIN: http://localhost:4566
+      NEXT_PUBLIC_DOCUMENTS_ORIGIN: http://localhost:4566
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @maach/e2e typecheck
+      - name: build api
+        working-directory: services/api
+        run: go build -o "$RUNNER_TEMP/maach-api" ./cmd/api
+      - name: create the buckets
+        env:
+          AWSLOCAL: docker exec ${{ job.services.localstack.id }} awslocal
+        run: ./scripts/init-localstack.sh
+      - name: migrate and seed
+        run: |
+          "$RUNNER_TEMP/maach-api" migrate up
+          "$RUNNER_TEMP/maach-api" grant-admin +919000000001
+          "$RUNNER_TEMP/maach-api" seed-demo +919000000002
+      - name: start api and worker
+        run: |
+          "$RUNNER_TEMP/maach-api" > "$RUNNER_TEMP/api.log" 2>&1 &
+          "$RUNNER_TEMP/maach-api" worker > "$RUNNER_TEMP/worker.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/readyz > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "api did not become ready" >&2
+          cat "$RUNNER_TEMP/api.log" >&2
+          exit 1
+      - name: build web
+        run: pnpm --filter @maach/web build
+      - name: start web
+        run: |
+          pnpm --filter @maach/web start > "$RUNNER_TEMP/web.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://localhost:3000/manifest.webmanifest; then exit 0; fi
+            sleep 1
+          done
+          echo "web did not start" >&2
+          cat "$RUNNER_TEMP/web.log" >&2
+          exit 1
+      - name: install chromium
+        run: pnpm --filter @maach/e2e exec playwright install --with-deps chromium
+      - name: run the suite
+        run: pnpm --filter @maach/e2e test --shard=${{ matrix.shard }}/3
+      - name: the slow phone's timings
+        if: always()
+        run: |
+          if [ -f e2e/results/low-end-timings.json ]; then
+            { echo '### Slow phone, slow network'; echo '```json'; cat e2e/results/low-end-timings.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: low-end-timings
+          path: e2e/results/low-end-timings.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 14
+      - name: api, worker and web logs
+        if: failure()
+        run: |
+          for log in api worker web; do
+            echo "::group::$log"
+            cat "$RUNNER_TEMP/$log.log" || true
+            echo "::endgroup::"
+          done
