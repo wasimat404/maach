@@ -874,11 +874,24 @@ func (s *Service) ListForVendor(ctx context.Context, vendorID uuid.UUID, f Filte
 // ListForAdmin returns orders across the platform, or one store's.
 func (s *Service) ListForAdmin(ctx context.Context, vendorID uuid.NullUUID, f Filter, p Page) ([]Summary, error) {
 	at, id := p.before()
-	rows, err := s.q.ListOrdersForAdmin(ctx, dbgen.ListOrdersForAdminParams{
-		VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
-		IssueStatus:     f.issueStatus(),
-		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
-	})
+	var (
+		rows []dbgen.Order
+		err  error
+	)
+	if issue := f.issueStatus(); issue != nil {
+		// The queue of reported problems starts from the reports, not from
+		// every order there has ever been.
+		rows, err = s.q.ListOrdersWithIssueForAdmin(ctx, dbgen.ListOrdersWithIssueForAdminParams{
+			IssueStatus: *issue,
+			VendorID:    vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+			BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
+		})
+	} else {
+		rows, err = s.q.ListOrdersForAdmin(ctx, dbgen.ListOrdersForAdminParams{
+			VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+			BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("orders: list for admin: %w", err)
 	}

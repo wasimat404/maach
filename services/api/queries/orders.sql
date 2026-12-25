@@ -203,15 +203,38 @@ SELECT *
  LIMIT @page_limit;
 
 -- name: ListOrdersForAdmin :many
+-- Every order, newest first, narrowed like the other two lists. Narrowed to
+-- some statuses it reads orders_status_created_idx, so that asking for a
+-- status few orders are in does not mean reading every order there is. The
+-- narrowing to reported problems is ListOrdersWithIssueForAdmin.
 SELECT *
   FROM orders
  WHERE (sqlc.narg('vendor_id')::uuid IS NULL OR orders.vendor_id = sqlc.narg('vendor_id')::uuid)
    AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
    AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
    AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
-   AND (sqlc.narg('issue_status')::text IS NULL
-        OR EXISTS (SELECT 1 FROM order_issues i
-                    WHERE i.order_id = orders.id AND i.status = sqlc.narg('issue_status')::text))
+   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
+ LIMIT @page_limit;
+
+-- name: ListOrdersWithIssueForAdmin :many
+-- The admin's list narrowed to orders with a problem reported, open or
+-- resolved: the queue support works through.
+--
+-- It is a query of its own because of where it starts. ListOrdersForAdmin
+-- walks orders newest first and asks of each whether it has such a report,
+-- which with five reports open among a million orders is a million questions
+-- to find five (measured: a million buffers, over a second and a half). This
+-- starts from the reports, of which there are few, and looks up their orders.
+SELECT orders.*
+  FROM order_issues i
+  JOIN orders ON orders.id = i.order_id
+ WHERE i.status = @issue_status
+   AND (sqlc.narg('vendor_id')::uuid IS NULL OR orders.vendor_id = sqlc.narg('vendor_id')::uuid)
+   AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
+   AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
+   AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC

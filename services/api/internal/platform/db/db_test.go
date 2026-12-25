@@ -38,6 +38,26 @@ func TestOpenAppliesPoolLimits(t *testing.T) {
 	if timeout != "5s" {
 		t.Errorf("statement_timeout = %q, want 5s", timeout)
 	}
+
+	// Every statement is planned for the values it is run with. Left to
+	// itself Postgres keeps one plan for a prepared statement after five
+	// runs, and for the lists with optional filters that plan reads the
+	// whole table.
+	var planning string
+	if err := pool.QueryRow(ctx, "SHOW plan_cache_mode").Scan(&planning); err != nil {
+		t.Fatalf("SHOW plan_cache_mode: %v", err)
+	}
+	if planning != "force_custom_plan" {
+		t.Errorf("plan_cache_mode = %q, want force_custom_plan", planning)
+	}
+	browse, err := db.OpenBrowse(ctx, dbtest.NewDatabase(t))
+	if err != nil {
+		t.Fatalf("OpenBrowse: %v", err)
+	}
+	defer browse.Close()
+	if err := browse.QueryRow(ctx, "SHOW plan_cache_mode").Scan(&planning); err != nil || planning != "force_custom_plan" {
+		t.Errorf("browse pool: plan_cache_mode = %q (%v), want force_custom_plan", planning, err)
+	}
 }
 
 func TestOpenRejectsBadURL(t *testing.T) {
