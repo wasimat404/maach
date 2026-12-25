@@ -40,14 +40,13 @@ SELECT sqlc.embed(i), sqlc.embed(f)
    AND i.status <> 'hidden';
 
 -- name: ListEverythingOnSale :many
--- Browsing: all that these stores have to sell right now, of one category when
--- one is given. A fish the catalogue has retired is left out, as it is from
--- search.
+-- All that these stores have to sell right now. A fish the catalogue has
+-- retired is left out, as it is from search. The API keeps the answer per
+-- store and picks out a category, or the fish a search meant, from that.
 SELECT sqlc.embed(i), sqlc.embed(f)
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = ANY (@vendor_ids::uuid[])
-   AND (sqlc.narg(category)::text IS NULL OR f.category = sqlc.narg(category)::text)
    AND f.is_active
    AND i.status = 'in_stock'
    AND i.deleted_at IS NULL;

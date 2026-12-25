@@ -65,7 +65,9 @@ type app struct {
 	now    time.Time
 	hub    *orders.Hub
 	orders *orders.Service
-	push   *pushRig
+	// storefront is held so that a test can make it forget what it has read.
+	storefront *storefront.Service
+	push       *pushRig
 	// media is the bucket review photographs are kept in.
 	media *storage.Bucket
 }
@@ -120,6 +122,7 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 		t.Fatal("the order hub did not subscribe")
 	}
 	a.push = newPushRig(t, pool, rdb, log)
+	a.storefront = storefrontSvc
 	a.orders = newOrders(pool, a.hub, storefrontSvc, a.push.notified, photos, log, clock)
 	deps := routerDeps{
 		log:          log,

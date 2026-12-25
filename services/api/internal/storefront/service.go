@@ -34,7 +34,17 @@ const (
 	// keyPrefix versions every cache key. Bump it when the shape of a cached
 	// document changes, so that during a rolling deploy the old and the new
 	// code do not read each other's entries.
-	keyPrefix = "sf3:"
+	keyPrefix = "sf4:"
+
+	// rememberedCells and rememberedShops are how many documents of each
+	// kind one process keeps decoded (see redis.Local). The launch area is
+	// about 1,650 cells, and a cell's document is its stores' public details:
+	// some tens of kilobytes. A store's on-sale list is a kilobyte or so per
+	// listing. Both ceilings are several times what the launch area can fill,
+	// so in practice nothing is evicted; they are there so that memory has a
+	// ceiling at all.
+	rememberedCells = 4096
+	rememberedShops = 20000
 
 	// searchFishLimit is how many catalogue matches a search follows up on.
 	// "chingri" matches half a dozen prawns; nothing sensible matches more.
@@ -59,6 +69,11 @@ type Service struct {
 	queries *dbgen.Queries
 	catalog *catalog.Service
 	cache   *redis.Cache
+	// cells and onSale are this process's own copies of the two documents
+	// nearly every request reads: the stores near a cell, and what one store
+	// has on sale.
+	cells  *redis.Local[[]Shop]
+	onSale *redis.Local[[]Item]
 	// meanings remembers which fish recent searches turned out to mean.
 	meanings *meanings
 	// photos makes the links to the photographs of reviews.
@@ -71,6 +86,7 @@ type Service struct {
 func NewService(browse *pgxpool.Pool, cat *catalog.Service, cache *redis.Cache, photos PhotoLinker, log *zap.Logger) *Service {
 	return &Service{
 		queries: dbgen.New(browse), catalog: cat, cache: cache,
+		cells: redis.NewLocal[[]Shop](rememberedCells), onSale: redis.NewLocal[[]Item](rememberedShops),
 		meanings: newMeanings(rememberedQueries, cacheTTL, time.Now), photos: photos, log: log,
 	}
 }
@@ -112,8 +128,10 @@ func covering(candidates []Shop, at geo.Point, now time.Time) []NearbyShop {
 // Caching the superset per cell, rather than the exact answer per point, is
 // what makes the cache both shareable and correct. An exact answer is only
 // right for one point; this is right for the whole cell.
+//
+// The result is shared between requests. Callers must not modify it.
 func (s *Service) shopsNearCell(ctx context.Context, cell geo.Cell) ([]Shop, error) {
-	return redis.Fetch(ctx, s.cache, keyPrefix+"cell:"+cell.Hash, cacheTTL, func(ctx context.Context) ([]Shop, error) {
+	return redis.FetchLocal(ctx, s.cache, s.cells, keyPrefix+"cell:"+cell.Hash, cacheTTL, func(ctx context.Context) ([]Shop, error) {
 		rows, err := s.queries.ListShopsNearCell(ctx, dbgen.ListShopsNearCellParams{
 			Centre: cell.Centre(),
 			ReachM: cell.ReachMeters(),
@@ -213,19 +231,31 @@ func (s *Service) Shop(ctx context.Context, slug string, now time.Time) (Shop, [
 
 func shopKey(slug string) string { return keyPrefix + "shop:" + slug }
 
-// Forget drops a store's cached page and its first page of reviews, so that a
-// change its owner or an admin just made, or a review just written, is
-// visible on the next request instead of in half a minute. The nearby list
-// and search are keyed by place, not by store, and catch up when their
-// entries expire.
+// Forget drops a store's cached page, its first page of reviews and the list
+// of what it has on sale, so that a change its owner or an admin just made,
+// or a review just written, is visible on the next request instead of in half
+// a minute. That holds for the store's own page everywhere, and for search
+// and browsing on the pod that handled the change; the other pods' own copies
+// of the on-sale list, and the nearby list, which is keyed by place, catch up
+// when they expire.
 //
 // A failure is logged and otherwise ignored: the entries expire by themselves.
 func (s *Service) Forget(ctx context.Context, slug string) {
-	for _, key := range []string{shopKey(slug), reviewsKey(slug)} {
+	s.onSale.Drop(onSaleKey(slug))
+	for _, key := range []string{shopKey(slug), reviewsKey(slug), onSaleKey(slug)} {
 		if err := s.cache.Delete(ctx, key); err != nil {
 			s.log.Warn("could not drop a store's cached page", zap.String("slug", slug), zap.Error(err))
 		}
 	}
+}
+
+// ForgetEverything drops this process's own copies of every document, so that
+// the next request reads Redis again. Nothing in the running API needs it: a
+// test that changes the database behind the API's back does, having emptied
+// Redis the same way.
+func (s *Service) ForgetEverything() {
+	s.cells.Clear()
+	s.onSale.Clear()
 }
 
 type listedItem struct {
@@ -376,12 +406,13 @@ func Arrange(offers []Offer, n Narrowing, order Order) []Offer {
 	return kept
 }
 
-// match is the cached form of a search result, before it is known which
-// stores deliver to the exact point.
+// match is one item on sale at a store that delivers to the point asked
+// about, and where it stands among the answers: for a search, how well its
+// fish matched; for browsing, where its fish falls in the alphabet.
 type match struct {
-	VendorID uuid.UUID `json:"vendor_id"`
-	Rank     int       `json:"rank"`
-	Item     Item      `json:"item"`
+	VendorID uuid.UUID
+	Rank     int
+	Item     Item
 }
 
 // Search finds fish matching query on sale at stores that deliver to at, of
@@ -418,22 +449,21 @@ func (s *Service) Search(ctx context.Context, query, category string, at geo.Poi
 	if len(fish) == 0 {
 		return []Offer{}, nil
 	}
-	onSale, err := s.onSaleInCell(ctx, cell, category, candidates)
+	onSale, err := s.onSaleNear(ctx, cell, candidates)
 	if err != nil {
 		return nil, err
 	}
 
-	// onSale is shared with every other request reading that entry, so the
-	// matches are picked out into a slice of our own and ranked there.
 	rank := make(map[uuid.UUID]int, len(fish))
 	for i, id := range fish {
 		rank[id] = i
 	}
-	matches := make([]match, 0, len(onSale))
-	for _, m := range onSale {
-		if r, wanted := rank[m.Item.Fish.ID]; wanted {
-			m.Rank = r
-			matches = append(matches, m)
+	var matches []match
+	for _, shop := range shops {
+		for _, item := range onSale[shop.ID] {
+			if r, wanted := rank[item.Fish.ID]; wanted && (category == "" || item.Fish.Category == category) {
+				matches = append(matches, match{VendorID: shop.ID, Rank: r, Item: item})
+			}
 		}
 	}
 	return offersFrom(matches, shops, now), nil
@@ -472,24 +502,83 @@ func (s *Service) Browse(ctx context.Context, category string, at geo.Point, now
 		return []Offer{}, nil
 	}
 
-	matches, err := s.onSaleInCell(ctx, cell, category, candidates)
+	onSale, err := s.onSaleNear(ctx, cell, candidates)
 	if err != nil {
 		return nil, err
+	}
+	var matches []match
+	for _, shop := range shops {
+		for _, item := range onSale[shop.ID] {
+			if category == "" || item.Fish.Category == category {
+				matches = append(matches, match{VendorID: shop.ID, Item: item})
+			}
+		}
+	}
+
+	// A fish's rank is its place among the fish found, by English name and
+	// then by slug, which no two fish share.
+	fish := make(map[uuid.UUID]catalog.FishResponse)
+	for _, m := range matches {
+		fish[m.Item.Fish.ID] = m.Item.Fish
+	}
+	inOrder := slices.SortedFunc(maps.Values(fish), func(a, b catalog.FishResponse) int {
+		return cmp.Or(
+			cmp.Compare(strings.ToLower(a.Names[i18n.English]), strings.ToLower(b.Names[i18n.English])),
+			cmp.Compare(a.Slug, b.Slug),
+		)
+	})
+	rank := make(map[uuid.UUID]int, len(inOrder))
+	for i, f := range inOrder {
+		rank[f.ID] = i
+	}
+	for i := range matches {
+		matches[i].Rank = rank[matches[i].Item.Fish.ID]
 	}
 	return offersFrom(matches, shops, now), nil
 }
 
-// onSaleInCell returns everything on sale at the stores near a cell, of one
-// category when category is not empty. It is cached for the whole cell and
-// narrowed to the point afterwards, by offersFrom. Each category has its own
-// entry: one category is a fraction of everything, and it is what most
-// requests ask for.
+func onSaleKey(slug string) string { return keyPrefix + "onsale:" + slug }
+
+// onSaleNear returns what each of the stores near a cell has on sale, by
+// store id.
 //
-// The result is shared between requests. Callers must not modify it.
-func (s *Service) onSaleInCell(ctx context.Context, cell geo.Cell, category string, candidates []Shop) ([]match, error) {
-	return redis.Fetch(ctx, s.cache, keyPrefix+"browse:"+cell.Hash+":"+category, cacheTTL, func(ctx context.Context) ([]match, error) {
-		return s.onSaleNearCell(ctx, category, candidates)
+// It is kept per store, not per place. A store's list is the same wherever
+// the customer stands, and a store reaches a hundred cells; kept per cell,
+// every one of its listings was stored a hundred times over and fetched whole
+// by every request in each of them. Kept per store it is stored once, and a
+// pod that has read it holds it decoded (redis.Local) until it runs out.
+//
+// Stores whose lists nobody holds are read from the database together, in one
+// query. Requests in the same cell ask for the same stores, so they wait on
+// one another's read instead of repeating it.
+//
+// The lists are shared between requests. Callers must not modify them.
+func (s *Service) onSaleNear(ctx context.Context, cell geo.Cell, candidates []Shop) (map[uuid.UUID][]Item, error) {
+	keys := make([]string, len(candidates))
+	for i, shop := range candidates {
+		keys[i] = onSaleKey(shop.Slug)
+	}
+	byKey, err := redis.FetchMany(ctx, s.cache, s.onSale, "onsale:"+cell.Hash, keys, cacheTTL, func(ctx context.Context, missing []string) (map[string][]Item, error) {
+		wanted := make(map[string]struct{}, len(missing))
+		for _, key := range missing {
+			wanted[key] = struct{}{}
+		}
+		var unread []Shop
+		for i, shop := range candidates {
+			if _, ok := wanted[keys[i]]; ok {
+				unread = append(unread, shop)
+			}
+		}
+		return s.readOnSale(ctx, unread)
 	})
+	if err != nil {
+		return nil, err
+	}
+	onSale := make(map[uuid.UUID][]Item, len(candidates))
+	for i, shop := range candidates {
+		onSale[shop.ID] = byKey[keys[i]]
+	}
+	return onSale, nil
 }
 
 // offersFrom keeps the matches sold by one of shops, the stores that deliver
@@ -510,41 +599,22 @@ func offersFrom(matches []match, shops []NearbyShop, now time.Time) []Offer {
 	return offers
 }
 
-// onSaleNearCell is what Browse caches: everything shops have on sale, each
-// item ranked by where its fish falls in the alphabet.
-func (s *Service) onSaleNearCell(ctx context.Context, category string, shops []Shop) ([]match, error) {
-	if len(shops) == 0 {
-		return []match{}, nil
-	}
-	params := dbgen.ListEverythingOnSaleParams{VendorIds: make([]uuid.UUID, len(shops))}
+// readOnSale reads from the database everything shops have on sale, as one
+// list per store under its cache key. A store with nothing on sale gets an
+// empty list, which is as much worth remembering as a full one.
+func (s *Service) readOnSale(ctx context.Context, shops []Shop) (map[string][]Item, error) {
+	lists := make(map[string][]Item, len(shops))
+	keyOf := make(map[uuid.UUID]string, len(shops))
+	ids := make([]uuid.UUID, len(shops))
 	for i, shop := range shops {
-		params.VendorIds[i] = shop.ID
+		ids[i] = shop.ID
+		keyOf[shop.ID] = onSaleKey(shop.Slug)
+		lists[keyOf[shop.ID]] = []Item{}
 	}
-	if category != "" {
-		params.Category = &category
-	}
-	rows, err := s.queries.ListEverythingOnSale(ctx, params)
+	rows, err := s.queries.ListEverythingOnSale(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("storefront: list everything on sale: %w", err)
 	}
-
-	// A fish's rank is its place among the fish found, by English name and
-	// then by slug, which no two fish share.
-	fish := make(map[uuid.UUID]dbgen.Fish, len(rows))
-	for _, row := range rows {
-		fish[row.Fish.ID] = row.Fish
-	}
-	inOrder := slices.SortedFunc(maps.Values(fish), func(a, b dbgen.Fish) int {
-		return cmp.Or(
-			cmp.Compare(strings.ToLower(a.Names[i18n.English]), strings.ToLower(b.Names[i18n.English])),
-			cmp.Compare(a.Slug, b.Slug),
-		)
-	})
-	rank := make(map[uuid.UUID]int, len(inOrder))
-	for i, f := range inOrder {
-		rank[f.ID] = i
-	}
-
 	listed := make([]listedItem, len(rows))
 	for i, row := range rows {
 		listed[i] = listedItem{item: row.VendorItem, fish: row.Fish}
@@ -553,11 +623,11 @@ func (s *Service) onSaleNearCell(ctx context.Context, category string, shops []S
 	if err != nil {
 		return nil, err
 	}
-	matches := make([]match, len(items))
 	for i, item := range items {
-		matches[i] = match{VendorID: rows[i].VendorItem.VendorID, Rank: rank[rows[i].Fish.ID], Item: item}
+		key := keyOf[rows[i].VendorItem.VendorID]
+		lists[key] = append(lists[key], item)
 	}
-	return matches, nil
+	return lists, nil
 }
 
 // The three lists this package returns are each sorted by a key, and paged by
