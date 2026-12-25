@@ -147,6 +147,44 @@ from there. The third is the origin of the bucket named by `S3_KYC_BUCKET`:
 the browser may send a registering shop's documents there and show nothing
 from it. A page may reach nowhere else.
 
+## Container images
+
+Two images, both built with the repository root as the build context:
+
+```sh
+docker build -f services/api/Dockerfile -t maach-api .
+docker build -f apps/web/Dockerfile -t maach-web \
+  --build-arg NEXT_PUBLIC_API_URL=https://api.example.com \
+  --build-arg NEXT_PUBLIC_MEDIA_ORIGIN=https://<media bucket>.s3.ap-south-1.amazonaws.com \
+  --build-arg NEXT_PUBLIC_DOCUMENTS_ORIGIN=https://<documents bucket>.s3.ap-south-1.amazonaws.com .
+```
+
+`maach-api` is the API and the worker. It holds the binary and nothing else
+(no shell), runs as uid 65532 and writes nothing to disk, so it can be given a
+read-only root filesystem and no capabilities:
+
+| Command | What it runs |
+|---|---|
+| (none) | the HTTP server |
+| `worker` | the background worker |
+| `migrate up` | the schema migrations, as a one-off before a release |
+| `db-roles apply` | the database roles, once per database |
+| `probe URL` | the health check: exits 0 if the URL answers 2xx |
+
+Health checks use the image's own `probe`, since there is no `curl` inside:
+`probe http://127.0.0.1:8080/healthz` for the server, and
+`probe http://127.0.0.1:9100/healthz` for a worker, which serves that path
+beside its metrics and answers 503 once it has gone five minutes without
+finishing a round of its duties.
+
+`maach-web` is the Next.js server on port 3000. The three addresses are
+compiled into the pages and the content security policy, so an image belongs
+to the environment it was built for: build again for another, do not promote.
+The one place it writes is `/app/apps/web/.next/cache` (resized pictures);
+with a read-only root filesystem, mount something writable there.
+
+CI builds both on every pull request and runs them that way (`images`).
+
 ## Ordering locally
 
 With `make dev`, `make worker` and `make web` running, sign in as a customer at
