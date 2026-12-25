@@ -18,11 +18,31 @@ import (
 	"maach/services/api/internal/platform/redis"
 )
 
-// OTP request limits. The hourly two are from handoff section 6.
+// OTP request limits. Five an hour to a number is from handoff section 6.
 const (
 	otpRequestsPerPhone = 5
-	otpRequestsPerIP    = 20
 	otpRequestWindow    = time.Hour
+
+	// otpOpenPerIP is how many codes one client address may have asked for
+	// and not used. The handoff's limit was twenty requests an hour per
+	// address, used or not, and Indian mobile carriers put hundreds of
+	// phones behind one address: twenty people signing in from one carrier's
+	// address in an hour locked out everyone else on it.
+	//
+	// What tells a crowd of real people from one machine working through a
+	// list of numbers is what happens to the codes. People enter theirs; a
+	// machine sending messages to numbers it does not hold cannot. So a code
+	// that is used gives its place back, and an address is stopped only by
+	// codes nobody redeemed: still twenty an hour of those, which is all the
+	// old limit ever allowed an abuser.
+	otpOpenPerIP = 20
+	// otpOpenRetry is the longest a client refused for want of a place is
+	// told to wait. A place comes free the moment somebody on the address
+	// enters their code, usually within the minute.
+	otpOpenRetry = time.Minute
+	// otpRequestsPerIPHard bounds an address whatever it redeems: numbers
+	// someone does hold can be redeemed all day.
+	otpRequestsPerIPHard = 300
 
 	// otpRequestsPerPhonePerDay stops the hourly allowance from simply being
 	// used again every hour: each code is three guesses at a six-digit number,
@@ -70,6 +90,10 @@ type Login struct {
 	AccessExpiresIn  time.Duration
 	RefreshToken     string
 	RefreshExpiresAt time.Time
+	// DeviceToken marks the browser as one the number has signed in on
+	// (Devices). Set by a sign-in with a code, empty after a refresh.
+	DeviceToken     string
+	DeviceExpiresAt time.Time
 }
 
 // Service implements the sign-in flows.
@@ -80,6 +104,7 @@ type Service struct {
 	limiter *redis.Limiter
 	sms     notify.OTPSender
 	tokens  *Tokens
+	devices *Devices
 	log     *zap.Logger
 	// sendsPerMinute caps the codes sent to all numbers together.
 	sendsPerMinute int
@@ -89,7 +114,7 @@ type Service struct {
 // the most codes the installation sends in a minute, to everyone together.
 func NewService(
 	pool *pgxpool.Pool, otp *OTPStore, limiter *redis.Limiter, sms notify.OTPSender,
-	tokens *Tokens, sendsPerMinute int, log *zap.Logger,
+	tokens *Tokens, devices *Devices, sendsPerMinute int, log *zap.Logger,
 ) *Service {
 	return &Service{
 		pool:           pool,
@@ -98,6 +123,7 @@ func NewService(
 		limiter:        limiter,
 		sms:            sms,
 		tokens:         tokens,
+		devices:        devices,
 		log:            log,
 		sendsPerMinute: sendsPerMinute,
 	}
@@ -105,30 +131,61 @@ func NewService(
 
 // RequestOTP sends a sign-in code to phone and returns the challenge that must
 // come back with the code. It behaves identically whether or not the number
-// already has an account.
+// already has an account. device is the token of the browser asking, if it
+// has one (Devices).
 //
-// Four limits apply, the narrowest first so that a request one of them refuses
-// is not counted against the wider ones:
+// Five limits apply:
 //
-//   - per client address, so one machine cannot work through a list of numbers;
+//   - per client address, in all: a ceiling no address passes, whatever
+//     becomes of its codes;
+//   - per client address, unused codes: the limit that stops one machine
+//     working through a list of numbers, without stopping a carrier's worth
+//     of people who each enter the code they asked for (otpOpenPerIP);
 //   - per number and hour, and per number and day, which bound both the guesses
-//     anyone gets at a number's codes and the messages its owner is sent;
+//     anyone gets at a number's codes and the messages its owner is sent.
+//     Requests from a browser already known for the number are counted apart
+//     from everyone else's, so a stranger cannot use up the owner's;
 //   - for the whole installation per minute. Addresses are cheap to come by,
-//     and every message costs money, so the first two can be spread thin
+//     and every message costs money, so the others can be spread thin
 //     across many addresses and many numbers. The ceiling is what keeps such a
 //     run from becoming an unbounded SMS bill, at the price of sign-in being
 //     refused for everyone while it is being hit; it is logged loudly for
 //     that reason.
-func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr) (challenge string, err error) {
+//
+// A request that a later limit refuses, or whose message cannot be sent,
+// gives back the place it took among its address's unused codes.
+func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr, device string) (challenge string, err error) {
+	origin := ""
 	if ip.IsValid() {
-		if err := s.allow(ctx, "otp:ip:"+httpx.RateKey(ip), otpRequestsPerIP, otpRequestWindow); err != nil {
+		address := httpx.RateKey(ip)
+		if err := s.allow(ctx, "otp:ip:"+address, otpRequestsPerIPHard, otpRequestWindow); err != nil {
 			return "", err
 		}
+		origin = "otp:ip-open:" + address
+		place, err := s.limiter.Take(ctx, origin, otpOpenPerIP, otpRequestWindow)
+		if err != nil {
+			return "", err
+		}
+		if !place.Allowed {
+			return "", &RateLimitedError{RetryAfter: min(place.RetryAfter, otpOpenRetry)}
+		}
 	}
-	if err := s.allow(ctx, "otp:phone:"+phone, otpRequestsPerPhone, otpRequestWindow); err != nil {
+	// From here on, anything that stops the code being sent frees the place.
+	defer func() {
+		if err != nil && origin != "" {
+			s.giveBack(ctx, origin)
+		}
+	}()
+
+	// One allowance for browsers the number has signed in on, one for the rest.
+	asked := "otp:phone:"
+	if s.devices.Knows(device, phone) {
+		asked = "otp:phone-known:"
+	}
+	if err := s.allow(ctx, asked+phone, otpRequestsPerPhone, otpRequestWindow); err != nil {
 		return "", err
 	}
-	if err := s.allow(ctx, "otp:phone-day:"+phone, otpRequestsPerPhonePerDay, 24*time.Hour); err != nil {
+	if err := s.allow(ctx, asked+"day:"+phone, otpRequestsPerPhonePerDay, 24*time.Hour); err != nil {
 		return "", err
 	}
 	if err := s.allow(ctx, "otp:all", s.sendsPerMinute, time.Minute); err != nil {
@@ -140,7 +197,7 @@ func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr) (
 		return "", err
 	}
 
-	code, challenge, err := s.otp.Issue(ctx, phone)
+	code, challenge, err := s.otp.Issue(ctx, phone, origin)
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +210,14 @@ func (s *Service) RequestOTP(ctx context.Context, phone string, ip netip.Addr) (
 		return "", ErrDeliveryFailed
 	}
 	return challenge, nil
+}
+
+// giveBack frees a place among an address's unused codes. Failing to is not
+// worth failing a sign-in over: the place comes free by itself within the hour.
+func (s *Service) giveBack(ctx context.Context, origin string) {
+	if err := s.limiter.GiveBack(context.WithoutCancel(ctx), origin); err != nil {
+		s.log.Warn("could not give back a sign-in code's place; it frees itself within the hour", zap.Error(err))
+	}
 }
 
 func (s *Service) allow(ctx context.Context, key string, limit int, window time.Duration) error {
@@ -174,12 +239,18 @@ func (s *Service) VerifyOTP(ctx context.Context, phone, challenge, code, role st
 	if role != RoleCustomer && role != RoleVendor {
 		return Login{}, fmt.Errorf("auth: role %q cannot be self-assigned", role)
 	}
-	if err := s.otp.Verify(ctx, phone, challenge, code); err != nil {
+	origin, err := s.otp.Verify(ctx, phone, challenge, code)
+	if err != nil {
 		return Login{}, err
+	}
+	// The code was asked for and used: whoever asked was a person with the
+	// phone in their hand, and their address has its place back.
+	if origin != "" {
+		s.giveBack(ctx, origin)
 	}
 
 	var login Login
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		user, err := q.UpsertUserByPhone(ctx, dbgen.UpsertUserByPhoneParams{Phone: &phone, Role: role})
 		if err != nil {
@@ -194,6 +265,8 @@ func (s *Service) VerifyOTP(ctx context.Context, phone, challenge, code, role st
 	if err != nil {
 		return Login{}, err
 	}
+	// This browser is now known for the number.
+	login.DeviceToken, login.DeviceExpiresAt = s.devices.Token(phone)
 	return login, nil
 }
 

@@ -88,9 +88,13 @@ func (s *OTPStore) digest(phone, challenge, code string) string {
 // challenge the requester must present alongside it. The caller must not log
 // the code.
 //
+// origin is kept with the code and handed back by Verify when the code is
+// used: it names the place the requester was given among those its address
+// may hold, so that the place can be given back. Empty if there is none.
+//
 // An earlier code for the same number stays valid until it expires. How many
 // can be pending at once is bounded by how many may be requested.
-func (s *OTPStore) Issue(ctx context.Context, phone string) (code, challenge string, err error) {
+func (s *OTPStore) Issue(ctx context.Context, phone, origin string) (code, challenge string, err error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
 		return "", "", fmt.Errorf("auth: generate otp: %w", err)
@@ -102,7 +106,7 @@ func (s *OTPStore) Issue(ctx context.Context, phone string) (code, challenge str
 
 	key := otpKey(phone, challenge)
 	pipe := s.rdb.TxPipeline()
-	pipe.HSet(ctx, key, "h", s.digest(phone, challenge, code), "a", 0)
+	pipe.HSet(ctx, key, "h", s.digest(phone, challenge, code), "a", 0, "o", origin)
 	pipe.PExpire(ctx, key, s.ttl)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return "", "", fmt.Errorf("auth: store otp: %w", err)
@@ -120,61 +124,64 @@ func (s *OTPStore) Discard(ctx context.Context, phone, challenge string) error {
 
 // attemptScript atomically counts one verification attempt and returns the stored
 // digest, so concurrent guesses cannot exceed the attempt budget.
-// Result: {status, digest}; status 0 = no code, -1 = attempts exhausted, 1 = compare.
+// Result: {status, digest, origin}; status 0 = no code, -1 = attempts
+// exhausted, otherwise the number of this attempt, to compare.
 var attemptScript = goredis.NewScript(`
 local digest = redis.call('HGET', KEYS[1], 'h')
 if not digest then
-  return {0, ''}
+  return {0, '', ''}
 end
 local attempts = redis.call('HINCRBY', KEYS[1], 'a', 1)
 if attempts > tonumber(ARGV[1]) then
   redis.call('DEL', KEYS[1])
-  return {-1, ''}
+  return {-1, '', ''}
 end
-return {attempts, digest}
+return {attempts, digest, redis.call('HGET', KEYS[1], 'o') or ''}
 `)
 
-// Verify checks code against the one issued for phone under challenge. A
-// correct code is consumed and cannot be reused. The third wrong guess burns
-// the code. An unknown challenge is indistinguishable from a wrong code.
-func (s *OTPStore) Verify(ctx context.Context, phone, challenge, code string) error {
+// Verify checks code against the one issued for phone under challenge, and
+// returns the origin the code was issued with. A correct code is consumed and
+// cannot be reused. The third wrong guess burns the code. An unknown challenge
+// is indistinguishable from a wrong code.
+func (s *OTPStore) Verify(ctx context.Context, phone, challenge, code string) (origin string, err error) {
 	if !wellFormedChallenge(challenge) {
-		return ErrOTPInvalid
+		return "", ErrOTPInvalid
 	}
 	key := otpKey(phone, challenge)
 	res, err := attemptScript.Run(ctx, s.rdb, []string{key}, OTPMaxAttempts).Slice()
 	if err != nil {
-		return fmt.Errorf("auth: verify otp: %w", err)
+		return "", fmt.Errorf("auth: verify otp: %w", err)
 	}
-	if len(res) != 2 {
-		return fmt.Errorf("auth: verify otp: unexpected script result")
+	if len(res) != 3 {
+		return "", fmt.Errorf("auth: verify otp: unexpected script result")
 	}
 	attempts, _ := res[0].(int64)
 	stored, _ := res[1].(string)
+	origin, _ = res[2].(string)
 	switch {
 	case attempts == 0:
-		return ErrOTPInvalid
+		return "", ErrOTPInvalid
 	case attempts < 0:
-		return ErrOTPAttemptsExceeded
+		return "", ErrOTPAttemptsExceeded
 	}
 
 	if subtle.ConstantTimeCompare([]byte(stored), []byte(s.digest(phone, challenge, code))) != 1 {
 		if attempts >= OTPMaxAttempts {
 			if err := s.rdb.Del(ctx, key).Err(); err != nil {
-				return fmt.Errorf("auth: burn otp: %w", err)
+				return "", fmt.Errorf("auth: burn otp: %w", err)
 			}
-			return ErrOTPAttemptsExceeded
+			return "", ErrOTPAttemptsExceeded
 		}
-		return ErrOTPInvalid
+		return "", ErrOTPInvalid
 	}
 
 	// Single use: only the caller that actually deletes the key may proceed.
 	deleted, err := s.rdb.Del(ctx, key).Result()
 	if err != nil {
-		return fmt.Errorf("auth: consume otp: %w", err)
+		return "", fmt.Errorf("auth: consume otp: %w", err)
 	}
 	if deleted == 0 {
-		return ErrOTPInvalid
+		return "", ErrOTPInvalid
 	}
-	return nil
+	return origin, nil
 }
