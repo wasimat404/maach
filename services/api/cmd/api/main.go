@@ -212,6 +212,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		limiter,
 		newOTPSender(cfg),
 		tokens,
+		auth.NewDevices(auth.DeriveKey(cfg.AuthSecret, "device")),
 		cfg.OTPMaxSendsPerMinute,
 		log,
 	)

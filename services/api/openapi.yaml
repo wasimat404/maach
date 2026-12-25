@@ -84,9 +84,18 @@ paths:
       operationId: requestOtp
       summary: Send a 6-digit sign-in code by SMS
       description: |
-        Limited to 5 requests per phone per hour and 10 per day, and 20 per
-        client address per hour. The response is the same whether or not the
-        number has an account.
+        Limited to 5 requests per phone per hour and 10 per day. A browser
+        that has signed in as the number before (it holds the `maach_device`
+        cookie that a successful verify sets) has an allowance of its own, so
+        that a stranger asking for codes to a number cannot use up its
+        owner's.
+
+        A client address may have 20 codes outstanding that nobody has used;
+        a code that is used gives its place back, so people behind one shared
+        address are not stopped by each other. An address is also limited to
+        300 requests an hour whatever becomes of its codes.
+
+        The response is the same whether or not the number has an account.
 
         The response carries a `challenge`. Keep it and send it back with the
         code: a code can only be verified by whoever asked for it. Asking
@@ -2380,7 +2389,12 @@ components:
 
   responses:
     Login:
-      description: Signed in. Also sets the `maach_refresh` cookie (httpOnly, SameSite=Strict, 30 days).
+      description: |
+        Signed in. Also sets the `maach_refresh` cookie (httpOnly,
+        SameSite=Strict, 30 days). A sign-in with a code, as opposed to a
+        refresh, sets `maach_device` as well (the same attributes, 180 days):
+        it marks the browser as one the number has signed in on, and is read
+        only when a code is next asked for.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Login" }

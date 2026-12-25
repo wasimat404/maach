@@ -97,7 +97,7 @@ func newApp(t *testing.T, change ...func(*routerDeps)) *app {
 	limiter := redis.NewLimiter(rdb, cacheNamespace)
 	authSvc := auth.NewService(pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), auth.OTPTTL),
-		limiter, inbox, tokens, 1_000_000, log)
+		limiter, inbox, tokens, auth.NewDevices(auth.DeriveKey(testSecret, "device")), 1_000_000, log)
 	documents := vendors.NewDocuments(pool, dbtest.NewBucket(t), limiter, log)
 	catalogSvc := catalog.NewService(pool)
 	// Tests have one database, so browsing reads from the same pool.

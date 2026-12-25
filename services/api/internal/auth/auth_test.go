@@ -105,7 +105,7 @@ func newEnvSending(t *testing.T, sendsPerMinute int) *env {
 	limits := "test-" + uuid.NewString() + ":"
 	svc := auth.NewService(pool,
 		auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), auth.OTPTTL),
-		redis.NewLimiter(rdb, limits), sender, tokens, sendsPerMinute, log)
+		redis.NewLimiter(rdb, limits), sender, tokens, auth.NewDevices(auth.DeriveKey(testSecret, "device")), sendsPerMinute, log)
 
 	return &env{
 		t: t, pool: pool, rdb: rdb, sender: sender, tokens: tokens, logs: logs,
@@ -475,12 +475,12 @@ func TestOTPStoreExpiry(t *testing.T) {
 	store := auth.NewOTPStore(rdb, auth.DeriveKey(testSecret, "otp"), 150*time.Millisecond)
 	phone := dbtest.RandomPhone(t)
 
-	code, challenge, err := store.Issue(ctx(t), phone)
+	code, challenge, err := store.Issue(ctx(t), phone, "")
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if err := store.Verify(ctx(t), phone, challenge, code); !errors.Is(err, auth.ErrOTPInvalid) {
+	if _, err := store.Verify(ctx(t), phone, challenge, code); !errors.Is(err, auth.ErrOTPInvalid) {
 		t.Fatalf("Verify after expiry = %v, want ErrOTPInvalid", err)
 	}
 }
@@ -508,7 +508,7 @@ func TestOTPRequestRateLimits(t *testing.T) {
 		}
 	})
 
-	t.Run("20 per address per hour", func(t *testing.T) {
+	t.Run("20 unused codes per address", func(t *testing.T) {
 		e := newEnv(t)
 		for i := 1; i <= 20; i++ {
 			if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusOK {
@@ -516,8 +516,14 @@ func TestOTPRequestRateLimits(t *testing.T) {
 			}
 		}
 		blocked := dbtest.RandomPhone(t)
-		if res := e.requestOTP(blocked); res.Code != http.StatusTooManyRequests {
+		res := e.requestOTP(blocked)
+		if res.Code != http.StatusTooManyRequests || res.errorCode(t) != "rate_limited" {
 			t.Fatalf("21st request: %d %s", res.Code, res.Body)
+		}
+		// A place comes free when someone enters their code, so the wait
+		// that is asked for is short.
+		if retry, err := strconv.Atoi(res.Header().Get("Retry-After")); err != nil || retry < 1 || retry > 60 {
+			t.Fatalf("Retry-After = %q, want within a minute", res.Header().Get("Retry-After"))
 		}
 		// A blocked request sends nothing and stores nothing.
 		e.sender.mu.Lock()
@@ -532,6 +538,228 @@ func TestOTPRequestRateLimits(t *testing.T) {
 			t.Fatalf("other address: %d %s", res.Code, res.Body)
 		}
 	})
+}
+
+// Hundreds of phones share one address on an Indian mobile carrier. As long
+// as people enter the codes they ask for, the address is never what stops them.
+func TestACrowdBehindOneAddressSignsIn(t *testing.T) {
+	e := newEnv(t)
+	for i := 1; i <= 120; i++ {
+		phone := dbtest.RandomPhone(t)
+		if res := e.requestOTP(phone); res.Code != http.StatusOK {
+			t.Fatalf("person %d asking for a code: %d %s", i, res.Code, res.Body)
+		}
+		if res := e.verify(phone, e.sender.code(t, phone)); res.Code != http.StatusOK {
+			t.Fatalf("person %d signing in: %d %s", i, res.Code, res.Body)
+		}
+	}
+	// Every place was given back: the address holds none.
+	if held, err := e.rdb.Get(ctx(t), e.limits+"rl:otp:ip-open:"+e.ip).Int(); err != nil || held != 0 {
+		t.Fatalf("the address still holds %d places (%v) after everyone signed in", held, err)
+	}
+}
+
+func TestAnAddressIsStoppedOnlyByCodesNobodyUsed(t *testing.T) {
+	e := newEnv(t)
+	asked := make([]string, 20)
+	for i := range asked {
+		asked[i] = dbtest.RandomPhone(t)
+		if res := e.requestOTP(asked[i]); res.Code != http.StatusOK {
+			t.Fatalf("request %d: %d %s", i+1, res.Code, res.Body)
+		}
+	}
+	// Stopped. Asking again and again while stopped costs nothing more.
+	for range 30 {
+		if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusTooManyRequests {
+			t.Fatalf("a 21st unused code: %d %s", res.Code, res.Body)
+		}
+	}
+
+	// A wrong guess is not a used code.
+	if res := e.verify(asked[0], wrongCode(e.sender.code(t, asked[0]))); res.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong code: %d", res.Code)
+	}
+	if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("after a wrong guess: %d, want still stopped", res.Code)
+	}
+
+	// One person enters their code: one place, and exactly one.
+	if res := e.verify(asked[1], e.sender.code(t, asked[1])); res.Code != http.StatusOK {
+		t.Fatalf("sign in: %d %s", res.Code, res.Body)
+	}
+	if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusOK {
+		t.Fatalf("after one sign-in: %d %s, want a place", res.Code, res.Body)
+	}
+	if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("a second request after one sign-in: %d, want stopped again", res.Code)
+	}
+
+	// A code used twice gives back once.
+	if res := e.verify(asked[1], e.sender.code(t, asked[1])); res.Code != http.StatusUnauthorized {
+		t.Fatalf("the same code again: %d", res.Code)
+	}
+	if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("after replaying a used code: %d, want still stopped", res.Code)
+	}
+}
+
+// A request that never became a message does not hold a place: one refused
+// because its number has had too many, or one the provider would not take.
+func TestARequestThatSendsNothingHoldsNoPlace(t *testing.T) {
+	e := newEnv(t)
+	busy := dbtest.RandomPhone(t)
+	for i := 1; i <= 5; i++ {
+		if res := e.requestOTP(busy); res.Code != http.StatusOK {
+			t.Fatalf("request %d: %d", i, res.Code)
+		}
+	}
+	// Twenty more for the same number are refused for the number's sake.
+	for range 20 {
+		if res := e.requestOTP(busy); res.Code != http.StatusTooManyRequests {
+			t.Fatalf("a 6th code to one number: %d", res.Code)
+		}
+	}
+	// And ten the provider turns away.
+	e.sender.fail = true
+	for range 10 {
+		if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusServiceUnavailable {
+			t.Fatalf("undeliverable: %d", res.Code)
+		}
+	}
+	e.sender.fail = false
+
+	// Five places are held, by the five codes that were sent. Fifteen remain.
+	for i := 1; i <= 15; i++ {
+		if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusOK {
+			t.Fatalf("request %d of the remaining fifteen: %d %s", i, res.Code, res.Body)
+		}
+	}
+	if res := e.requestOTP(dbtest.RandomPhone(t)); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("a 21st unused code: %d", res.Code)
+	}
+}
+
+// Numbers somebody really holds can be redeemed all day, so there is a
+// ceiling that redeeming does not lift.
+func TestAnAddressHasACeilingWhateverItRedeems(t *testing.T) {
+	e := newEnv(t)
+	for i := 1; i <= 300; i++ {
+		phone := dbtest.RandomPhone(t)
+		if res := e.requestOTP(phone); res.Code != http.StatusOK {
+			t.Fatalf("request %d: %d %s", i, res.Code, res.Body)
+		}
+		if res := e.verify(phone, e.sender.code(t, phone)); res.Code != http.StatusOK {
+			t.Fatalf("sign-in %d: %d", i, res.Code)
+		}
+	}
+	res := e.requestOTP(dbtest.RandomPhone(t))
+	if res.Code != http.StatusTooManyRequests {
+		t.Fatalf("a 301st code in the hour: %d %s", res.Code, res.Body)
+	}
+	if retry, err := strconv.Atoi(res.Header().Get("Retry-After")); err != nil || retry < 61 || retry > 3600 {
+		t.Fatalf("Retry-After = %q, want the rest of the hour", res.Header().Get("Retry-After"))
+	}
+}
+
+func (r response) cookie(name string) *http.Cookie {
+	for _, c := range r.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+// Anyone can ask for a code to anyone's number. A stranger who uses up a
+// number's allowance must not keep its owner out of a browser they have
+// already signed in on.
+func TestAStrangerCannotUseUpTheOwnersCodes(t *testing.T) {
+	e := newEnv(t)
+	owner := dbtest.RandomPhone(t)
+	home := e.ip
+
+	// The owner signs in once, and the browser is given a token for the number.
+	if res := e.requestOTP(owner); res.Code != http.StatusOK {
+		t.Fatal(res.Code)
+	}
+	signedIn := e.verify(owner, e.sender.code(t, owner))
+	device := signedIn.cookie(auth.DeviceCookieName)
+	if device == nil {
+		t.Fatal("no device cookie after signing in with a code")
+	}
+	if !device.HttpOnly || !device.Secure || device.SameSite != http.SameSiteStrictMode || device.Path != "/v1/auth" ||
+		time.Until(device.Expires) < 170*24*time.Hour {
+		t.Errorf("device cookie = %+v; want HttpOnly, Secure, SameSite=Strict, limited to /v1/auth, for about 180 days", device)
+	}
+	if strings.Contains(device.Value, strings.TrimPrefix(owner, "+")) {
+		t.Error("the device token carries the phone number")
+	}
+
+	// A stranger, somewhere else, asks for the owner's codes until refused.
+	e.ip = dbtest.RandomIP(t).String()
+	for {
+		if res := e.requestOTP(owner); res.Code == http.StatusTooManyRequests {
+			break
+		} else if res.Code != http.StatusOK {
+			t.Fatalf("stranger: %d", res.Code)
+		}
+	}
+	// Refused without the token, from the owner's own address as well.
+	e.ip = home
+	if res := e.requestOTP(owner); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("the owner's number with no token: %d, want refused", res.Code)
+	}
+
+	withDevice := func(phone string, c *http.Cookie) response {
+		res := e.post("/otp/request", map[string]string{"phone": phone}, c)
+		if res.Code == http.StatusOK {
+			var body struct {
+				Challenge string `json:"challenge"`
+			}
+			res.json(t, &body)
+			e.challenges[phone] = body.Challenge
+		}
+		return res
+	}
+	// The owner's browser still gets a code, and it signs them in.
+	if res := withDevice(owner, device); res.Code != http.StatusOK {
+		t.Fatalf("the owner's own browser: %d %s", res.Code, res.Body)
+	}
+	if res := e.verify(owner, e.sender.code(t, owner)); res.Code != http.StatusOK {
+		t.Fatalf("the owner signing in: %d %s", res.Code, res.Body)
+	}
+	// The token has an allowance of its own, not an unlimited one.
+	for i := 2; i <= 5; i++ {
+		if res := withDevice(owner, device); res.Code != http.StatusOK {
+			t.Fatalf("known browser, request %d: %d", i, res.Code)
+		}
+	}
+	if res := withDevice(owner, device); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("known browser, 6th request: %d, want refused", res.Code)
+	}
+
+	// The token is for one number. For another it is no token at all.
+	other := dbtest.RandomPhone(t)
+	e.ip = dbtest.RandomIP(t).String()
+	for i := 1; i <= 5; i++ {
+		if res := withDevice(other, device); res.Code != http.StatusOK {
+			t.Fatalf("another number, request %d: %d", i, res.Code)
+		}
+	}
+	if res := withDevice(other, device); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("another number's 6th code, with the owner's token: %d, want refused", res.Code)
+	}
+	// Nor is anything that was not made here.
+	for _, forged := range []string{"", "x", "zzzzzz.AAAA", device.Value + "A", strings.Repeat("a", 500)} {
+		e.ip = dbtest.RandomIP(t).String()
+		if res := withDevice(owner, &http.Cookie{Name: auth.DeviceCookieName, Value: forged}); res.Code != http.StatusTooManyRequests {
+			t.Errorf("a made-up token %q got the owner a code: %d", forged, res.Code)
+		}
+	}
+	// A refresh does not hand out a token: only entering a code does.
+	if refreshed := e.post("/refresh", nil, signedIn.refreshCookie(t)); refreshed.Code != http.StatusOK || refreshed.cookie(auth.DeviceCookieName) != nil {
+		t.Errorf("refresh: %d, device cookie %v; want 200 and none", refreshed.Code, refreshed.cookie(auth.DeviceCookieName))
+	}
 }
 
 func TestOTPRequestCeilings(t *testing.T) {

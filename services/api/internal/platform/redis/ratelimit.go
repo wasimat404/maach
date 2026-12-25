@@ -58,3 +58,61 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit int, window time.
 	}
 	return Decision{Allowed: false, RetryAfter: ttl}, nil
 }
+
+// Counting places that are held and may be given back is a different thing
+// from counting events, and needs a different rule for what a refusal costs.
+// Allow counts every call, refused ones included, which is right for "this
+// many attempts": trying again while blocked must not help. A place that is
+// given back when its holder is done would be poisoned by that: refused
+// requests would push the count past the limit, and no amount of giving back
+// would bring it under again before the window ran out.
+var takeScript = goredis.NewScript(`
+local held = tonumber(redis.call('GET', KEYS[1]) or '0')
+if held >= tonumber(ARGV[1]) then
+  return {0, redis.call('PTTL', KEYS[1])}
+end
+held = redis.call('INCR', KEYS[1])
+if held == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return {1, redis.call('PTTL', KEYS[1])}
+`)
+
+// Never below nothing, and never bringing back a key that has expired: a
+// place given back after its window ended was already free.
+var giveBackScript = goredis.NewScript(`
+local held = tonumber(redis.call('GET', KEYS[1]) or '0')
+if held > 0 then
+  redis.call('DECR', KEYS[1])
+end
+return held
+`)
+
+// Take holds one of limit places under key and reports whether there was one
+// to hold. A refusal holds nothing and costs nothing. Places not given back
+// are all released together, window after the first of them was taken.
+func (l *Limiter) Take(ctx context.Context, key string, limit int, window time.Duration) (Decision, error) {
+	res, err := takeScript.Run(ctx, l.client, []string{l.namespace + "rl:" + key}, limit, window.Milliseconds()).Int64Slice()
+	if err != nil {
+		return Decision{}, fmt.Errorf("ratelimit: %w", err)
+	}
+	if len(res) != 2 {
+		return Decision{}, fmt.Errorf("ratelimit: unexpected script result %v", res)
+	}
+	if res[0] == 1 {
+		return Decision{Allowed: true}, nil
+	}
+	ttl := time.Duration(res[1]) * time.Millisecond
+	if ttl < 0 {
+		ttl = window
+	}
+	return Decision{Allowed: false, RetryAfter: ttl}, nil
+}
+
+// GiveBack releases one place held under key.
+func (l *Limiter) GiveBack(ctx context.Context, key string) error {
+	if err := giveBackScript.Run(ctx, l.client, []string{l.namespace + "rl:" + key}).Err(); err != nil {
+		return fmt.Errorf("ratelimit: give back: %w", err)
+	}
+	return nil
+}

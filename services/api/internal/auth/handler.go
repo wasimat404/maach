@@ -70,7 +70,11 @@ func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Bind(w, r, &body) {
 		return
 	}
-	challenge, err := h.svc.RequestOTP(r.Context(), body.Phone, httpx.ClientIP(r, h.trustedProxyHops))
+	device := ""
+	if c, err := r.Cookie(DeviceCookieName); err == nil {
+		device = c.Value
+	}
+	challenge, err := h.svc.RequestOTP(r.Context(), body.Phone, httpx.ClientIP(r, h.trustedProxyHops), device)
 	var limited *RateLimitedError
 	switch {
 	case errors.As(err, &limited):
@@ -162,6 +166,13 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) writeLogin(w http.ResponseWriter, r *http.Request, login Login) {
 	httpx.AddLogField(r.Context(), "user_id", login.User.ID.String())
 	http.SetCookie(w, h.refreshCookie(login.RefreshToken, login.RefreshExpiresAt))
+	if login.DeviceToken != "" {
+		// Sent with the next request for a code, and with nothing else: the
+		// same attributes as the refresh cookie, for the same reasons.
+		device := h.refreshCookie(login.DeviceToken, login.DeviceExpiresAt) //nolint:gosec // G124: Secure follows the environment, as for the refresh cookie
+		device.Name = DeviceCookieName
+		http.SetCookie(w, device)
+	}
 	httpx.WriteJSON(w, http.StatusOK, LoginResponse{
 		Access:    login.AccessToken,
 		TokenType: "Bearer",
