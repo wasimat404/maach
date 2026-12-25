@@ -1021,3 +1021,13 @@ Roadmap findings N1 and N2 (`docs/audit/NEXT_IMPLEMENTATION_ROADMAP.md`).
 - **Migrations never go through the pooler** (`DATABASE_MIGRATE_URL`): they hold a session lock, which transaction pooling cannot keep. `api migrate` refuses to guess.
 - **Two database roles**, `maach_app` (rows only, no schema changes, cannot switch off the trigger that keeps order history append-only) and `maach_browse` (read-only). The pooled test run signs in as `maach_app`, so the whole suite is also the test that the application needs nothing more than that role has.
 - **The role scripts are compiled into the binary** (`api db-roles`, `api db-roles apply`) so that what is tested is what is run.
+
+## After the audit: sign-in limits (2026-12-25)
+
+Roadmap finding N14 (audit A12 and S3).
+
+- **An address is limited by the codes nobody used, not by the codes it asked for.** *This departs from the handoff*, whose limit is "20/ip/hour". Indian mobile carriers put hundreds of phones behind one address, so twenty people signing in from one carrier in an hour locked out the rest. A code that is used now gives its place back; an address may have twenty outstanding. An abuser sending messages to numbers they do not hold is stopped exactly where they were before, at twenty an hour. A crowd of real people is not stopped at all.
+- **Three hundred an hour per address whatever is redeemed**, because numbers somebody does hold can be redeemed all day.
+- **A request that sends nothing holds no place**: one refused because its number has had too many, or one the SMS provider would not take.
+- **A browser that has signed in as a number has its own allowance for that number** (`maach_device`, an HMAC over the number and an expiry; 180 days). Anyone can ask for a code to anyone's number, and five an hour was the whole allowance, so a stranger could keep an owner out. Now the stranger exhausts the strangers' five and the owner's own browser still has its five. The token unlocks nothing else: signing in still takes the code.
+- **What remains open:** an owner on a new device, with no token, can still be kept out for an hour by someone asking for their codes. Closing that needs a second proof of the person (a CAPTCHA, or app attestation), which is a product decision.
