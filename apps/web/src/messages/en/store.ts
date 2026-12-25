@@ -153,12 +153,13 @@ export const store = {
   orders: {
     title: "Orders",
     back: "Orders",
-    piles: { label: "Which orders", new: "New", "in-hand": "In hand", done: "Done" },
+    piles: { label: "Which orders", new: "New", "in-hand": "In hand", cash: "Cash", done: "Done" },
     // "New 2", on the chip, when there are any.
     counted: (pile: string, count: number) => `${pile} ${count}`,
     empty: {
       new: "No new orders. One will appear here the moment it is placed.",
       "in-hand": "Nothing in hand. Accepted orders stay here until they are delivered.",
+      cash: "No cash to record. A delivered order stays here until you say what you were paid.",
       done: "No finished orders yet.",
     },
     failed: "Your orders could not be loaded.",
@@ -206,6 +207,28 @@ export const store = {
     collect: (total: string) => `Collect ${total} in cash at the door.`,
     collected: (total: string) => `${total} collected in cash.`,
     nothingDue: "Nothing to collect.",
+    // A delivered order whose cash the shop has not yet said it took.
+    cashDue: "Cash not recorded yet",
+    cashDesk: {
+      heading: "Cash at the door",
+      ask: (total: string) => `The order came to ${total}. How much did the customer pay?`,
+      full: (total: string) => `Took ${total}`,
+      other: "A different amount",
+      amountLabel: "Cash taken, in rupees",
+      noteLabel: "Why less than the bill?",
+      noteHelp: "The customer and MAACH support will see this.",
+      record: "Record it",
+      back: "Back",
+      problems: {
+        amount: "Enter the amount in rupees, such as 300 or 300.50.",
+        tooMuch: (total: string) => `That is more than the order came to, which was ${total}.`,
+        needsNote: "Say why less than the bill was taken.",
+      },
+      failed: "It was not recorded. Press again; recording the same amount twice counts once.",
+      recorded: (amount: string, when: string) => `${amount} taken in cash, recorded ${when}.`,
+      short: (amount: string, total: string) => `${amount} taken of ${total}. MAACH support will settle the difference.`,
+      reason: (note: string) => `Reason given: ${note}`,
+    },
     declinedBecause: (reason: string) => `Declined: ${reason}`,
     problem: {
       heading: "The customer reported a problem",
@@ -235,6 +258,12 @@ export const store = {
       delivered: "Delivered today",
       takings: "Taken today",
     },
+    // Delivered orders whose cash has not been recorded, and what the
+    // shop and MAACH owe each other by the ledger.
+    cashToRecord: (count: number) => (count === 1 ? "1 delivery with cash to record" : `${count} deliveries with cash to record`),
+    recordCash: "Record it",
+    owes: (amount: string) => `You owe MAACH ${amount} in commission.`,
+    owedToYou: (amount: string) => `MAACH owes you ${amount}.`,
     seeOrders: "See orders",
     low: {
       heading: "Running low",

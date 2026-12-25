@@ -42,6 +42,9 @@ export const errors = {
     sku_taken: "Another of your listings already has that code.",
     store_not_approved: "Your shop is not approved to do that yet.",
     already_registered: "Your shop is already with MAACH.",
+    cash_already_recorded: "A different amount is already recorded for this order. Contact MAACH support to change it.",
+    cash_before_delivery: "Cash can be recorded once the order has been delivered.",
+    not_cash_order: "This order was paid for online; there is no cash to record.",
     no_open_day: "A shop that takes orders needs at least one day it is open. Open a day first.",
   },
 };

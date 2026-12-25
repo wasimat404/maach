@@ -46,9 +46,12 @@ func TestAStoresDayAtAGlance(t *testing.T) {
 		t.Fatalf("cancel: %d", res.status)
 	}
 
+	// Takings are cash recorded, which is its own test (cash_test.go); here
+	// the two deliveries are still to be recorded.
 	busy := m.stats()
-	if busy.AwaitingCount != 1 || busy.InProgressCount != 1 || busy.ReceivedToday != 6 || busy.DeliveredToday != 2 || busy.RevenueTodayPaise != 64000 {
-		t.Errorf("Tuesday at ten: %+v, want 1 waiting, 1 in progress, 6 received, 2 delivered for Rs 640", busy)
+	if busy.AwaitingCount != 1 || busy.InProgressCount != 1 || busy.ReceivedToday != 6 || busy.DeliveredToday != 2 ||
+		busy.RevenueTodayPaise != 0 || busy.CashToRecordCount != 2 || busy.CashToRecordPaise != 64000 {
+		t.Errorf("Tuesday at ten: %+v, want 1 waiting, 1 in progress, 6 received, 2 delivered with Rs 640 to record", busy)
 	}
 
 	t.Run("the day turns at midnight in India, not in UTC", func(t *testing.T) {
@@ -86,8 +89,8 @@ func TestAStoresDayAtAGlance(t *testing.T) {
 		if o.DeliveredAt == nil || !o.DeliveredAt.Equal(a.now) {
 			t.Errorf("delivered_at = %v, want the service's clock, %v", o.DeliveredAt, a.now)
 		}
-		if s := m.stats(); s.ReceivedToday != 0 || s.DeliveredToday != 1 || s.RevenueTodayPaise != 32000 || s.InProgressCount != 0 {
-			t.Errorf("Wednesday at nine: %+v, want nothing received, 1 delivered for Rs 320", s)
+		if s := m.stats(); s.ReceivedToday != 0 || s.DeliveredToday != 1 || s.InProgressCount != 0 {
+			t.Errorf("Wednesday at nine: %+v, want nothing received and 1 delivered", s)
 		}
 	})
 }

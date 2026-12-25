@@ -190,7 +190,7 @@ SELECT c.relname,
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
    AND c.relname NOT IN ('goose_db_version', 'spatial_ref_sys')
    -- An append-only log has nothing to update; see the next subtest.
-   AND c.relname <> 'order_events'`
+   AND c.relname NOT IN ('order_events', 'cash_collections', 'ledger_transfers', 'ledger_entries')`
 		rows, err := pool.Query(ctx, q)
 		if err != nil {
 			t.Fatalf("query: %v", err)
@@ -222,23 +222,34 @@ SELECT c.relname,
 		}
 	})
 
-	t.Run("the order history is append-only", func(t *testing.T) {
-		var createdAt, refusesUpdate bool
-		err := pool.QueryRow(ctx, `
+	// The order history and the records of money are logs: a row is a fact
+	// that happened, and is never changed. Each has when it was written and a
+	// trigger that refuses a change; none has an updated_at to maintain.
+	t.Run("the order history and the records of money are append-only", func(t *testing.T) {
+		for table, refuser := range map[string]string{
+			"order_events":     "order_events_are_append_only",
+			"cash_collections": "money_rows_are_append_only",
+			"ledger_transfers": "money_rows_are_append_only",
+			"ledger_entries":   "money_rows_are_append_only",
+		} {
+			var createdAt, refusesUpdate bool
+			err := pool.QueryRow(ctx, `
 SELECT EXISTS (SELECT 1 FROM information_schema.columns
-                WHERE table_schema = 'public' AND table_name = 'order_events' AND column_name = 'created_at'
+                WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'created_at'
                   AND udt_name = 'timestamptz' AND is_nullable = 'NO' AND column_default = 'now()'),
        EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
-                WHERE tg.tgrelid = 'order_events'::regclass AND NOT tg.tgisinternal
-                  AND p.proname = 'order_events_are_append_only')`).Scan(&createdAt, &refusesUpdate)
-		if err != nil {
-			t.Fatalf("query: %v", err)
-		}
-		if !createdAt {
-			t.Error("order_events must have created_at as timestamptz NOT NULL DEFAULT now()")
-		}
-		if !refusesUpdate {
-			t.Error("order_events has no trigger refusing updates")
+                WHERE tg.tgrelid = $1::regclass AND NOT tg.tgisinternal
+                  -- tgtype bit 4 is UPDATE: the trigger fires on one.
+                  AND tg.tgtype & 16 <> 0 AND p.proname = $2)`, table, refuser).Scan(&createdAt, &refusesUpdate)
+			if err != nil {
+				t.Fatalf("%s: %v", table, err)
+			}
+			if !createdAt {
+				t.Errorf("%s must have created_at as timestamptz NOT NULL DEFAULT now()", table)
+			}
+			if !refusesUpdate {
+				t.Errorf("%s has no trigger refusing updates", table)
+			}
 		}
 	})
 

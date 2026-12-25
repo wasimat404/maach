@@ -40,6 +40,10 @@ export const notifications: typeof source = {
         title: (number) => `ऑर्डर ${number} की आपकी शिकायत का जवाब`,
         body: null,
       },
+      cash_recorded: {
+        title: () => "भुगतान दर्ज हुआ",
+        body: (number) => `ऑर्डर ${number} के लिए दुकान ने मिला हुआ नकद दर्ज किया है। रकम देखने के लिए ऑर्डर खोलें।`,
+      },
     },
     store: {
       order_placed: {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { minutesToAnswer, nextStep, PILES } from "./store-orders.ts";
+import { minutesToAnswer, nextStep, pileNamed, pileQuery, PILES } from "./store-orders.ts";
 
 test("each status has one next step, until the order has arrived or fallen through", () => {
   assert.equal(nextStep("placed"), "accept");
@@ -19,6 +19,21 @@ test("every status a shop sees is in one pile, and a pile with a next step is no
   assert.equal(new Set(piled).size, piled.length);
   assert.ok([...PILES.new, ...PILES["in-hand"]].every((status) => nextStep(status) !== null));
   assert.ok(PILES.done.every((status) => nextStep(status) === null));
+});
+
+test("the cash pile is delivered orders with cash still owed, and the others ask for no payment", () => {
+  assert.deepEqual(pileQuery("cash"), { status: ["delivered"], payment: "cod_due" });
+  for (const pile of ["new", "in-hand", "done"] as const) {
+    assert.deepEqual(pileQuery(pile), { status: [...PILES[pile]] });
+  }
+});
+
+test("a link can name a pile, and anything else is the new orders", () => {
+  assert.equal(pileNamed("cash"), "cash");
+  assert.equal(pileNamed("in-hand"), "in-hand");
+  for (const other of [undefined, "", "paid", "toString", "__proto__"]) {
+    assert.equal(pileNamed(other), "new");
+  }
 });
 
 test("the minutes left to answer are whole ones that have not begun", () => {

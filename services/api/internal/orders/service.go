@@ -270,7 +270,10 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 			CuttingPaise:     int32(quoted.Totals.CuttingPaise),     //nolint:gosec // bounded by MaxTotalPaise
 			DeliveryFeePaise: int32(quoted.Totals.DeliveryFeePaise), //nolint:gosec // an int32 column to begin with
 			TotalPaise:       int32(quoted.Totals.TotalPaise),       //nolint:gosec // bounded by MaxTotalPaise
-			CustomerNote:     in.Note, PlacedAt: &now,
+			// The rate as it stands today. The order keeps it whatever the
+			// shop's rate becomes.
+			CommissionBps: quoted.Store.CommissionBps,
+			CustomerNote:  in.Note, PlacedAt: &now,
 			IdempotencyKey: in.IdempotencyKey, RequestHash: hash,
 		})
 		if err != nil {
@@ -410,6 +413,7 @@ func isOurs(err error) bool {
 		ErrPhotoMissing, ErrPhotoInvalid, ErrTooManyPhotos,
 		ErrIssueNotDelivered, ErrIssueTooLate, ErrAlreadyReported, ErrIssueNeedsPhoto, ErrIssueNeedsNote,
 		ErrNoIssue, ErrIssueResolved,
+		ErrNotCashOrder, ErrCashBeforeDelivery, ErrCashAlreadyRecorded, ErrCashMoreThanDue, ErrCashShortNeedsNote,
 	} {
 		if errors.Is(err, known) {
 			return true
@@ -603,16 +607,12 @@ func refreshDeliveryTime(ctx context.Context, q *dbgen.Queries, vendorID uuid.UU
 }
 
 // paymentAfter is the payment status an order has once it reaches a status.
-// Cash is collected at the door, so a cash order is paid when it is delivered
-// and owes nothing if it never gets there.
+//
+// A cash order that ends before delivery owes nothing. One that is delivered
+// still owes its cash: delivering is the shop's word that the fish arrived,
+// not that it was paid for, and the two are recorded separately (RecordCash).
 func paymentAfter(o dbgen.Order, to string) string {
-	if o.PaymentMethod != PaymentCOD {
-		return o.PaymentStatus
-	}
-	switch {
-	case to == StatusDelivered:
-		return PaymentPaid
-	case givesStockBack(to):
+	if o.PaymentMethod == PaymentCOD && givesStockBack(to) {
 		return PaymentVoid
 	}
 	return o.PaymentStatus
@@ -750,6 +750,14 @@ func (s *Service) summarise(ctx context.Context, orders []dbgen.Order) ([]Summar
 	for i := range issues {
 		out[position[issues[i].OrderID]].Issue = &issues[i]
 	}
+	collections, err := s.q.ListCashCollectionsForOrders(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("orders: list cash collections: %w", err)
+	}
+	for _, row := range collections {
+		cash := cashOf(row)
+		out[position[row.OrderID]].Cash = &cash
+	}
 	return out, nil
 }
 
@@ -814,6 +822,10 @@ type Filter struct {
 	// Issue, when not empty, keeps the orders with a problem reported that is
 	// in that state: IssueOpen or IssueResolved.
 	Issue string
+	// Payment, when not empty, keeps the orders in that payment status. The
+	// store's and the admin's lists offer it: "delivered, cash not yet
+	// recorded" is a list a store works through.
+	Payment string
 }
 
 // issueStatus is f.Issue as the queries take it: nil for no narrowing.
@@ -822,6 +834,14 @@ func (f Filter) issueStatus() *string {
 		return nil
 	}
 	return &f.Issue
+}
+
+// paymentStatus is f.Payment as the queries take it: nil for no narrowing.
+func (f Filter) paymentStatus() *string {
+	if f.Payment == "" {
+		return nil
+	}
+	return &f.Payment
 }
 
 // likeEscaper makes text match itself inside a LIKE pattern.
@@ -862,7 +882,7 @@ func (s *Service) ListForVendor(ctx context.Context, vendorID uuid.UUID, f Filte
 	at, id := p.before()
 	rows, err := s.q.ListOrdersForVendor(ctx, dbgen.ListOrdersForVendorParams{
 		VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
-		IssueStatus:     f.issueStatus(),
+		IssueStatus: f.issueStatus(), PaymentStatus: f.paymentStatus(),
 		BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 	})
 	if err != nil {
@@ -882,13 +902,14 @@ func (s *Service) ListForAdmin(ctx context.Context, vendorID uuid.NullUUID, f Fi
 		// The queue of reported problems starts from the reports, not from
 		// every order there has ever been.
 		rows, err = s.q.ListOrdersWithIssueForAdmin(ctx, dbgen.ListOrdersWithIssueForAdminParams{
-			IssueStatus: *issue,
-			VendorID:    vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+			IssueStatus: *issue, PaymentStatus: f.paymentStatus(),
+			VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
 			BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 		})
 	} else {
 		rows, err = s.q.ListOrdersForAdmin(ctx, dbgen.ListOrdersForAdminParams{
 			VendorID: vendorID, Statuses: f.Statuses, MadeFrom: f.From, MadeBefore: f.Before,
+			PaymentStatus:   f.paymentStatus(),
 			BeforeCreatedAt: at, BeforeID: id, PageLimit: p.Limit,
 		})
 	}

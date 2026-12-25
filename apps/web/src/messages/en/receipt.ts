@@ -28,6 +28,8 @@ export const receipt = {
   paid: "Paid",
   due: "To pay when it arrives",
   nothingDue: "Nothing to pay",
+  partPaid: (amount: string) => `${amount} paid`,
+  unrecorded: "Not yet recorded by the shop",
   print: "Print or save as PDF",
   // Under everything. A tax invoice is a legal document with its own
   // requirements; this is not one, and says so.

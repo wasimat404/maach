@@ -1,0 +1,16 @@
+Recording cash, checked in a browser (Chromium, 360x760) against a stack built from
+the cash-and-ledger branch: API on :8480, web on :3480, a database of its own.
+2026-12-25. A customer places two cash orders through the API; the shop's owner
+takes them to the door in the browser and records the cash, one in full and one
+short; the customer then looks at both. The script is beside this file.
+
+$ node cash-collection-in-the-browser.mjs <directory for screenshots>
+
+ok  two cash orders placed: FC-20009 and FC-20010, ₹425 each
+ok  a delivered order is not shown as paid; the shop is asked what the customer paid
+ok  the whole bill is recorded with one press, and the desk becomes the record
+ok  the shop's home counts the delivery still to record, and says what it owes in commission
+ok  the cash pile holds the delivery whose cash is not recorded, not the one that is, and leads to it
+ok  a slip, too much, and less with no reason are each stopped; less with its reason is recorded as short
+ok  the customer's order and receipt show what the shop recorded, for both orders
+ok  no console errors

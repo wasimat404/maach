@@ -70,11 +70,11 @@ UPDATE vendor_items
 -- name: CreateOrder :one
 INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location,
                     status, payment_method, payment_status,
-                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise,
+                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise, commission_bps,
                     customer_note, placed_at, idempotency_key, request_hash)
 VALUES (@customer_id, @vendor_id, @address_id, @address_snapshot, @delivery_location,
         @status, @payment_method, @payment_status,
-        @subtotal_paise, @cutting_paise, @delivery_fee_paise, @total_paise,
+        @subtotal_paise, @cutting_paise, @delivery_fee_paise, @total_paise, @commission_bps,
         @customer_note, @placed_at, @idempotency_key, @request_hash)
 RETURNING *;
 
@@ -197,6 +197,7 @@ SELECT *
    AND (sqlc.narg('issue_status')::text IS NULL
         OR EXISTS (SELECT 1 FROM order_issues i
                     WHERE i.order_id = orders.id AND i.status = sqlc.narg('issue_status')::text))
+   AND (sqlc.narg('payment_status')::text IS NULL OR orders.payment_status = sqlc.narg('payment_status')::text)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
@@ -213,6 +214,7 @@ SELECT *
    AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
    AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
    AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
+   AND (sqlc.narg('payment_status')::text IS NULL OR orders.payment_status = sqlc.narg('payment_status')::text)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
@@ -235,6 +237,7 @@ SELECT orders.*
    AND (sqlc.narg('statuses')::text[] IS NULL OR orders.status = ANY (sqlc.narg('statuses')::text[]))
    AND (sqlc.narg('made_from')::timestamptz IS NULL OR orders.created_at >= sqlc.narg('made_from')::timestamptz)
    AND (sqlc.narg('made_before')::timestamptz IS NULL OR orders.created_at < sqlc.narg('made_before')::timestamptz)
+   AND (sqlc.narg('payment_status')::text IS NULL OR orders.payment_status = sqlc.narg('payment_status')::text)
    AND (sqlc.narg('before_created_at')::timestamptz IS NULL
         OR (orders.created_at, orders.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
@@ -346,7 +349,13 @@ SELECT * FROM reviews WHERE order_id = ANY (@order_ids::uuid[]);
 -- name: VendorOrderStats :one
 -- The store's day at a glance. Each count walks one index and only the rows
 -- it counts: open orders by (vendor, status), the day's orders by when they
--- were placed, the day's deliveries by when they were delivered.
+-- were placed, the day's deliveries by when they were delivered, the day's
+-- takings by when the cash was recorded.
+--
+-- Revenue is money that came in, not orders that went out: the cash recorded
+-- as collected today. Delivered orders whose cash has not been recorded are
+-- counted on their own, from any day, because they are what the shop still
+-- has to do.
 SELECT
     (SELECT count(*) FROM orders o
       WHERE o.vendor_id = @vendor_id AND o.status = 'placed')::integer AS awaiting,
@@ -357,8 +366,12 @@ SELECT
       WHERE o.vendor_id = @vendor_id AND o.placed_at >= @since)::integer AS received,
     (SELECT count(*) FROM orders o
       WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::integer AS delivered,
+    (SELECT coalesce(sum(c.collected_paise), 0) FROM cash_collections c
+      WHERE c.vendor_id = @vendor_id AND c.collected_at >= @since)::bigint AS revenue_paise,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = @vendor_id AND o.status = 'delivered' AND o.payment_status = 'cod_due')::integer AS cash_to_record,
     (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
-      WHERE o.vendor_id = @vendor_id AND o.delivered_at >= @since)::bigint AS revenue_paise;
+      WHERE o.vendor_id = @vendor_id AND o.status = 'delivered' AND o.payment_status = 'cod_due')::bigint AS cash_to_record_paise;
 
 -- name: ListBoughtBefore :many
 -- What a customer has had delivered before, one row per fish: the last time

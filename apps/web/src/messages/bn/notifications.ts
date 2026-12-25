@@ -40,6 +40,10 @@ export const notifications: typeof source = {
         title: (number) => `অর্ডার ${number} নিয়ে আপনার অভিযোগের উত্তর`,
         body: null,
       },
+      cash_recorded: {
+        title: () => "টাকা পাওয়ার কথা রেকর্ড হয়েছে",
+        body: (number) => `অর্ডার ${number}-এর জন্য দোকান কত নগদ পেয়েছে তা রেকর্ড করেছে। অঙ্কটা দেখতে অর্ডারটি খুলুন।`,
+      },
     },
     store: {
       order_placed: {

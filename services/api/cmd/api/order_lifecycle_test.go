@@ -121,12 +121,10 @@ func TestAnOrderFromPlacedToDelivered(t *testing.T) {
 		if got := stamps(next); got != wantStamps[step.status] {
 			t.Errorf("%s: %s timestamps set, want %s", step.status, got, wantStamps[step.status])
 		}
-		wantPayment := "cod_due"
-		if step.status == "delivered" {
-			wantPayment = "paid" // the cash changed hands at the door
-		}
-		if next.PaymentStatus != wantPayment {
-			t.Errorf("%s: payment %q, want %q", step.status, next.PaymentStatus, wantPayment)
+		// Cash is owed at every step, delivery included: that the fish
+		// arrived does not say that it was paid for (cash_test.go).
+		if next.PaymentStatus != "cod_due" {
+			t.Errorf("%s: payment %q, want cod_due", step.status, next.PaymentStatus)
 		}
 		o = next
 	}

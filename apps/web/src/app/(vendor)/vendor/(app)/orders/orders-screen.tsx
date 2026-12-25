@@ -14,7 +14,7 @@ import { rupees } from "@/lib/format";
 import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { stagger } from "@/lib/motion";
 import { takeStep, type Outcome } from "@/lib/store-order-actions";
-import { minutesToAnswer, nextStep, PILES, type Pile } from "@/lib/store-orders";
+import { minutesToAnswer, nextStep, pileQuery, type Pile } from "@/lib/store-orders";
 import { cn } from "@/lib/utils";
 
 type Order = Schemas["Order"];
@@ -24,7 +24,7 @@ type Loaded =
   | { status: "failed"; message: string }
   | { status: "ready"; orders: Order[]; nextCursor: string | null; loadingMore: boolean };
 
-const ORDER_OF_PILES: readonly Pile[] = ["new", "in-hand", "done"];
+const ORDER_OF_PILES: readonly Pile[] = ["new", "in-hand", "cash", "done"];
 
 /** How often the lists are asked for again while the screen is in front of someone. */
 const REFRESH_MS = 15_000;
@@ -38,11 +38,11 @@ const REFRESH_MS = 15_000;
  * showing, and at once when the phone comes back to it: a new order has ten
  * minutes, and must not sit unseen behind a screen that was loaded an hour ago.
  */
-function StoreOrdersScreen() {
+function StoreOrdersScreen({ start = "new" }: { start?: Pile }) {
   const words = useT();
   const t = words.store.orders;
   const errors = words.errors;
-  const [pile, setPile] = React.useState<Pile>("new");
+  const [pile, setPile] = React.useState<Pile>(start);
   const [loaded, setLoaded] = React.useState<Loaded>({ status: "loading" });
   // How many orders are waiting for an answer, whichever pile is on screen.
   const [waiting, setWaiting] = React.useState<number | null>(null);
@@ -60,7 +60,7 @@ function StoreOrdersScreen() {
       }
       try {
         const { data, error: failure, response } = await api.GET("/v1/vendor/orders", {
-          params: { query: { status: [...PILES[which]], limit: 30 } },
+          params: { query: { ...pileQuery(which), limit: 30 } },
         });
         if (request !== latest.current) {
           return;
@@ -89,7 +89,7 @@ function StoreOrdersScreen() {
   /** The count on the "New" chip, when another pile is on screen. */
   const countWaiting = React.useCallback(async () => {
     try {
-      const { data } = await api.GET("/v1/vendor/orders", { params: { query: { status: [...PILES.new], limit: 30 } } });
+      const { data } = await api.GET("/v1/vendor/orders", { params: { query: { ...pileQuery("new"), limit: 30 } } });
       if (data) {
         setWaiting(data.items.length);
       }
@@ -149,7 +149,7 @@ function StoreOrdersScreen() {
     }
     setLoaded({ ...loaded, loadingMore: true });
     try {
-      const { data } = await api.GET("/v1/vendor/orders", { params: { query: { status: [...PILES[pile]], limit: 30, cursor: loaded.nextCursor } } });
+      const { data } = await api.GET("/v1/vendor/orders", { params: { query: { ...pileQuery(pile), limit: 30, cursor: loaded.nextCursor } } });
       setLoaded(data ? { status: "ready", orders: [...loaded.orders, ...data.items], nextCursor: data.next_cursor, loadingMore: false } : { ...loaded, loadingMore: false });
     } catch {
       setLoaded({ ...loaded, loadingMore: false });
@@ -160,7 +160,7 @@ function StoreOrdersScreen() {
     <main className="px-gutter pb-6 pt-8">
       <h1 className="text-[1.75rem] leading-tight text-text">{t.title}</h1>
 
-      <div role="radiogroup" aria-label={t.piles.label} className="mt-5 grid grid-cols-3 rounded-field border border-border bg-surface p-1">
+      <div role="radiogroup" aria-label={t.piles.label} className="mt-5 grid grid-cols-4 rounded-field border border-border bg-surface p-1">
         {ORDER_OF_PILES.map((option) => {
           const selected = option === pile;
           return (
@@ -274,6 +274,16 @@ function OrderCard({ order, now, busy, onAdvance, onDecline }: OrderCardProps) {
           <Clock className="size-4 shrink-0" aria-hidden="true" />
           {t.answerIn(minutesToAnswer(order.placed_at, now))}
         </p>
+      ) : null}
+
+      {order.status === "delivered" && order.payment_status === "cod_due" ? (
+        <Link
+          href={`/vendor/orders/${order.id}#cash`}
+          className="tabular mt-3 flex min-h-11 items-center justify-between gap-2 rounded-card bg-warning-soft px-3 py-2 text-sm font-heading text-warning focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {t.cashDue}
+          <span className="underline underline-offset-2">{t.cashDesk.record}</span>
+        </Link>
       ) : null}
 
       {step ? (

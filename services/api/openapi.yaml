@@ -1975,6 +1975,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/OrderStatusFilter"
         - $ref: "#/components/parameters/OrderIssueFilter"
+        - $ref: "#/components/parameters/OrderPaymentFilter"
         - $ref: "#/components/parameters/OrderMadeFrom"
         - $ref: "#/components/parameters/OrderMadeTo"
         - $ref: "#/components/parameters/Limit"
@@ -2070,7 +2071,9 @@ paths:
       operationId: vendorMarkOrderDelivered
       summary: Mark an order delivered
       description: |
-        `out_for_delivery` to `delivered`. A cash order becomes `paid`.
+        `out_for_delivery` to `delivered`. A cash order stays `cod_due`: that
+        the fish arrived does not say it was paid for. The store records the
+        cash it took with `POST /v1/vendor/orders/{id}/cash`.
       parameters:
         - $ref: "#/components/parameters/OrderId"
       responses:
@@ -2079,6 +2082,43 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
+
+  /v1/vendor/orders/{id}/cash:
+    post:
+      tags: [orders]
+      operationId: vendorRecordCash
+      summary: Record the cash taken for a delivered order
+      description: |
+        For a delivered cash order: how much was actually handed over. Less
+        than the bill needs a note saying why, and the order is then
+        `cod_short` until MAACH support settles the difference; the full
+        amount makes it `paid`. The store's commission on what it collected is
+        booked at the same moment.
+
+        Recorded once. Sending the same amount again answers with the same
+        record; a different amount is refused with `cash_already_recorded`.
+        The customer is told the figure.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CashCollected" }
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            `cash_before_delivery`: the order has not been delivered.
+            `not_cash_order`: the order is paid for online.
+            `cash_already_recorded`: a different amount is on record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/vendor/orders/{id}/decline:
     post:
@@ -2129,6 +2169,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/OrderStatusFilter"
         - $ref: "#/components/parameters/OrderIssueFilter"
+        - $ref: "#/components/parameters/OrderPaymentFilter"
         - $ref: "#/components/parameters/OrderMadeFrom"
         - $ref: "#/components/parameters/OrderMadeTo"
         - name: vendor_id
@@ -2179,6 +2220,43 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/OrderMovedOn" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/admin/orders/{id}/cash:
+    post:
+      tags: [admin]
+      operationId: adminRecordCash
+      summary: Record the cash a store says it took, on its behalf
+      description: |
+        For a delivered cash order: how much was actually handed over. Less
+        than the bill needs a note saying why, and the order is then
+        `cod_short` until MAACH support settles the difference; the full
+        amount makes it `paid`. The store's commission on what it collected is
+        booked at the same moment.
+
+        Recorded once. Sending the same amount again answers with the same
+        record; a different amount is refused with `cash_already_recorded`.
+        The customer is told the figure.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CashCollected" }
+      responses:
+        "200": { $ref: "#/components/responses/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            `cash_before_delivery`: the order has not been delivered.
+            `not_cash_order`: the order is paid for online.
+            `cash_already_recorded`: a different amount is on record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/admin/orders/{id}/issue/resolve:
@@ -2330,6 +2408,14 @@ components:
       description: Only orders made on or before this day, the whole of it. Not earlier than `from`.
       schema: { type: string, format: date }
       example: "2026-12-15"
+    OrderPaymentFilter:
+      name: payment
+      in: query
+      description: |
+        Keep only orders in this payment status. `cod_due` together with
+        `status=delivered` is the list of deliveries whose cash has not been
+        recorded.
+      schema: { type: string, enum: [cod_due, cod_short, paid, void] }
     OrderIssueFilter:
       name: issue
       in: query
@@ -3722,7 +3808,8 @@ components:
     StoreStats:
       type: object
       required:
-        [since, awaiting_count, in_progress_count, received_today, delivered_today, revenue_today_paise, low_stock]
+        [since, awaiting_count, in_progress_count, received_today, delivered_today, revenue_today_paise,
+         cash_to_record_count, cash_to_record_paise, balance_paise, low_stock]
       properties:
         since:
           type: string
@@ -3740,7 +3827,20 @@ components:
         delivered_today: { type: integer }
         revenue_today_paise:
           type: integer
-          description: The total of the orders delivered today.
+          description: |
+            The cash recorded as collected today. Money that came in, not the
+            total of what went out.
+        cash_to_record_count:
+          type: integer
+          description: Delivered cash orders, from any day, whose cash has not been recorded.
+        cash_to_record_paise:
+          type: integer
+          description: What those orders came to.
+        balance_paise:
+          type: integer
+          description: |
+            What MAACH owes the store, by its ledger. Negative when the store
+            owes MAACH, as it does for commission on cash it collected.
         low_stock:
           type: array
           maxItems: 20
@@ -3793,7 +3893,8 @@ components:
             reports a problem), `issue_resolved` (to the customer, whose
             `body` is the answer), `regular_order_placed` or
             `regular_order_skipped` (to the customer, each day a regular order
-            comes due). More kinds will be added; treat an unknown one as a
+            comes due), `cash_recorded` (to the customer, with the amount the
+            store says it was paid). More kinds will be added; treat an unknown one as a
             plain message.
           example: order_accepted
         title: { type: string, maxLength: 100 }
@@ -3954,7 +4055,7 @@ components:
         [id, number, store, customer_phone, status, payment_method, payment_status, subtotal_paise,
          cutting_paise, delivery_fee_paise, discount_paise, total_paise, address, customer_note,
          decline_reason, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at,
-         created_at, items, review, issue]
+         created_at, items, review, issue, cash]
       properties:
         id: { type: string, format: uuid }
         number:
@@ -3970,10 +4071,12 @@ components:
         payment_method: { $ref: "#/components/schemas/PaymentMethod" }
         payment_status:
           type: string
-          enum: [pending, cod_due, paid, failed, refunded, void]
+          enum: [pending, cod_due, cod_short, paid, failed, refunded, void]
           description: |
-            `cod_due` until a cash order is delivered, then `paid`. `void` when
-            the order ended before any money changed hands.
+            A cash order is `cod_due` until the cash taken for it is recorded,
+            which happens after delivery and separately from it. Then `paid`,
+            or `cod_short` if less than the bill was taken. `void` when the
+            order ended before any money changed hands.
         subtotal_paise: { type: integer }
         cutting_paise: { type: integer }
         delivery_fee_paise: { type: integer }
@@ -4004,10 +4107,47 @@ components:
             - $ref: "#/components/schemas/Issue"
             - type: "null"
           description: The problem the customer reported with it, if they did.
+        cash:
+          oneOf:
+            - $ref: "#/components/schemas/Cash"
+            - type: "null"
+          description: |
+            What was collected for a cash order, once whoever took it has said.
+            Null before that, and always for an order paid for online.
         events:
           type: array
           description: Oldest first. Present on a single order, absent in lists.
           items: { $ref: "#/components/schemas/OrderEvent" }
+
+    Cash:
+      type: object
+      required: [due_paise, collected_paise, note, collected_at]
+      properties:
+        due_paise:
+          type: integer
+          description: What the order came to.
+        collected_paise:
+          type: integer
+          description: What was handed over.
+        note:
+          type: [string, "null"]
+          description: Why less than the bill was taken. Null when it was taken in full.
+        collected_at: { type: string, format: date-time }
+
+    CashCollected:
+      type: object
+      required: [collected_paise]
+      properties:
+        collected_paise:
+          type: integer
+          minimum: 0
+          description: |
+            The cash handed over, in paise. Zero is an answer: the customer
+            took the fish and paid nothing. Never more than the order's total.
+        note:
+          type: string
+          maxLength: 300
+          description: Required when less than the order's total was collected.
 
     Reason:
       type: object

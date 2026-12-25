@@ -49,6 +49,11 @@ export const notifications = {
         title: (number: string) => `About your report on order ${number}`,
         body: null,
       },
+      // What the shop says it was paid. The amount is on the order.
+      cash_recorded: {
+        title: () => "Payment recorded",
+        body: (number: string) => `The shop has recorded the cash it took for order ${number}. Open the order to see the amount.`,
+      },
     },
     // Someone who owns a shop and also buys has these in the same inbox.
     store: {

@@ -291,6 +291,15 @@ function OrderDetail({ id, onChanged, onClose }: OrderDetailProps) {
             <p className="mt-1 text-text-secondary">
               {order.payment_method === "cod" ? "Cash on delivery" : "Paid online"} · {order.payment_status.replaceAll("_", " ")}
             </p>
+            {/* What the shop says it took, which need not be the bill. */}
+            {order.cash ? (
+              <p className="tabular mt-1 text-text-secondary">
+                Shop recorded {rupees(order.cash.collected_paise)} of {rupees(order.cash.due_paise)} on {dateTime(order.cash.collected_at)}
+                {order.cash.note ? `: ${order.cash.note}` : ""}
+              </p>
+            ) : order.status === "delivered" && order.payment_method === "cod" ? (
+              <p className="mt-1 text-warning">Delivered; the shop has not recorded the cash.</p>
+            ) : null}
           </section>
 
           <section>

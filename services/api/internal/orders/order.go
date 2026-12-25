@@ -19,9 +19,13 @@ const (
 	PaymentCOD      = "cod"
 	PaymentRazorpay = "razorpay"
 
+	// PaymentCODDue is cash still to be collected, or collected and not yet
+	// recorded: a delivered order stays here until RecordCash.
 	PaymentCODDue = "cod_due"
-	PaymentPaid   = "paid"
-	PaymentVoid   = "void"
+	// PaymentCODShort is cash recorded as less than the bill.
+	PaymentCODShort = "cod_short"
+	PaymentPaid     = "paid"
+	PaymentVoid     = "void"
 )
 
 // AddressSnapshot is the delivery address as it stood when the order was
@@ -55,6 +59,8 @@ type Summary struct {
 	Review *Reviewed
 	// Issue is nil unless the customer has reported a problem with the order.
 	Issue *Reported
+	// Cash is nil until the cash for the order has been recorded as taken.
+	Cash *Cash
 }
 
 // Detail is a Summary with the order's history.
@@ -145,7 +151,10 @@ type Response struct {
 	Review           *ReviewResponse `json:"review"`
 	// Issue is the problem the customer reported with the order, if they did.
 	// The customer, the store and an admin all see it.
-	Issue  *IssueResponse  `json:"issue"`
+	Issue *IssueResponse `json:"issue"`
+	// Cash is what was collected for a cash order, once whoever took it has
+	// said. Null before that, and always for an order paid for online.
+	Cash   *CashResponse   `json:"cash"`
 	Events []EventResponse `json:"events,omitempty"`
 }
 
@@ -185,6 +194,9 @@ func NewResponse(s Summary) Response {
 	}
 	if s.Issue != nil {
 		res.Issue = newIssueResponse(*s.Issue)
+	}
+	if s.Cash != nil {
+		res.Cash = newCashResponse(*s.Cash)
 	}
 	return res
 }
