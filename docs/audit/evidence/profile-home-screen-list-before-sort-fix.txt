@@ -1,0 +1,36 @@
+File: maach-api
+Build ID: 76bd0392ebcc2bf2485791479a0ca7772af2673c
+Type: cpu
+Time: 2026-12-25 07:56:18 IST
+Duration: 20s, Total samples = 25.93s (129.63%)
+Showing nodes accounting for 2.51s, 9.68% of 25.93s total
+Dropped 678 nodes (cum <= 0.13s)
+Showing top 30 nodes out of 266
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     20.06s 77.36%  net/http.(*conn).serve
+         0     0%     0%     19.54s 75.36%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
+         0     0%     0%     19.54s 75.36%  maach/services/api/internal/platform/httpx.RequestID.func1
+     0.01s 0.039% 0.039%     19.54s 75.36%  net/http.HandlerFunc.ServeHTTP
+         0     0% 0.039%     19.53s 75.32%  net/http.serverHandler.ServeHTTP
+         0     0% 0.039%     19.49s 75.16%  maach/services/api/internal/platform/metrics.(*Metrics).Requests-fm.(*Metrics).Requests.func1
+     0.01s 0.039% 0.077%     19.42s 74.89%  main.newRouter.AccessLog.func2.1
+         0     0% 0.077%     19.06s 73.51%  maach/services/api/internal/platform/httpx.CleanQuery.func1
+         0     0% 0.077%     19.06s 73.51%  main.newRouter.Recover.func3.1
+         0     0% 0.077%     19.06s 73.51%  main.newRouter.SecureHeaders.func4.1
+         0     0% 0.077%     19.03s 73.39%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
+         0     0% 0.077%        19s 73.27%  github.com/go-chi/chi/v5.(*Mux).Mount.func1
+         0     0% 0.077%        19s 73.27%  main.newRouter.func1.Deadline.7.1
+         0     0% 0.077%     18.95s 73.08%  github.com/go-chi/cors.(*Cors).Handler-fm.(*Cors).Handler.func1
+         0     0% 0.077%     18.92s 72.97%  github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP
+         0     0% 0.077%     18.92s 72.97%  main.serve.serve.func2.Throttle.func10.1
+     0.13s   0.5%  0.58%     18.42s 71.04%  maach/services/api/internal/storefront.(*Handler).Search
+     0.29s  1.12%  1.70%     11.48s 44.27%  maach/services/api/internal/storefront.(*Service).Browse
+     0.83s  3.20%  4.90%      8.53s 32.90%  maach/services/api/internal/storefront.offersFrom
+         0     0%  4.90%      7.34s 28.31%  slices.SortFunc[go.shape.[]maach/services/api/internal/storefront.Offer,go.shape.struct { Item m
+     0.03s  0.12%  5.01%      7.34s 28.31%  slices.pdqsortCmpFunc[go.shape.struct { Item maach/services/api/internal/storefront.Item; Shop m
+     0.01s 0.039%  5.05%      6.84s 26.38%  runtime.systemstack
+         0     0%  5.05%      4.72s 18.20%  maach/services/api/internal/platform/httpx.WriteJSON
+         0     0%  5.05%      4.67s 18.01%  encoding/json.(*Encoder).Encode
+     0.88s  3.39%  8.45%      4.44s 17.12%  slices.partitionCmpFunc[go.shape.struct { Item maach/services/api/internal/storefront.Item; Shop
+     0.01s 0.039%  8.48%      4.30s 16.58%  runtime.gcBgMarkWorker
+         0     0%  8.48%      4.18s 16.12%  encoding/json.(*encodeState).marshal

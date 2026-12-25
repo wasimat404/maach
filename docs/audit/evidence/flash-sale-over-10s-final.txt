@@ -1,0 +1,59 @@
+time="2026-12-25T07:01:40+05:30" level=info msg="5000 buyers for 40 kg of puti at load-test-stall-00000" source=console
+time="2026-12-25T07:02:10+05:30" level=info msg="stock: 40000 g before, 0 g after" source=console
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration{name:POST /v1/orders}
+    ✓ 'p(95)<1000' p(95)=48.43ms
+    ✓ 'p(99)<2000' p(99)=299.3ms
+
+    http_req_failed
+    ✓ 'rate==0' rate=0.00%
+
+    orders_placed
+    ✓ 'count==40' count=40
+
+    orders_refused_sold_out
+    ✓ 'count==4960' count=4960
+
+    unexpected_answers
+    ✓ 'count==0' count=0
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 5000    164.590107/s
+    checks_succeeded...: 100.00% 5000 out of 5000
+    checks_failed......: 0.00%   0 out of 5000
+
+    ✓ placed, or told it is sold out
+
+    CUSTOM
+    orders_placed..................: 40     1.316721/s
+    orders_refused_sold_out........: 4960   163.273386/s
+    throttled......................: 0.00%  0 out of 5000
+    unexpected_answers.............: 0      0/s
+
+    HTTP
+    http_req_duration..............: avg=381.85ms min=346.99µs med=346.64ms p(90)=814.47ms p(95)=1.19s   p(99)=1.28s   max=1.48s   
+      { expected_response:true }...: avg=381.85ms min=346.99µs med=346.64ms p(90)=814.47ms p(95)=1.19s   p(99)=1.28s   max=1.48s   
+      { name:POST /v1/orders }.....: avg=13.04ms  min=346.99µs med=1.65ms   p(90)=10.11ms  p(95)=48.43ms p(99)=299.3ms max=425.28ms
+    http_req_failed................: 0.00%  0 out of 10003
+    http_reqs......................: 10003  329.278967/s
+
+    EXECUTION
+    iteration_duration.............: avg=24.39s   min=19.03s   med=24.38s   p(90)=28.35s   p(95)=28.86s  p(99)=29.48s  max=29.95s  
+    iterations.....................: 5000   164.590107/s
+    vus............................: 272    min=0          max=5000
+    vus_max........................: 5000   min=1753       max=5000
+
+    NETWORK
+    data_received..................: 65 MB  2.1 MB/s
+    data_sent......................: 6.2 MB 203 kB/s
+
+
+

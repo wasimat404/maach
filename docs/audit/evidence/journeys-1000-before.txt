@@ -1,0 +1,118 @@
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.999' rate=100.00%
+
+    http_req_duration{kind:read}
+    ✗ 'p(95)<500' p(95)=1.53s
+    ✗ 'p(99)<2000' p(99)=7.12s
+
+    http_req_duration{kind:write}
+    ✗ 'p(95)<1000' p(95)=4.42s
+    ✗ 'p(99)<2000' p(99)=12.89s
+
+    http_req_duration{name:GET /v1/me/addresses}
+    ✗ 'p(95)<500' p(95)=1.52s
+
+    http_req_duration{name:GET /v1/me/notifications}
+    ✗ 'p(95)<500' p(95)=2.19s
+
+    http_req_duration{name:GET /v1/me/saved}
+    ✗ 'p(95)<500' p(95)=2.3s
+
+    http_req_duration{name:GET /v1/orders}
+    ✗ 'p(95)<500' p(95)=2.19s
+
+    http_req_duration{name:GET /v1/orders/{id}}
+    ✗ 'p(95)<500' p(95)=2.57s
+
+    http_req_duration{name:GET /v1/search}
+    ✗ 'p(95)<500' p(95)=1.95s
+
+    http_req_duration{name:GET /v1/vendor/orders}
+    ✗ 'p(95)<500' p(95)=1.41s
+
+    http_req_duration{name:GET /v1/vendors}
+    ✗ 'p(95)<500' p(95)=915.75ms
+
+    http_req_duration{name:GET /v1/vendors/{slug}}
+    ✗ 'p(95)<500' p(95)=1.3s
+
+    http_req_duration{name:GET /v1/vendors/{slug}/reviews}
+    ✗ 'p(95)<500' p(95)=2.51s
+
+    http_req_duration{name:POST /v1/cart/price}
+    ✗ 'p(95)<500' p(95)=1.25s
+
+    http_req_duration{name:POST /v1/orders}
+    ✗ 'p(95)<1000' p(95)=2.97s
+
+    http_req_duration{name:POST /v1/vendor/orders/{id}/accept}
+    ✗ 'p(95)<1000' p(95)=4.95s
+
+    http_req_duration{name:POST /v1/vendor/orders/{id}/delivered}
+    ✗ 'p(95)<1000' p(95)=4.54s
+
+    http_req_failed
+    ✓ 'rate<0.001' rate=0.00%
+
+    throttled
+    ✓ 'rate<0.001' rate=0.00%
+
+    unexpected_answers
+    ✓ 'count==0' count=0
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 18520   71.186392/s
+    checks_succeeded...: 100.00% 18520 out of 18520
+    checks_failed......: 0.00%   0 out of 18520
+
+    ✓ nearby lists shops
+    ✓ shop page has its listings
+    ✓ a placed order says so
+
+    CUSTOM
+    orders_delivered...................................: 745    2.863599/s
+    orders_placed......................................: 1096   4.212758/s
+    throttled..........................................: 0.00%  0 out of 38669
+    unexpected_answers.................................: 0      0/s
+
+    HTTP
+    http_req_duration..................................: avg=364.59ms min=570.68µs med=25.27ms p(90)=441.86ms p(95)=1.97s    p(99)=7.53s  max=15.44s
+      { expected_response:true }.......................: avg=364.59ms min=570.68µs med=25.27ms p(90)=441.86ms p(95)=1.97s    p(99)=7.53s  max=15.44s
+      { kind:read }....................................: avg=319.51ms min=570.68µs med=21.59ms p(90)=342.08ms p(95)=1.53s    p(99)=7.12s  max=14.12s
+      { kind:write }...................................: avg=643.68ms min=3.98ms   med=58.83ms p(90)=1.31s    p(95)=4.42s    p(99)=12.89s max=15.44s
+      { name:GET /v1/me/addresses }....................: avg=171.09ms min=1.52ms   med=10.94ms p(90)=222.72ms p(95)=1.52s    p(99)=3.04s  max=3.75s 
+      { name:GET /v1/me/notifications }................: avg=249.55ms min=1.62ms   med=14.91ms p(90)=384.06ms p(95)=2.19s    p(99)=4.09s  max=5.91s 
+      { name:GET /v1/me/saved }........................: avg=285.45ms min=1.57ms   med=19.23ms p(90)=509.76ms p(95)=2.3s     p(99)=4.37s  max=4.72s 
+      { name:GET /v1/orders }..........................: avg=384.55ms min=2.33ms   med=24.46ms p(90)=572.17ms p(95)=2.19s    p(99)=7.76s  max=8.95s 
+      { name:GET /v1/orders/{id} }.....................: avg=428.24ms min=3.07ms   med=33.58ms p(90)=965.51ms p(95)=2.57s    p(99)=7.21s  max=9.82s 
+      { name:GET /v1/search }..........................: avg=519.24ms min=10.4ms   med=84.94ms p(90)=579.77ms p(95)=1.95s    p(99)=10.22s max=14.12s
+      { name:GET /v1/vendor/orders }...................: avg=353.48ms min=2.54ms   med=23.38ms p(90)=620.98ms p(95)=1.41s    p(99)=8.27s  max=10.12s
+      { name:GET /v1/vendors }.........................: avg=260.22ms min=802.37µs med=15.88ms p(90)=179.64ms p(95)=915.75ms p(99)=5.83s  max=7.64s 
+      { name:GET /v1/vendors/{slug} }..................: avg=271.17ms min=570.68µs med=15.9ms  p(90)=212.85ms p(95)=1.3s     p(99)=6.52s  max=11.33s
+      { name:GET /v1/vendors/{slug}/reviews }..........: avg=402.95ms min=1.1ms    med=24.1ms  p(90)=307.46ms p(95)=2.51s    p(99)=9.4s   max=12.49s
+      { name:POST /v1/cart/price }.....................: avg=305.88ms min=2.93ms   med=24.19ms p(90)=455ms    p(95)=1.25s    p(99)=7.71s  max=9.16s 
+      { name:POST /v1/orders }.........................: avg=743.18ms min=13.02ms  med=79.02ms p(90)=1.31s    p(95)=2.97s    p(99)=13.77s max=14.92s
+      { name:POST /v1/vendor/orders/{id}/accept }......: avg=655.88ms min=5.25ms   med=44.2ms  p(90)=1.43s    p(95)=4.95s    p(99)=10.35s max=15.26s
+      { name:POST /v1/vendor/orders/{id}/delivered }...: avg=644.4ms  min=3.98ms   med=65.18ms p(90)=1.12s    p(95)=4.54s    p(99)=14.07s max=14.61s
+    http_req_failed....................................: 0.00%  0 out of 38669
+    http_reqs..........................................: 38669  148.634264/s
+
+    EXECUTION
+    iteration_duration.................................: avg=16.65s   min=3.02s    med=14.27s  p(90)=28.33s   p(95)=31.78s   p(99)=38.17s max=53.1s 
+    iterations.........................................: 17482  67.196571/s
+    vus................................................: 246    min=246        max=1300
+    vus_max............................................: 1300   min=1300       max=1300
+
+    NETWORK
+    data_received......................................: 278 MB 1.1 MB/s
+    data_sent..........................................: 12 MB  45 kB/s
+
+
+
+time="2026-12-25T05:54:28+05:30" level=error msg="thresholds on metrics 'http_req_duration{kind:read}, http_req_duration{kind:write}, http_req_duration{name:GET /v1/me/addresses}, http_req_duration{name:GET /v1/me/notifications}, http_req_duration{name:GET /v1/me/saved}, http_req_duration{name:GET /v1/orders/{id}}, http_req_duration{name:GET /v1/orders}, http_req_duration{name:GET /v1/search}, http_req_duration{name:GET /v1/vendor/orders}, http_req_duration{name:GET /v1/vendors/{slug}/reviews}, http_req_duration{name:GET /v1/vendors/{slug}}, http_req_duration{name:GET /v1/vendors}, http_req_duration{name:POST /v1/cart/price}, http_req_duration{name:POST /v1/orders}, http_req_duration{name:POST /v1/vendor/orders/{id}/accept}, http_req_duration{name:POST /v1/vendor/orders/{id}/delivered}' have been crossed"

@@ -1,0 +1,43 @@
+== baseline
+    readyz                                         200 in     0 ms  ready {"postgres": "ok", "redis": "ok"}
+    nearby                                         200 in     3 ms  
+    place order                                    201 in    29 ms  placed
+== F1 Redis stopped (connection refused)
+    readyz                                         200 in  1052 ms  degraded {"postgres": "ok", "redis": "unavailable"}
+    nearby, first                                  200 in  2317 ms  
+    nearby x30                                     {200: 30}  ms: med 2 p95 4 max 13
+    place order, first                             201 in    10 ms  placed
+    place order x15                                {201: 15}  ms: med 4 p95 5 max 5
+    request a sign-in code                         503 in     1 ms  busy retry-after=2
+    readyz after restart                           200 in     6 ms  ready {"postgres": "ok", "redis": "ok"}
+    place order after restart                      201 in    12 ms  placed
+== F2 Redis frozen (accepts connections, never answers)
+    nearby, first                                  200 in  3112 ms  
+    nearby, second                                 200 in     2 ms  
+    nearby, third                                  200 in     2 ms  
+    nearby x30                                     {200: 30}  ms: med 2 p95 3 max 4
+    place order                                    201 in    10 ms  placed
+    place order x15                                {201: 15}  ms: med 6 p95 11 max 11
+    readyz                                         200 in     1 ms  degraded {"postgres": "ok", "redis": "unavailable"}
+    readyz after thaw                              200 in     3 ms  degraded {"postgres": "ok", "redis": "unavailable"}
+    nearby after thaw x10                          {200: 10}  ms: med 2 p95 7 max 7
+== F3 Postgres stopped
+    readyz                                         503 in    11 ms  unavailable {"postgres": "unavailable", "redis": "ok"}
+    nearby, a place already read                   200 in     1 ms  
+    nearby, a place not read before                200 in     1 ms  
+    place order                                    503 in     2 ms  busy retry-after=2
+    place order x10                                {503: 10}  ms: med 1 p95 3 max 3
+    ready again 1 s after Postgres was started, with no restart of the API
+    place order after recovery                     201 in    32 ms  placed
+    nearby after recovery                          200 in    21 ms  
+== F4 Postgres frozen (never answers)
+    place order                                    503 in 10038 ms  busy retry-after=2
+    orders list                                    503 in 10025 ms  busy retry-after=2
+    readyz                                         503 in  2021 ms  unavailable {"postgres": "unavailable", "redis": "ok"}
+    nearby, a place already read                   200 in  6009 ms  
+    readyz after thaw                              200 in     3 ms  ready {"postgres": "ok", "redis": "ok"}
+    place order after thaw                         201 in    48 ms  placed
+== F5 one press sent again after the answer was lost
+    first                                          201 in     6 ms  placed
+    the same request again                         200 in     2 ms  placed
+    same order both times: True
