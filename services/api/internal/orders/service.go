@@ -292,6 +292,9 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 	// The place at the counter is for the transaction. Telling people about
 	// the order, and reading it back for the answer, need no turn.
 	leave()
+	// Whatever is done from here on is about an order that may exist.
+	ctx, done := settled(ctx)
+	defer done()
 
 	var pgErr *pgconn.PgError
 	if errors.Is(err, errPlacedAlready) || (errors.As(err, &pgErr) && pgErr.ConstraintName == "orders_idempotency_key_per_customer") {
@@ -354,6 +357,21 @@ func (s *Service) soldOut(ctx context.Context, cart Cart) error {
 		return problem
 	}
 	return nil
+}
+
+// settledFor bounds what is done about a step after it has committed.
+const settledFor = 5 * time.Second
+
+// settled returns the context for what follows a commit: announcing the
+// step, and reading the order back for the answer.
+//
+// It no longer ends when the request does. Once the transaction has
+// committed the order is placed, or moved, whatever happens next; a caller
+// who ran out of time or hung up in that instant must not be answered as
+// though it had failed, when the only thing that failed was reading back
+// what succeeded. The reading still has a bound of its own.
+func settled(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settledFor)
 }
 
 // replay looks for an order already created under this key. A match with the
@@ -559,6 +577,8 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 		return Detail{}, fmt.Errorf("orders: move %s to %s: %w", orderID, to, err)
 	}
 
+	ctx, done := settled(ctx)
+	defer done()
 	s.feed.Announce(ctx, orderID)
 	s.notified(ctx, told)
 	if returned {
