@@ -1021,3 +1021,16 @@ Roadmap findings N1 and N2 (`docs/audit/NEXT_IMPLEMENTATION_ROADMAP.md`).
 - **Migrations never go through the pooler** (`DATABASE_MIGRATE_URL`): they hold a session lock, which transaction pooling cannot keep. `api migrate` refuses to guess.
 - **Two database roles**, `maach_app` (rows only, no schema changes, cannot switch off the trigger that keeps order history append-only) and `maach_browse` (read-only). The pooled test run signs in as `maach_app`, so the whole suite is also the test that the application needs nothing more than that role has.
 - **The role scripts are compiled into the binary** (`api db-roles`, `api db-roles apply`) so that what is tested is what is run.
+
+## Where it runs (2026-12-25)
+
+Roadmap finding N3 and decisions Q1 and Q2. The definitions are in `deploy/terraform`; the commands, every reason and the list of what is NOT TESTED are in `deploy/README.md`. **Nothing has been applied to any account.**
+
+- **AWS `ap-south-1`, ECS on Fargate.** *This departs from `docs/PLAN.md`*, which names EKS, Helm and Argo CD. The measured capacity asks for about ten API processes; Fargate runs ten processes without a cluster to operate.
+- **Three environments that share nothing**: network, database, Redis, buckets, secrets, roles and image repositories are each environment's own, and each has its own Terraform state. Production is written for an AWS account of its own.
+- **Every environment runs `MAACH_ENV=production`.** Development mode drops what an internet-facing deployment needs. The cost is that dev needs real SMS credentials for anyone to sign in.
+- **`max_connections` is set, not left to RDS's formula**, and `terraform plan` fails when the most tasks autoscaling may run, doubled for a release, would ask for more than it leaves. No pooler is deployed.
+- **No secret value is in a variable, a task definition or Terraform's state.** A person fills the secrets with the AWS CLI; ECS hands them to tasks by ARN. Terraform composes the three connection strings from passwords it reads and does not keep (ephemeral resources and write-only arguments, Terraform 1.11).
+- **Migrations and the role script sign in with the master password RDS manages and rotates**, given to the driver as `PGUSER` and `PGPASSWORD`. The API signs in as `maach_app` and `maach_browse`.
+- **The load balancer waits 200 seconds before calling an API task unhealthy.** ECS replaces unhealthy tasks, and with Postgres away that would discard the copies that keep browsing alive for tasks that could not start either. A hung process is caught sooner by the container's own check of `/healthz`.
+- **Metrics leave each task through a collector beside the process**, to a managed Prometheus workspace that evaluates the same rules file CI tests. Port 9100 is opened to nothing.
