@@ -3,9 +3,13 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
 )
 
@@ -66,16 +70,61 @@ func WriteFieldErrors(w http.ResponseWriter, r *http.Request, code, message stri
 	}})
 }
 
-// WriteInternal answers 500 for a failure the handler did not expect, and logs
-// the cause. The client gets no detail beyond the request id, which is what
-// ties their report to this log line. op says what was being attempted.
+// WriteInternal answers for a failure the handler did not expect, and logs the
+// cause. The client gets no detail beyond the request id, which is what ties
+// their report to this log line. op says what was being attempted.
+//
+// Most such failures are a 500: something is wrong and trying again will not
+// help. Two are not. A request that ran out of time, or whose statement the
+// database gave up on while it waited for a lock or its turn, met a service
+// that is busy, and is told so with a 503 and when to come back; nothing it
+// was doing has been kept. And a client that hung up is not answered at all.
 func WriteInternal(w http.ResponseWriter, r *http.Request, log *zap.Logger, op string, err error) {
+	switch {
+	case errors.Is(r.Context().Err(), context.Canceled):
+		log.Info("client went away",
+			zap.String("request_id", RequestIDFrom(r.Context())),
+			zap.String("op", op),
+		)
+		// Nobody is there to read it. 499 is what the access log will say,
+		// the number proxies use for a request the client abandoned.
+		w.WriteHeader(StatusClientClosedRequest)
+		return
+	case outOfTime(err):
+		log.Warn("request ran out of time",
+			zap.String("request_id", RequestIDFrom(r.Context())),
+			zap.String("op", op),
+			zap.Error(err),
+		)
+		w.Header().Set("Retry-After", strconv.Itoa(busyRetryAfterSeconds))
+		WriteError(w, r, http.StatusServiceUnavailable, "busy", "the service is busy; try again in a moment")
+		return
+	}
 	log.Error("request failed",
 		zap.String("request_id", RequestIDFrom(r.Context())),
 		zap.String("op", op),
 		zap.Error(err),
 	)
 	WriteError(w, r, http.StatusInternalServerError, "internal", "internal server error")
+}
+
+// StatusClientClosedRequest is recorded for a request whose client hung up
+// before it was answered.
+const StatusClientClosedRequest = 499
+
+// busyRetryAfterSeconds is how long a client told "busy" is asked to wait.
+const busyRetryAfterSeconds = 2
+
+// outOfTime reports whether err is the request, or a database statement
+// inside it, having been given up on for taking too long: the request's own
+// deadline, Postgres's statement timeout (query_canceled) or a lock it could
+// not get in time (lock_not_available).
+func outOfTime(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "57014" || pgErr.Code == "55P03")
 }
 
 // WriteOutsideServiceArea answers 422 for a location MAACH does not deliver to.

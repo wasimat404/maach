@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
+	"maach/services/api/internal/platform/metrics"
 	"maach/services/api/internal/platform/redis"
 	"maach/services/api/internal/platform/storage"
 	"maach/services/api/internal/push"
@@ -153,6 +155,17 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 
 	sessions := dbgen.New(pool)
 
+	// The worker answers no requests, so there is nothing to tell whether it
+	// is alive by except this: when it last finished a round. An alert on
+	// that number going stale is the worker's health check.
+	var lastRound atomic.Int64
+	numbers := metrics.New()
+	numbers.WatchPool("main", pool)
+	numbers.WatchRedis(rdb)
+	numbers.Gauge("maach_worker_last_round_timestamp_seconds", "When the worker last finished a round of its duties, in Unix seconds.",
+		func() float64 { return float64(lastRound.Load()) })
+	serveInternal(ctx, cfg.MetricsAddr, numbers.Handler(), log)
+
 	log.Info("worker started", zap.Duration("sweep_every", sweepEvery))
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
@@ -170,6 +183,7 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 			sweepSessions(ctx, sessions, sessionSweepBatch, log)
 			sessionsSwept = time.Now()
 		}
+		lastRound.Store(time.Now().Unix())
 		select {
 		case <-ctx.Done():
 			log.Info("worker stopping")

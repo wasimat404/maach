@@ -57,7 +57,7 @@ func TestReadyz(t *testing.T) {
 	t.Run("ready when every check passes", func(t *testing.T) {
 		log, logs := observedLogger()
 		rec := httptest.NewRecorder()
-		httpx.Readyz(log, map[string]httpx.Check{"postgres": ok, "redis": ok}).
+		httpx.Readyz(log, httpx.Readiness{Needs: map[string]httpx.Check{"postgres": ok, "redis": ok}}).
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 
 		if rec.Code != http.StatusOK {
@@ -75,7 +75,7 @@ func TestReadyz(t *testing.T) {
 	t.Run("503 names the failed dependency without leaking the error", func(t *testing.T) {
 		log, logs := observedLogger()
 		rec := httptest.NewRecorder()
-		httpx.Readyz(log, map[string]httpx.Check{"postgres": down, "redis": ok}).
+		httpx.Readyz(log, httpx.Readiness{Needs: map[string]httpx.Check{"postgres": down, "redis": ok}}).
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 
 		if rec.Code != http.StatusServiceUnavailable {
@@ -98,7 +98,7 @@ func TestReadyz(t *testing.T) {
 		log, _ := observedLogger()
 		var pings atomic.Int32
 		counted := func(context.Context) error { pings.Add(1); return nil }
-		probe := httpx.Readyz(log, map[string]httpx.Check{"postgres": counted})
+		probe := httpx.Readyz(log, httpx.Readiness{Needs: map[string]httpx.Check{"postgres": counted}})
 
 		var wg sync.WaitGroup
 		for range 50 {
@@ -127,7 +127,7 @@ func TestReadyz(t *testing.T) {
 		heeds := func(ctx context.Context) error { return ctx.Err() }
 
 		rec := httptest.NewRecorder()
-		httpx.Readyz(log, map[string]httpx.Check{"postgres": heeds}).
+		httpx.Readyz(log, httpx.Readiness{Needs: map[string]httpx.Check{"postgres": heeds}}).
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(ctx))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200: the check must not inherit the caller's cancellation", rec.Code)
