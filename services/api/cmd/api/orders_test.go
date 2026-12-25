@@ -673,3 +673,81 @@ func (a *app) postForOrder(path, token string, body any) (orders.Response, resul
 	}
 	return o, res
 }
+
+// When a fish has run out, the customers still asking for it are told so at
+// once. They do not queue behind whoever is at the listing at that moment:
+// an order being placed, a shop changing its price.
+func TestASoldOutCartIsRefusedWithoutWaitingItsTurn(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	// 1.25 kg of pabda: one kilogram sold leaves less than the 500 g minimum.
+	pabda := a.addItem(m.vendor, with(a.listing("pabda"), map[string]any{"stock_grams": 1250}))
+	if _, res := a.order(m.customer, uuid.NewString(), m.cod(line(pabda, "whole", 1000))); res.status != http.StatusCreated {
+		t.Fatalf("place: %d %s", res.status, res.raw)
+	}
+
+	// Somebody holds the listing, as an order being placed does, for longer
+	// than a database statement is allowed to wait.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	held, err := a.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(ctx) }()
+	if _, err := held.Exec(ctx, `SELECT 1 FROM vendor_items WHERE id = $1 FOR UPDATE`, pabda.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	m.newcomer()
+	began := time.Now()
+	_, res := a.order(m.customer, uuid.NewString(), m.cod(line(pabda, "whole", 1000)))
+	waited := time.Since(began)
+	detail := wantCode(t, res, http.StatusUnprocessableEntity, "cart_invalid")
+	if len(detail.Fields) != 1 {
+		t.Fatalf("the refusal names %d lines, want the one: %s", len(detail.Fields), res.raw)
+	}
+	if waited > time.Second {
+		t.Fatalf("told \"sold out\" after %s: the request waited for the listing instead of reading it", waited)
+	}
+
+	t.Run("and a cart that can be bought still waits, and is sold what is there", func(t *testing.T) {
+		// Rohu has plenty. Its order has to wait for the lock on rohu, which
+		// nobody holds, so it goes straight through while pabda stays held.
+		if _, res := a.order(m.customer, uuid.NewString(), m.cod(line(m.rohu, "whole", 1000))); res.status != http.StatusCreated {
+			t.Fatalf("an order for another fish: %d %s", res.status, res.raw)
+		}
+	})
+
+	// The early answer is read at most a quarter of a second ago. Fish that
+	// comes back is therefore on sale again within that long, not at once;
+	// the test allows a second.
+	t.Run("fish that comes back can be bought again within a moment", func(t *testing.T) {
+		if err := held.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, res := a.patchItem(m.vendor, pabda.ID, map[string]any{"stock_grams": 5000}); res.status != http.StatusOK {
+			t.Fatalf("restock: %d %s", res.status, res.raw)
+		}
+		deadline := time.Now().Add(time.Second)
+		for {
+			_, res := a.order(m.customer, uuid.NewString(), m.cod(line(pabda, "whole", 1000)))
+			if res.status == http.StatusCreated {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("still refused a second after the shop restocked: %d %s", res.status, res.raw)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+
+	t.Run("what the refusal is about is decided as it always was", func(t *testing.T) {
+		// A cart for more than there is, at a store that does not exist: the
+		// store comes first.
+		body := m.cod(line(pabda, "whole", 500000))
+		body["vendor_id"] = uuid.NewString()
+		_, res := a.order(m.customer, uuid.NewString(), body)
+		wantCode(t, res, http.StatusNotFound, "store_not_found")
+	})
+}
