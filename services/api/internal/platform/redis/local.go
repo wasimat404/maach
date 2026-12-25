@@ -24,6 +24,13 @@ import (
 // however late the pod picked it up, so keeping a copy here does not make
 // anything staler than the one lifetime it was given.
 //
+// There is one exception, and it is deliberate. When a document has run out
+// and cannot be had again, because the database behind it is not answering,
+// the copy that ran out is served for a few minutes more (staleFor). A list
+// of shops that is two minutes old is a better thing to show someone than an
+// error, and nothing can be bought on the strength of it: an order reads the
+// database, and with the database away there are no orders.
+//
 // It holds at most a fixed number of documents. That is a ceiling on memory
 // for keys nobody could have predicted, not a tuning knob: size it to hold
 // everything there is and it never evicts.
@@ -70,6 +77,23 @@ func (l *Local[T]) get(key string) (T, bool) {
 	entry, ok := l.entries[key]
 	l.mu.RUnlock()
 	if !ok || !time.Now().Before(entry.until) {
+		var zero T
+		return zero, false
+	}
+	return entry.value, true
+}
+
+// staleFor is how long past its end a document may still be served when it
+// cannot be loaded again.
+const staleFor = 5 * time.Minute
+
+// stale returns a document that has run out, if it is still held and ran out
+// no longer than staleFor ago.
+func (l *Local[T]) stale(key string) (T, bool) {
+	l.mu.RLock()
+	entry, ok := l.entries[key]
+	l.mu.RUnlock()
+	if !ok || time.Since(entry.until) > staleFor {
 		var zero T
 		return zero, false
 	}
@@ -197,7 +221,16 @@ func FetchMany[T any](
 			got, err = fetch()
 		}
 		if err != nil {
-			return nil, err
+			// What could not be loaded may still be held from before.
+			for _, key := range missing {
+				old, held := local.stale(key)
+				if !held {
+					return nil, err
+				}
+				found[key] = old
+			}
+			c.log.Warn("could not load; serving what was read before", zap.String("kind", kind(missing[0])), zap.Int("documents", len(missing)), zap.Error(err))
+			return found, nil
 		}
 		for key, value := range got.(map[string]T) {
 			found[key] = value

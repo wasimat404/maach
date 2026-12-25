@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -73,6 +75,13 @@ func TestReadyzSaysWhatItCanDoWithout(t *testing.T) {
 	})
 }
 
+// says is a dependency's error that calls itself the try-again kind, as
+// redis.ErrUnreachable does.
+type says struct{}
+
+func (says) Error() string     { return "redis: not answering; not asked" }
+func (says) Unavailable() bool { return true }
+
 func TestDeadline(t *testing.T) {
 	waits := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -131,6 +140,11 @@ func TestWriteInternalTellsBusyFromBroken(t *testing.T) {
 		"the request's deadline":       fmt.Errorf("orders: place: %w", context.DeadlineExceeded),
 		"postgres's statement timeout": fmt.Errorf("orders: lock items: %w", &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"}),
 		"a lock that could not be had": fmt.Errorf("orders: lock items: %w", &pgconn.PgError{Code: "55P03", Message: "canceling statement due to lock timeout"}),
+		"postgres not there":           fmt.Errorf("orders: place: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}),
+		"postgres shutting down":       fmt.Errorf("orders: place: %w", &pgconn.PgError{Code: "57P01", Message: "terminating connection due to administrator command"}),
+		"postgres out of connections":  fmt.Errorf("orders: place: %w", &pgconn.PgError{Code: "53300", Message: "sorry, too many clients already"}),
+		"a connection that dropped":    fmt.Errorf("orders: place: %w", io.ErrUnexpectedEOF),
+		"redis given up on":            fmt.Errorf("auth: rate limit: %w", says{}),
 	} {
 		t.Run(name+" is busy", func(t *testing.T) {
 			rec, levels := answer(context.Background(), err)

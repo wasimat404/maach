@@ -54,7 +54,16 @@ func Open(ctx context.Context, redisURL string) (*goredis.Client, error) {
 
 // ErrUnreachable is what a command fails with while the client has given up
 // on Redis for the moment (see breaker).
-var ErrUnreachable = errors.New("redis: not answering; not asked")
+var ErrUnreachable error = unreachableError{}
+
+type unreachableError struct{}
+
+func (unreachableError) Error() string { return "redis: not answering; not asked" }
+
+// Unavailable marks the error as the kind a request should be answered
+// "try again in a moment" for (see httpx.WriteInternal): what needed Redis
+// could not be done, and nothing about the request was wrong.
+func (unreachableError) Unavailable() bool { return true }
 
 const (
 	// breakAfter is how many commands in a row have to fail to reach Redis
