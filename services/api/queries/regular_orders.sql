@@ -75,8 +75,12 @@ SELECT x.regular_order_id, x.run_on, x.outcome, x.reason, x.order_id, o.number A
 -- and that have no row for today yet, in the order of their times. Keyset on
 -- (place_at_minute, id) so that a sweep can walk past the ones it is leaving
 -- for a later try. Walks regular_orders_due_idx.
+--
+-- A suspended account's are left out. Suspension stops a person signing in;
+-- it has to stop the platform ordering fish in their name as well.
 SELECT r.*
   FROM regular_orders r
+  JOIN users u ON u.id = r.customer_id AND u.status = 'active'
  WHERE r.status = 'active'
    AND r.place_at_minute <= @minute_now
    AND (r.place_at_minute, r.id) > (@after_minute::smallint, @after_id::uuid)
@@ -90,7 +94,13 @@ SELECT r.*
 -- name: RecordRegularOrderRun :one
 -- Writes down what happened on a day. Of two workers that dealt with the same
 -- day, one inserts and the other is told it did not, and stays quiet.
+--
+-- With one exception: a day on record as skipped whose order turns out to
+-- have been placed is corrected, and the caller is told it wrote something.
+-- An order that exists outranks anybody's note that it does not.
 INSERT INTO regular_order_runs (regular_order_id, run_on, outcome, reason, order_id)
 VALUES (@regular_order_id, @run_on, @outcome, @reason, @order_id)
-ON CONFLICT ON CONSTRAINT regular_order_runs_one_a_day DO NOTHING
+ON CONFLICT ON CONSTRAINT regular_order_runs_one_a_day DO UPDATE
+   SET outcome = 'placed', reason = NULL, order_id = excluded.order_id
+ WHERE regular_order_runs.outcome = 'skipped' AND excluded.outcome = 'placed'
 RETURNING id;

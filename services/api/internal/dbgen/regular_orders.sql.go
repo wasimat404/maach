@@ -94,6 +94,7 @@ func (q *Queries) GetRegularOrder(ctx context.Context, id uuid.UUID) (RegularOrd
 const listDueRegularOrders = `-- name: ListDueRegularOrders :many
 SELECT r.id, r.customer_id, r.vendor_id, r.address_id, r.weekdays, r.place_at_minute, r.max_total_paise, r.status, r.starts_on, r.created_at, r.updated_at
   FROM regular_orders r
+  JOIN users u ON u.id = r.customer_id AND u.status = 'active'
  WHERE r.status = 'active'
    AND r.place_at_minute <= $1
    AND (r.place_at_minute, r.id) > ($2::smallint, $3::uuid)
@@ -118,6 +119,9 @@ type ListDueRegularOrdersParams struct {
 // and that have no row for today yet, in the order of their times. Keyset on
 // (place_at_minute, id) so that a sweep can walk past the ones it is leaving
 // for a later try. Walks regular_orders_due_idx.
+//
+// A suspended account's are left out. Suspension stops a person signing in;
+// it has to stop the platform ordering fish in their name as well.
 func (q *Queries) ListDueRegularOrders(ctx context.Context, arg ListDueRegularOrdersParams) ([]RegularOrder, error) {
 	rows, err := q.db.Query(ctx, listDueRegularOrders,
 		arg.MinuteNow,
@@ -385,7 +389,9 @@ func (q *Queries) LockRegularOrder(ctx context.Context, id uuid.UUID) (RegularOr
 const recordRegularOrderRun = `-- name: RecordRegularOrderRun :one
 INSERT INTO regular_order_runs (regular_order_id, run_on, outcome, reason, order_id)
 VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT ON CONSTRAINT regular_order_runs_one_a_day DO NOTHING
+ON CONFLICT ON CONSTRAINT regular_order_runs_one_a_day DO UPDATE
+   SET outcome = 'placed', reason = NULL, order_id = excluded.order_id
+ WHERE regular_order_runs.outcome = 'skipped' AND excluded.outcome = 'placed'
 RETURNING id
 `
 
@@ -399,6 +405,10 @@ type RecordRegularOrderRunParams struct {
 
 // Writes down what happened on a day. Of two workers that dealt with the same
 // day, one inserts and the other is told it did not, and stays quiet.
+//
+// With one exception: a day on record as skipped whose order turns out to
+// have been placed is corrected, and the caller is told it wrote something.
+// An order that exists outranks anybody's note that it does not.
 func (q *Queries) RecordRegularOrderRun(ctx context.Context, arg RecordRegularOrderRunParams) (int64, error) {
 	row := q.db.QueryRow(ctx, recordRegularOrderRun,
 		arg.RegularOrderID,

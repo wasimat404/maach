@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/vendors"
 )
@@ -652,5 +655,167 @@ func TestWorkersPlaceARegularOrderOnce(t *testing.T) {
 	}
 	if n := a.count(`SELECT count(*) FROM vendor_items WHERE id = $1 AND stock_grams = 11000`, m.rohu.ID); n != 1 {
 		t.Fatal("the stock was not taken exactly once")
+	}
+}
+
+// An order that was placed is never written up as a day that was skipped.
+//
+// The worker places the day's order and then writes the day up, and those are
+// two steps. If it stops between them, or a second worker is a moment behind
+// the first, the day is looked at again by somebody who finds the shop as the
+// order left it. When the order took the last of the fish, that look says
+// "sold out", of the order that sold it out.
+func TestARegularOrdersDayIsNotSkippedOnceItsOrderExists(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	regular := m.regular("11:00", tuesday)
+	// One kilogram of rohu in the shop: the day's order is all of it.
+	if _, res := a.patchItem(m.vendor, m.rohu.ID, map[string]any{"stock_grams": 1000}); res.status != http.StatusOK {
+		t.Fatalf("set stock: %d %s", res.status, res.raw)
+	}
+	a.now = onTuesdayAt(11, 0)
+
+	// The worker's first step, without its second: the order is placed under
+	// the day's key and nothing is on record for the day.
+	dayKey := "regular-" + regular.ID.String() + "-20261215"
+	order, res := a.order(m.customer, dayKey, m.cod(line(m.rohu, "whole", 1000)))
+	if res.status != http.StatusCreated {
+		t.Fatalf("the day's order: %d %s", res.status, res.raw)
+	}
+	if grams, status := a.stock(m.rohu.ID); grams != 0 || status != "sold_out" {
+		t.Fatalf("the shop after the order: %d g %s, want none left", grams, status)
+	}
+
+	a.placeDue()
+
+	got, _ := a.getRegular(m.customer, regular.ID)
+	if len(got.Runs) != 1 || got.Runs[0].Outcome != "placed" || got.Runs[0].OrderID == nil || *got.Runs[0].OrderID != order.ID {
+		t.Fatalf("the day on record: %+v, want placed with order %s", got.Runs, order.ID)
+	}
+	if n := len(a.ordersOf(m.customer)); n != 1 {
+		t.Fatalf("%d orders for the day, want the one", n)
+	}
+	var placed, skipped int
+	for _, n := range a.notices(m.customer, "").Items {
+		switch n.Kind {
+		case "regular_order_placed":
+			placed++
+		case "regular_order_skipped":
+			skipped++
+		}
+	}
+	if placed != 1 || skipped != 0 {
+		t.Fatalf("the customer was told placed %d times and skipped %d times, want once and never", placed, skipped)
+	}
+
+	t.Run("and the next minute finds nothing left to do", func(t *testing.T) {
+		a.now = onTuesdayAt(11, 1)
+		a.placeDue()
+		if got, _ := a.getRegular(m.customer, regular.ID); len(got.Runs) != 1 || len(a.ordersOf(m.customer)) != 1 {
+			t.Fatalf("after another minute: %d days on record, %d orders", len(got.Runs), len(a.ordersOf(m.customer)))
+		}
+	})
+}
+
+// What is on record for a day can be corrected in one direction only: a day
+// written up as skipped becomes placed when its order turns out to exist. A
+// placed day stays placed whatever anyone writes afterwards.
+func TestARecordedDayIsOnlyEverCorrectedToPlaced(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	regular := m.regular("11:00", tuesday)
+	order := m.placed()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	q := dbgen.New(a.pool)
+	day := time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC)
+	record := func(outcome string, reason *string, order uuid.NullUUID) error {
+		_, err := q.RecordRegularOrderRun(ctx, dbgen.RecordRegularOrderRunParams{
+			RegularOrderID: regular.ID, RunOn: day, Outcome: outcome, Reason: reason, OrderID: order,
+		})
+		return err
+	}
+	onRecord := func() string {
+		t.Helper()
+		var outcome string
+		var reason *string
+		var orderID uuid.NullUUID
+		if err := a.pool.QueryRow(ctx, `SELECT outcome, reason, order_id FROM regular_order_runs WHERE regular_order_id = $1`, regular.ID).
+			Scan(&outcome, &reason, &orderID); err != nil {
+			t.Fatal(err)
+		}
+		if reason != nil {
+			return outcome + " (" + *reason + ")"
+		}
+		return outcome + " " + orderID.UUID.String()
+	}
+	unavailable, closed := "unavailable", "store_closed"
+	theOrder := uuid.NullUUID{UUID: order.ID, Valid: true}
+
+	if err := record("skipped", &unavailable, uuid.NullUUID{}); err != nil {
+		t.Fatalf("the first note: %v", err)
+	}
+	// A second skip is the other worker's and says nothing new.
+	if err := record("skipped", &closed, uuid.NullUUID{}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a second skip: %v, want it to change nothing", err)
+	}
+	if got := onRecord(); got != "skipped (unavailable)" {
+		t.Fatalf("on record: %s", got)
+	}
+
+	// The order exists after all: the day is corrected, and the caller is
+	// told it wrote something, which is its cue to tell the customer.
+	if err := record("placed", nil, theOrder); err != nil {
+		t.Fatalf("the correction: %v", err)
+	}
+	if got := onRecord(); got != "placed "+order.ID.String() {
+		t.Fatalf("on record after the correction: %s", got)
+	}
+
+	// Nothing takes a placed day back.
+	if err := record("skipped", &unavailable, uuid.NullUUID{}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a skip after placed: %v, want it to change nothing", err)
+	}
+	if err := record("placed", nil, theOrder); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("placed twice: %v, want it to change nothing", err)
+	}
+	if got := onRecord(); got != "placed "+order.ID.String() {
+		t.Fatalf("on record at the end: %s", got)
+	}
+}
+
+// Suspending an account stops the platform ordering in its name. Nothing is
+// placed and nothing is written up: the regular order waits as it stands, and
+// goes on from where it was if the account is restored.
+func TestASuspendedCustomersRegularOrderIsNotPlaced(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	regular := m.regular("11:00", tuesday)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	setStatus := func(status string) {
+		t.Helper()
+		tag, err := a.pool.Exec(ctx, `UPDATE users SET status = $1 WHERE id = (SELECT customer_id FROM regular_orders WHERE id = $2)`, status, regular.ID)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("set the account %s: %v", status, err)
+		}
+	}
+
+	setStatus("suspended")
+	a.now = onTuesdayAt(11, 0)
+	a.placeDue()
+	if orders, days := a.count(`SELECT count(*) FROM orders`), a.count(`SELECT count(*) FROM regular_order_runs`); orders != 0 || days != 0 {
+		t.Fatalf("for a suspended account: %d orders placed, %d days written up; want neither", orders, days)
+	}
+	if grams, _ := a.stock(m.rohu.ID); grams != 12000 {
+		t.Fatalf("the shop's rohu = %d g, want all 12 kg still there", grams)
+	}
+
+	// Restored within the hour the worker allows itself, the day's order is placed.
+	setStatus("active")
+	a.now = onTuesdayAt(11, 20)
+	a.placeDue()
+	if orders := a.count(`SELECT count(*) FROM orders`); orders != 1 {
+		t.Fatalf("after the account was restored: %d orders, want the day's", orders)
 	}
 }

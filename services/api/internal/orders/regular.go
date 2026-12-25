@@ -443,6 +443,18 @@ func (s *Service) placeRegular(ctx context.Context, r dbgen.RegularOrder, today 
 	}
 	shop := parties[0].VendorName
 
+	// Today's order may exist already: this worker placed it and went down
+	// before writing the day up, or another worker is a step ahead. Looking
+	// first matters because the order itself changes what a fresh look at
+	// the shop would say. It may have taken the last of the fish, and then
+	// pricing the cart again says "sold out" of an order that was placed.
+	switch placed, err := s.orderOfTheDay(ctx, s.q, r, today); {
+	case err != nil:
+		return err
+	case placed != nil:
+		return s.recordRun(ctx, r, today, run{order: placed, shop: shop})
+	}
+
 	quoted, err := s.Quote(ctx, r.CustomerID, cart)
 	if reason := skipReason(err); reason != "" {
 		return s.recordRun(ctx, r, today, run{reason: reason, shop: shop})
@@ -525,9 +537,32 @@ type run struct {
 	totalPaise, limitPaise int64
 }
 
+// orderOfTheDay returns the order a regular order has already placed for a
+// day, or nil if it has not placed one.
+func (s *Service) orderOfTheDay(ctx context.Context, q *dbgen.Queries, r dbgen.RegularOrder, day time.Time) (*dbgen.Order, error) {
+	order, err := q.GetOrderByIdempotencyKey(ctx, dbgen.GetOrderByIdempotencyKeyParams{
+		CustomerID: r.CustomerID, IdempotencyKey: regularKey(r.ID, day),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("orders: look for the day's order of regular order %s: %w", r.ID, err)
+	}
+	return &order, nil
+}
+
 // recordRun writes down what happened to a regular order on a day and tells
 // the customer, in one transaction. If the day is on record already, another
 // worker got there first and has told them; nothing is written or said.
+//
+// A day is never written up as skipped while its order exists. Two workers
+// dealing with the same day do not see the same shop: the one that is a
+// moment behind may find the fish gone because the other has just bought it,
+// for this very order. So a skip looks for the day's order once more, inside
+// its own transaction, and writes the day up as placed if it is there; and a
+// day already on record as skipped is corrected by the worker that placed it
+// (see RecordRegularOrderRun), who then tells the customer the truth.
 //
 // A regular order whose address has been removed cannot be placed again, so
 // it is paused in the same transaction.
@@ -535,6 +570,15 @@ func (s *Service) recordRun(ctx context.Context, r dbgen.RegularOrder, day time.
 	var told []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
+		if what.order == nil {
+			placed, err := s.orderOfTheDay(ctx, q, r, day)
+			if err != nil {
+				return err
+			}
+			if placed != nil {
+				what = run{order: placed, shop: what.shop}
+			}
+		}
 		params := dbgen.RecordRegularOrderRunParams{RegularOrderID: r.ID, RunOn: day, Outcome: RunPlaced}
 		if what.order != nil {
 			params.OrderID = uuid.NullUUID{UUID: what.order.ID, Valid: true}
