@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - e2e
 
 # Next pins an old postcss for itself. The advisories against it are about
 # source maps of CSS an attacker supplies, which this app never processes, but
