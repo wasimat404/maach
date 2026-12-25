@@ -365,9 +365,10 @@ jobs:
   # worker and a production build of the web app, on a freshly seeded
   # database. e2e/README.md says what each spec covers.
   #
-  # The specs share one demo shop and so run one at a time, which takes about
-  # a quarter of an hour. They are dealt out between three runners instead,
-  # each with a whole stack of its own, so that no two specs ever meet.
+  # The specs share one demo shop and so run one at a time, which takes ten
+  # minutes here and longer on a laptop. They are dealt out between three
+  # runners instead, each with a whole stack of its own, so that no two specs
+  # ever meet. Playwright deals by number of tests, not by how long they take.
   e2e:
     name: e2e (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
