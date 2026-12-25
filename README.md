@@ -111,6 +111,11 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 |---|---|---|---|
 | `DATABASE_URL` | yes | | Postgres connection string. In production it must say `sslmode=require` or stricter |
 | `DATABASE_READ_URL` | no | `DATABASE_URL` | Where public browsing reads from; a read replica in production, under the same TLS rule |
+| `DATABASE_MIGRATE_URL` | behind a pooler | `DATABASE_URL` | Where `api migrate` and `api db-roles apply` connect: Postgres itself, never a pooler |
+| `DATABASE_POOLING` | no | | `transaction` when `DATABASE_URL` and `DATABASE_READ_URL` lead to a pooler in transaction mode (PgBouncer 1.21 or later). The process then sets nothing on its sessions and refuses to start unless the roles it signs in as carry the settings (`api db-roles`) |
+| `DB_MAX_CONNS` | no | `14` | Connections the API opens for everything but public browsing |
+| `DB_BROWSE_CONNS` | no | `6` | Connections the API opens, read-only, for public browsing |
+| `DB_WORKER_CONNS` | no | `10` | Connections a worker opens. A process whose pools add up to more than half of what the server can spare refuses to start |
 | `REDIS_URL` | to serve | | Redis connection string. `rediss://` (TLS) in production |
 | `WEB_ORIGIN` | to serve | | The one browser origin allowed by CORS |
 | `AUTH_SECRET` | to serve | | At least 32 characters; keys access tokens and OTP hashes |
