@@ -66,6 +66,7 @@ func (h *Handler) VendorRoutes(r chi.Router) {
 	r.Post("/{id}/ready", h.move(storeOwner, StatusReadyForPickup, false))
 	r.Post("/{id}/out-for-delivery", h.move(storeOwner, StatusOutForDelivery, false))
 	r.Post("/{id}/delivered", h.move(storeOwner, StatusDelivered, false))
+	r.Post("/{id}/cash", h.recordCash(storeOwner))
 }
 
 // AdminRoutes mounts the platform's view of orders. The caller is an admin.
@@ -73,6 +74,9 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	r.Get("/", h.listAll)
 	r.Get("/{id}", h.get(admin))
 	r.Post("/{id}/cancel", h.move(admin, StatusCancelled, true))
+	// For a shop that cannot record its own: support writes down what the
+	// shop tells it.
+	r.Post("/{id}/cash", h.recordCash(admin))
 	r.Post("/{id}/issue/resolve", h.resolveIssue)
 }
 
@@ -454,6 +458,12 @@ func filterFrom(query url.Values) (f Filter, code, message string) {
 	default:
 		return Filter{}, "invalid_issue", "issue must be open or resolved"
 	}
+	switch payment := query.Get("payment"); payment {
+	case "", PaymentCODDue, PaymentCODShort, PaymentPaid, PaymentVoid:
+		f.Payment = payment
+	default:
+		return Filter{}, "invalid_payment", "payment must be cod_due, cod_short, paid or void"
+	}
 	day := func(name string) (*time.Time, bool) {
 		raw := query.Get(name)
 		if raw == "" {
@@ -591,10 +601,50 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, op string, err er
 		httpx.WriteInvalidField(w, r, "photos", "must be JPEG photographs of at most 1.5 MB and 2048 pixels a side")
 	case errors.Is(err, ErrTooManyPhotos):
 		httpx.WriteInvalidField(w, r, "photos", "can hold at most three photographs, each once")
+	case errors.Is(err, ErrNotCashOrder):
+		httpx.WriteError(w, r, http.StatusConflict, "not_cash_order", "this order is not paid for in cash")
+	case errors.Is(err, ErrCashBeforeDelivery):
+		httpx.WriteError(w, r, http.StatusConflict, "cash_before_delivery", "cash can be recorded once the order has been delivered")
+	case errors.Is(err, ErrCashAlreadyRecorded):
+		httpx.WriteError(w, r, http.StatusConflict, "cash_already_recorded", "a different amount is already recorded for this order; MAACH support can settle it")
+	case errors.Is(err, ErrCashMoreThanDue):
+		httpx.WriteInvalidField(w, r, "collected_paise", "cannot be more than the order came to")
+	case errors.Is(err, ErrCashShortNeedsNote):
+		httpx.WriteInvalidField(w, r, "note", "must say why less than the bill was collected")
 	case errors.Is(err, ErrInvalidTransition):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_transition", "the order has moved on and can no longer do that")
 	default:
 		httpx.WriteInternal(w, r, h.log, op, err)
+	}
+}
+
+// cashBody is how much cash was taken for an order. There is no "paid in
+// full" switch: whoever took the money types or confirms the figure, so that
+// what is recorded is something a person looked at.
+type cashBody struct {
+	// CollectedPaise is a pointer so that leaving it out is told from zero,
+	// which is a real answer: the customer took the fish and paid nothing.
+	CollectedPaise *int32  `json:"collected_paise" validate:"required,min=0,max=10000000"`
+	Note           *string `json:"note" validate:"omitempty,max=300"`
+}
+
+// recordCash handles POST .../orders/{id}/cash for a store or an admin.
+func (h *Handler) recordCash(as actorFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		who, id, ok := h.actorAndOrder(w, r, as)
+		if !ok {
+			return
+		}
+		var body cashBody
+		if !httpx.Bind(w, r, &body) {
+			return
+		}
+		order, err := h.svc.RecordCash(r.Context(), id, who, *body.CollectedPaise, body.Note)
+		if err != nil {
+			h.fail(w, r, "record cash", err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, NewDetailResponse(order))
 	}
 }
 

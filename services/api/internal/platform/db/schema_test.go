@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -616,6 +617,7 @@ func TestOrdersConstraints(t *testing.T) {
 		cols := map[string]string{
 			"status": "'placed'", "payment_method": "'cod'", "payment_status": "'cod_due'",
 			"subtotal_paise": "32000", "cutting_paise": "0", "delivery_fee_paise": "0", "total_paise": "32000",
+			"commission_bps": "1000",
 		}
 		for k, v := range overrides {
 			cols[k] = v
@@ -670,6 +672,63 @@ func TestOrdersConstraints(t *testing.T) {
 		for column, value := range map[string]string{"status": "'lost'", "payment_method": "'barter'", "payment_status": "'maybe'"} {
 			_, err := order(customer, "key-00000006", map[string]string{column: value})
 			wantPgError(t, err, checkViolation, column+" = "+value)
+		}
+	})
+
+	t.Run("the commission rate is a share, and every order has one", func(t *testing.T) {
+		for _, rate := range []string{"-1", "10001"} {
+			_, err := order(customer, "key-00000007", map[string]string{"commission_bps": rate})
+			wantPgError(t, err, checkViolation, "commission_bps = "+rate)
+		}
+		_, err := order(customer, "key-00000007", map[string]string{"commission_bps": "NULL"})
+		wantPgError(t, err, notNullViolation, "an order with no commission rate")
+		for i, rate := range []string{"0", "10000"} {
+			if _, err := order(customer, fmt.Sprintf("key-0000001%d", i), map[string]string{"commission_bps": rate}); err != nil {
+				t.Errorf("a rate of %s rejected: %v", rate, err)
+			}
+		}
+	})
+
+	t.Run("cash is collected once per order, never for more than the bill, and short only with a reason", func(t *testing.T) {
+		collect := func(orderID string, columns map[string]string) error {
+			cols := map[string]string{
+				"due_paise": "32000", "collected_paise": "32000", "commission_paise": "3200",
+				"collector_role": "'vendor'", "collected_by": "'" + customer + "'", "note": "NULL", "collected_at": "now()",
+			}
+			for k, v := range columns {
+				cols[k] = v
+			}
+			names, values := "", ""
+			for k, v := range cols {
+				names += ", " + k
+				values += ", " + v
+			}
+			_, err := pool.Exec(ctx, `INSERT INTO cash_collections (order_id, vendor_id`+names+`) VALUES ($1, $2`+values+`)`, orderID, vendorID)
+			return err
+		}
+		for what, columns := range map[string]map[string]string{
+			"more than the bill":              {"collected_paise": "32001"},
+			"short with no reason":            {"collected_paise": "30000", "commission_paise": "3000"},
+			"short with an empty reason":      {"collected_paise": "30000", "commission_paise": "3000", "note": "''"},
+			"commission above what was taken": {"collected_paise": "100", "commission_paise": "101", "note": "'paid Re 1'"},
+			"a negative amount":               {"collected_paise": "-1", "commission_paise": "0", "note": "'x'"},
+			"a bill of nothing":               {"due_paise": "0", "collected_paise": "0", "commission_paise": "0"},
+			"a collector that is nobody":      {"collector_role": "'customer'"},
+			"the system with a person":        {"collector_role": "'system'"},
+			"a person with no account":        {"collected_by": "NULL"},
+		} {
+			wantPgError(t, collect(first, columns), checkViolation, what)
+		}
+		if err := collect(first, map[string]string{"collected_paise": "30000", "commission_paise": "3000", "note": "'60 g under'"}); err != nil {
+			t.Fatalf("a short collection with its reason rejected: %v", err)
+		}
+		wantPgError(t, collect(first, nil), uniqueViolation, "a second collection for the same order")
+		if _, err := pool.Exec(ctx, `UPDATE orders SET payment_status = 'cod_short' WHERE id = $1`, first); err != nil {
+			t.Errorf("payment status cod_short rejected: %v", err)
+		}
+		for _, change := range []string{`UPDATE cash_collections SET collected_paise = 32000`, `DELETE FROM cash_collections`} {
+			_, err := pool.Exec(ctx, change)
+			wantPgError(t, err, "23001", change)
 		}
 	})
 
@@ -741,9 +800,9 @@ func TestReviewsConstraints(t *testing.T) {
 			RETURNING id, location)
 		INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location, status,
 		                    payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise,
-		                    total_paise, idempotency_key, request_hash)
+		                    total_paise, commission_bps, idempotency_key, request_hash)
 		SELECT $1, $2, home.id, '{"line1": "12 Hindustan Park"}', home.location, 'delivered',
-		       'cod', 'paid', 32000, 0, 0, 32000, 'key-00000001', sha256('x')
+		       'cod', 'paid', 32000, 0, 0, 32000, 1000, 'key-00000001', sha256('x')
 		  FROM home
 		RETURNING id`, customer, vendorID).Scan(&orderID); err != nil {
 		t.Fatalf("order: %v", err)

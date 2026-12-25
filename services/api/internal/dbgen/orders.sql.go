@@ -97,13 +97,13 @@ func (q *Queries) CountOrdersInHand(ctx context.Context, arg CountOrdersInHandPa
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location,
                     status, payment_method, payment_status,
-                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise,
+                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise, commission_bps,
                     customer_note, placed_at, idempotency_key, request_hash)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8,
-        $9, $10, $11, $12,
-        $13, $14, $15, $16)
-RETURNING id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
+        $9, $10, $11, $12, $13,
+        $14, $15, $16, $17)
+RETURNING id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps
 `
 
 type CreateOrderParams struct {
@@ -119,6 +119,7 @@ type CreateOrderParams struct {
 	CuttingPaise     int32
 	DeliveryFeePaise int32
 	TotalPaise       int32
+	CommissionBps    int32
 	CustomerNote     *string
 	PlacedAt         *time.Time
 	IdempotencyKey   string
@@ -139,6 +140,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		arg.CuttingPaise,
 		arg.DeliveryFeePaise,
 		arg.TotalPaise,
+		arg.CommissionBps,
 		arg.CustomerNote,
 		arg.PlacedAt,
 		arg.IdempotencyKey,
@@ -175,6 +177,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CommissionBps,
 	)
 	return i, err
 }
@@ -309,7 +312,7 @@ func (q *Queries) CreateReview(ctx context.Context, arg CreateReviewParams) (Rev
 }
 
 const getOrder = `-- name: GetOrder :one
-SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at FROM orders WHERE id = $1
+SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps FROM orders WHERE id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id uuid.UUID) (Order, error) {
@@ -345,12 +348,13 @@ func (q *Queries) GetOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CommissionBps,
 	)
 	return i, err
 }
 
 const getOrderByIdempotencyKey = `-- name: GetOrderByIdempotencyKey :one
-SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at FROM orders WHERE customer_id = $1 AND idempotency_key = $2
+SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps FROM orders WHERE customer_id = $1 AND idempotency_key = $2
 `
 
 type GetOrderByIdempotencyKeyParams struct {
@@ -391,6 +395,7 @@ func (q *Queries) GetOrderByIdempotencyKey(ctx context.Context, arg GetOrderById
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CommissionBps,
 	)
 	return i, err
 }
@@ -819,16 +824,17 @@ func (q *Queries) ListOrdersAwaitingVendor(ctx context.Context, arg ListOrdersAw
 }
 
 const listOrdersForAdmin = `-- name: ListOrdersForAdmin :many
-SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
+SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps
   FROM orders
  WHERE ($1::uuid IS NULL OR orders.vendor_id = $1::uuid)
    AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
    AND ($3::timestamptz IS NULL OR orders.created_at >= $3::timestamptz)
    AND ($4::timestamptz IS NULL OR orders.created_at < $4::timestamptz)
-   AND ($5::timestamptz IS NULL
-        OR (orders.created_at, orders.id) < ($5::timestamptz, $6::uuid))
+   AND ($5::text IS NULL OR orders.payment_status = $5::text)
+   AND ($6::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
- LIMIT $7
+ LIMIT $8
 `
 
 type ListOrdersForAdminParams struct {
@@ -836,6 +842,7 @@ type ListOrdersForAdminParams struct {
 	Statuses        []string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
+	PaymentStatus   *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -851,6 +858,7 @@ func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdmin
 		arg.Statuses,
 		arg.MadeFrom,
 		arg.MadeBefore,
+		arg.PaymentStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -892,6 +900,7 @@ func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdmin
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CommissionBps,
 		); err != nil {
 			return nil, err
 		}
@@ -904,7 +913,7 @@ func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdmin
 }
 
 const listOrdersForCustomer = `-- name: ListOrdersForCustomer :many
-SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
+SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps
   FROM orders
  WHERE orders.customer_id = $1
    AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
@@ -997,6 +1006,7 @@ func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCu
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CommissionBps,
 		); err != nil {
 			return nil, err
 		}
@@ -1009,7 +1019,7 @@ func (q *Queries) ListOrdersForCustomer(ctx context.Context, arg ListOrdersForCu
 }
 
 const listOrdersForVendor = `-- name: ListOrdersForVendor :many
-SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
+SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps
   FROM orders
  WHERE orders.vendor_id = $1
    AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
@@ -1018,10 +1028,11 @@ SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, deliver
    AND ($5::text IS NULL
         OR EXISTS (SELECT 1 FROM order_issues i
                     WHERE i.order_id = orders.id AND i.status = $5::text))
-   AND ($6::timestamptz IS NULL
-        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
+   AND ($6::text IS NULL OR orders.payment_status = $6::text)
+   AND ($7::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($7::timestamptz, $8::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
- LIMIT $8
+ LIMIT $9
 `
 
 type ListOrdersForVendorParams struct {
@@ -1030,6 +1041,7 @@ type ListOrdersForVendorParams struct {
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
 	IssueStatus     *string
+	PaymentStatus   *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -1042,6 +1054,7 @@ func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVend
 		arg.MadeFrom,
 		arg.MadeBefore,
 		arg.IssueStatus,
+		arg.PaymentStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -1083,6 +1096,7 @@ func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVend
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CommissionBps,
 		); err != nil {
 			return nil, err
 		}
@@ -1095,7 +1109,7 @@ func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVend
 }
 
 const listOrdersWithIssueForAdmin = `-- name: ListOrdersWithIssueForAdmin :many
-SELECT orders.id, orders.number, orders.customer_id, orders.vendor_id, orders.address_id, orders.address_snapshot, orders.delivery_location, orders.status, orders.payment_method, orders.payment_status, orders.subtotal_paise, orders.cutting_paise, orders.delivery_fee_paise, orders.discount_paise, orders.total_paise, orders.customer_note, orders.decline_reason, orders.scheduled_slot_start, orders.scheduled_slot_end, orders.placed_at, orders.accepted_at, orders.ready_at, orders.picked_up_at, orders.delivered_at, orders.cancelled_at, orders.idempotency_key, orders.request_hash, orders.created_at, orders.updated_at
+SELECT orders.id, orders.number, orders.customer_id, orders.vendor_id, orders.address_id, orders.address_snapshot, orders.delivery_location, orders.status, orders.payment_method, orders.payment_status, orders.subtotal_paise, orders.cutting_paise, orders.delivery_fee_paise, orders.discount_paise, orders.total_paise, orders.customer_note, orders.decline_reason, orders.scheduled_slot_start, orders.scheduled_slot_end, orders.placed_at, orders.accepted_at, orders.ready_at, orders.picked_up_at, orders.delivered_at, orders.cancelled_at, orders.idempotency_key, orders.request_hash, orders.created_at, orders.updated_at, orders.commission_bps
   FROM order_issues i
   JOIN orders ON orders.id = i.order_id
  WHERE i.status = $1
@@ -1103,10 +1117,11 @@ SELECT orders.id, orders.number, orders.customer_id, orders.vendor_id, orders.ad
    AND ($3::text[] IS NULL OR orders.status = ANY ($3::text[]))
    AND ($4::timestamptz IS NULL OR orders.created_at >= $4::timestamptz)
    AND ($5::timestamptz IS NULL OR orders.created_at < $5::timestamptz)
-   AND ($6::timestamptz IS NULL
-        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
+   AND ($6::text IS NULL OR orders.payment_status = $6::text)
+   AND ($7::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($7::timestamptz, $8::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
- LIMIT $8
+ LIMIT $9
 `
 
 type ListOrdersWithIssueForAdminParams struct {
@@ -1115,6 +1130,7 @@ type ListOrdersWithIssueForAdminParams struct {
 	Statuses        []string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
+	PaymentStatus   *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
@@ -1135,6 +1151,7 @@ func (q *Queries) ListOrdersWithIssueForAdmin(ctx context.Context, arg ListOrder
 		arg.Statuses,
 		arg.MadeFrom,
 		arg.MadeBefore,
+		arg.PaymentStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -1176,6 +1193,7 @@ func (q *Queries) ListOrdersWithIssueForAdmin(ctx context.Context, arg ListOrder
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CommissionBps,
 		); err != nil {
 			return nil, err
 		}
@@ -1479,7 +1497,7 @@ func (q *Queries) LockItemsForOrder(ctx context.Context, arg LockItemsForOrderPa
 }
 
 const lockOrder = `-- name: LockOrder :one
-SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at FROM orders WHERE id = $1 FOR UPDATE
+SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps FROM orders WHERE id = $1 FOR UPDATE
 `
 
 // Held for the length of one status change, so two actors (a vendor accepting,
@@ -1517,6 +1535,7 @@ func (q *Queries) LockOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CommissionBps,
 	)
 	return i, err
 }
@@ -1703,7 +1722,7 @@ UPDATE orders
        delivered_at   = CASE WHEN $1::text = 'delivered'        THEN $4::timestamptz ELSE delivered_at END,
        cancelled_at   = CASE WHEN $1::text = 'cancelled'        THEN $4::timestamptz ELSE cancelled_at END
  WHERE id = $5
-RETURNING id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at
+RETURNING id, number, customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status, subtotal_paise, cutting_paise, delivery_fee_paise, discount_paise, total_paise, customer_note, decline_reason, scheduled_slot_start, scheduled_slot_end, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, idempotency_key, request_hash, created_at, updated_at, commission_bps
 `
 
 type SetOrderStatusParams struct {
@@ -1757,6 +1776,7 @@ func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) 
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CommissionBps,
 	)
 	return i, err
 }
@@ -1789,8 +1809,12 @@ SELECT
       WHERE o.vendor_id = $1 AND o.placed_at >= $2)::integer AS received,
     (SELECT count(*) FROM orders o
       WHERE o.vendor_id = $1 AND o.delivered_at >= $2)::integer AS delivered,
+    (SELECT coalesce(sum(c.collected_paise), 0) FROM cash_collections c
+      WHERE c.vendor_id = $1 AND c.collected_at >= $2)::bigint AS revenue_paise,
+    (SELECT count(*) FROM orders o
+      WHERE o.vendor_id = $1 AND o.status = 'delivered' AND o.payment_status = 'cod_due')::integer AS cash_to_record,
     (SELECT coalesce(sum(o.total_paise), 0) FROM orders o
-      WHERE o.vendor_id = $1 AND o.delivered_at >= $2)::bigint AS revenue_paise
+      WHERE o.vendor_id = $1 AND o.status = 'delivered' AND o.payment_status = 'cod_due')::bigint AS cash_to_record_paise
 `
 
 type VendorOrderStatsParams struct {
@@ -1799,16 +1823,24 @@ type VendorOrderStatsParams struct {
 }
 
 type VendorOrderStatsRow struct {
-	Awaiting     int32
-	InProgress   int32
-	Received     int32
-	Delivered    int32
-	RevenuePaise int64
+	Awaiting          int32
+	InProgress        int32
+	Received          int32
+	Delivered         int32
+	RevenuePaise      int64
+	CashToRecord      int32
+	CashToRecordPaise int64
 }
 
 // The store's day at a glance. Each count walks one index and only the rows
 // it counts: open orders by (vendor, status), the day's orders by when they
-// were placed, the day's deliveries by when they were delivered.
+// were placed, the day's deliveries by when they were delivered, the day's
+// takings by when the cash was recorded.
+//
+// Revenue is money that came in, not orders that went out: the cash recorded
+// as collected today. Delivered orders whose cash has not been recorded are
+// counted on their own, from any day, because they are what the shop still
+// has to do.
 func (q *Queries) VendorOrderStats(ctx context.Context, arg VendorOrderStatsParams) (VendorOrderStatsRow, error) {
 	row := q.db.QueryRow(ctx, vendorOrderStats, arg.VendorID, arg.Since)
 	var i VendorOrderStatsRow
@@ -1818,6 +1850,8 @@ func (q *Queries) VendorOrderStats(ctx context.Context, arg VendorOrderStatsPara
 		&i.Received,
 		&i.Delivered,
 		&i.RevenuePaise,
+		&i.CashToRecord,
+		&i.CashToRecordPaise,
 	)
 	return i, err
 }

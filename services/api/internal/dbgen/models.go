@@ -30,6 +30,20 @@ type Address struct {
 	UpdatedAt time.Time
 }
 
+type CashCollection struct {
+	ID              uuid.UUID
+	OrderID         uuid.UUID
+	VendorID        uuid.UUID
+	DuePaise        int32
+	CollectedPaise  int32
+	CommissionPaise int32
+	CollectorRole   string
+	CollectedBy     uuid.NullUUID
+	Note            *string
+	CollectedAt     time.Time
+	CreatedAt       time.Time
+}
+
 type CutType struct {
 	Code      string
 	Names     i18n.Names
@@ -50,6 +64,26 @@ type Fish struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	Habitat         string
+}
+
+type LedgerEntry struct {
+	ID          int64
+	TransferID  uuid.UUID
+	Account     string
+	VendorID    uuid.NullUUID
+	AmountPaise int64
+	CreatedAt   time.Time
+}
+
+type LedgerTransfer struct {
+	ID        uuid.UUID
+	Kind      string
+	Source    string
+	OrderID   uuid.NullUUID
+	VendorID  uuid.NullUUID
+	Note      *string
+	CreatedBy uuid.NullUUID
+	CreatedAt time.Time
 }
 
 type Notification struct {
@@ -94,6 +128,7 @@ type Order struct {
 	RequestHash        []byte
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	CommissionBps      int32
 }
 
 type OrderEvent struct {

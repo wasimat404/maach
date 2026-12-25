@@ -155,19 +155,26 @@ func Pooling() string {
 // through a pooler the application's role cannot change the schema.
 func Owner(t *testing.T, pool *pgxpool.Pool) *pgx.Conn {
 	t.Helper()
-	direct, err := url.Parse(requireEnv(t, "TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatalf("dbtest: TEST_DATABASE_URL must be a postgres:// URL: %v", err)
-	}
-	direct.Path = "/" + pool.Config().ConnConfig.Database
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, direct.String())
+	conn, err := pgx.Connect(ctx, DirectURL(t, pool))
 	if err != nil {
 		t.Fatalf("dbtest: connect as the owner: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 	return conn
+}
+
+// DirectURL is where the pool's database is reached straight at Postgres, as
+// whoever TEST_DATABASE_URL signs in as. Migrations run in a test connect here.
+func DirectURL(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	direct, err := url.Parse(requireEnv(t, "TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("dbtest: TEST_DATABASE_URL must be a postgres:// URL: %v", err)
+	}
+	direct.Path = "/" + pool.Config().ConnConfig.Database
+	return direct.String()
 }
 
 // NewRedis connects to TEST_REDIS_URL. The database is shared between test

@@ -10,6 +10,7 @@ import (
 
 	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/i18n"
+	"maach/services/api/internal/ledger"
 	"maach/services/api/internal/platform/httpx"
 	"maach/services/api/internal/vendors"
 )
@@ -24,6 +25,10 @@ type Stats struct {
 	Day      time.Time // midnight, Indian time, that "today" is counted from
 	Orders   dbgen.VendorOrderStatsRow
 	LowStock []dbgen.ListLowStockItemsRow
+	// OwedPaise is what the platform owes the store by the ledger: negative
+	// when the store owes the platform, which is the usual way round while
+	// every order is paid for in cash and the store holds it.
+	OwedPaise int64
 }
 
 // StatsFor counts a store's open orders, what it received and delivered
@@ -41,7 +46,11 @@ func (s *Service) StatsFor(ctx context.Context, vendorID uuid.UUID) (Stats, erro
 	if err != nil {
 		return Stats{}, fmt.Errorf("orders: low stock: %w", err)
 	}
-	return Stats{Day: midnight, Orders: counts, LowStock: low}, nil
+	owed, err := ledger.OwedToVendor(ctx, s.q, vendorID)
+	if err != nil {
+		return Stats{}, fmt.Errorf("orders: stats: %w", err)
+	}
+	return Stats{Day: midnight, Orders: counts, LowStock: low, OwedPaise: owed}, nil
 }
 
 // StatsResponse is the store dashboard's numbers as JSON.
@@ -55,9 +64,17 @@ type StatsResponse struct {
 	// ReceivedToday counts every order placed today, whatever became of it.
 	ReceivedToday  int32 `json:"received_today"`
 	DeliveredToday int32 `json:"delivered_today"`
-	// RevenueTodayPaise is the total of the orders delivered today.
-	RevenueTodayPaise int64              `json:"revenue_today_paise"`
-	LowStock          []LowStockResponse `json:"low_stock"`
+	// RevenueTodayPaise is the cash recorded as collected today. It is money
+	// that came in, not the total of what went out.
+	RevenueTodayPaise int64 `json:"revenue_today_paise"`
+	// CashToRecordCount and CashToRecordPaise are the delivered cash orders,
+	// from any day, whose cash the store has not yet recorded.
+	CashToRecordCount int32 `json:"cash_to_record_count"`
+	CashToRecordPaise int64 `json:"cash_to_record_paise"`
+	// BalancePaise is what MAACH owes the store. It is negative when the
+	// store owes MAACH, as it does for commission on cash it collected.
+	BalancePaise int64              `json:"balance_paise"`
+	LowStock     []LowStockResponse `json:"low_stock"`
 }
 
 // LowStockResponse is a listing that is running out.
@@ -86,7 +103,9 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 		AwaitingCount: stats.Orders.Awaiting, InProgressCount: stats.Orders.InProgress,
 		ReceivedToday: stats.Orders.Received, DeliveredToday: stats.Orders.Delivered,
 		RevenueTodayPaise: stats.Orders.RevenuePaise,
-		LowStock:          make([]LowStockResponse, len(stats.LowStock)),
+		CashToRecordCount: stats.Orders.CashToRecord, CashToRecordPaise: stats.Orders.CashToRecordPaise,
+		BalancePaise: stats.OwedPaise,
+		LowStock:     make([]LowStockResponse, len(stats.LowStock)),
 	}
 	for i, row := range stats.LowStock {
 		names := row.FishNames
