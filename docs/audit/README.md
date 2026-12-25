@@ -17,6 +17,7 @@ blocked.
 | `SECURITY_AUDIT.md` | Findings, what was checked and found correct, what could not be |
 | `TEST_PLAN.md` | What is tested at which layer, the load workloads and their pass marks, the gaps |
 | `FEATURE_GAP_ANALYSIS.md` | What a fish-delivery business needs that is not built, ranked |
+| `NEXT_IMPLEMENTATION_ROADMAP.md` | What is being built after the audit: each remaining finding with its file, its fix and its test, in order |
 | `RELIABILITY_RUNBOOK.md` | What to watch, what the system does by itself, playbooks; and what has yet to be built |
 | `evidence/` | The raw output of every run the reports quote, and the scripts for the ones not in `load/` |
 
