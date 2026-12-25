@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -100,6 +101,13 @@ func newLogger(cfg config.Config) (*zap.Logger, error) {
 
 // Ceilings on how fast one client may call the API; see httpx.Throttle.
 const (
+	// requestsAtOncePerProcessor sets how many requests the API answers at a
+	// time before turning more away: this many for each processor it has.
+	// Most of a request's life is spent waiting on Postgres or Redis, not
+	// computing, so the number is far above one; it is the point past which,
+	// measured, taking on more made everything slower instead of getting
+	// more done.
+	requestsAtOncePerProcessor = 64
 	// browseRequestsPerMinute is per client address, over the public browsing
 	// endpoints. Fifty a second is far beyond a person, and beyond a carrier's
 	// worth of people behind one address.
@@ -224,6 +232,7 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc, time.Now), log),
 		orders:       orders.NewHandler(ordersSvc, hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
+		atOnce:       requestsAtOncePerProcessor * runtime.GOMAXPROCS(0),
 		measure:      numbers.Requests,
 		https:        cfg.Env == config.EnvProduction,
 		throttles: throttles{

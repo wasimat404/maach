@@ -43,6 +43,10 @@ type routerDeps struct {
 	inventory    *inventory.Handler
 	orders       *orders.Handler
 	admin        *admin.Handler
+	// atOnce is how many requests are answered at a time before more are
+	// turned away (httpx.Shed). Zero leaves it unlimited, which is how most
+	// tests run.
+	atOnce int
 	// measure counts and times every request (metrics.Requests). Nil leaves
 	// them uncounted, which is how most tests run.
 	measure func(http.Handler) http.Handler
@@ -99,6 +103,9 @@ func newRouter(d routerDeps) http.Handler {
 	r.Get("/readyz", httpx.Readyz(d.log, d.readiness))
 
 	r.Route("/v1", func(r chi.Router) {
+		if d.atOnce > 0 {
+			r.Use(httpx.Shed(d.atOnce))
+		}
 		r.Use(httpx.Deadline(requestDeadline))
 		// Handoff section 8: CORS is locked to the one web origin. Credentials are
 		// allowed because the refresh token travels in a cookie.

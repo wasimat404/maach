@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,6 +72,88 @@ func TestReadyzSaysWhatItCanDoWithout(t *testing.T) {
 		}
 		if asked != 1 {
 			t.Fatalf("the dependency was asked %d times, want once: a leaving process has no need to ask", asked)
+		}
+	})
+}
+
+func TestShedTurnsAwayWhatItCannotAnswer(t *testing.T) {
+	const atOnce = 3
+	release := make(chan struct{})
+	entered := make(chan struct{}, 16)
+	slow := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+	h := httpx.Shed(atOnce)(slow)
+
+	// Three requests are being answered.
+	var served sync.WaitGroup
+	codes := make(chan int, atOnce)
+	for range atOnce {
+		served.Add(1)
+		go func() {
+			defer served.Done()
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/vendors", nil))
+			codes <- rec.Code
+		}()
+	}
+	for range atOnce {
+		<-entered
+	}
+
+	t.Run("the next is refused at once, and told when to come back", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		began := time.Now()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/vendors", nil))
+		if took := time.Since(began); took > 200*time.Millisecond {
+			t.Fatalf("refused after %s: it should not have waited", took)
+		}
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+			t.Fatalf("status %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if body := decode[httpx.ErrorBody](t, rec); body.Error.Code != "busy" {
+			t.Fatalf("body %+v", body)
+		}
+	})
+
+	t.Run("a live stream is not counted", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/orders/x/events", nil)
+		req.Header.Set("Accept", "text/event-stream")
+		reached := false
+		httpx.Shed(atOnce)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })).ServeHTTP(httptest.NewRecorder(), req)
+		full := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.ServeHTTP(full, req)
+		}()
+		<-entered
+		if !reached {
+			t.Fatal("a stream did not get through an empty limiter")
+		}
+		// The stream above is inside the full limiter's handler, uncounted.
+		close(release)
+		<-done
+		if full.Code != http.StatusOK {
+			t.Fatalf("a stream was turned away by a full limiter: %d", full.Code)
+		}
+	})
+
+	served.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("a request that had its place was answered %d", code)
+		}
+	}
+
+	t.Run("and a place that has been left can be taken", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/vendors", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("after the others finished: %d", rec.Code)
 		}
 	})
 }
