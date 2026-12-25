@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"maach/services/api/internal/platform/config"
+	"maach/services/api/internal/platform/dbtest"
 )
 
 // The load fixture is only worth having if the API under test takes it for
@@ -25,7 +26,10 @@ func TestSeedLoadCommand(t *testing.T) {
 	a.now = tuesdayMorning
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cfg := config.Config{Env: config.EnvDevelopment, DatabaseURL: a.pool.Config().ConnString(), AuthSecret: testSecret}
+	cfg := config.Config{
+		Env: config.EnvDevelopment, DatabaseURL: a.pool.Config().ConnString(), DatabasePooling: dbtest.Pooling(),
+		AuthSecret: testSecret,
+	}
 	out := filepath.Join(t.TempDir(), "fixture.json")
 	args := []string{"-shops", "3", "-customers", "7", "-out", out}
 

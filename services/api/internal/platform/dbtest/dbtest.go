@@ -92,12 +92,82 @@ func NewMigratedPool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("dbtest: close migrator: %v", err)
 	}
 
-	pool, err := db.Open(ctx, url)
+	pool, err := db.OpenWith(ctx, applicationPool(t, ctx, url))
 	if err != nil {
 		t.Fatalf("dbtest: open pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// applicationPool describes the pool a test's application code gets for the
+// database at direct, which has just been migrated.
+//
+// Ordinarily that is a direct connection as whoever TEST_DATABASE_URL signs
+// in as. With TEST_DATABASE_POOLER_URL set (`make test-pooled`) it is what
+// production behind a pooler would have instead: a connection through
+// PgBouncer in transaction mode, as the role that may only read and write
+// rows. The whole suite then doubles as the test that nothing in the
+// application needs a session of its own, or more than that role is given.
+func applicationPool(t *testing.T, ctx context.Context, direct string) db.Options {
+	t.Helper()
+	options := db.Options{URL: direct, Name: "maach-api", MaxConns: db.DefaultMainConns}
+	pooler := os.Getenv("TEST_DATABASE_POOLER_URL")
+	if pooler == "" {
+		return options
+	}
+
+	owner, err := pgx.Connect(ctx, direct)
+	if err != nil {
+		t.Fatalf("dbtest: connect to grant the application role: %v", err)
+	}
+	defer func() { _ = owner.Close(context.Background()) }()
+	if err := db.Grant(ctx, owner); err != nil {
+		t.Fatalf("dbtest: %v (were the roles created? `make pooler-up` does it)", err)
+	}
+
+	through, err := url.Parse(pooler)
+	if err != nil {
+		t.Fatalf("dbtest: TEST_DATABASE_POOLER_URL must be a postgres:// URL: %v", err)
+	}
+	to, err := url.Parse(direct)
+	if err != nil {
+		t.Fatalf("dbtest: %v", err)
+	}
+	through.Path = to.Path
+	options.URL, options.Pooled = through.String(), true
+	return options
+}
+
+// Pooling is the DATABASE_POOLING a command under test must be configured
+// with to use a pool from NewMigratedPool: "transaction" when the suite is
+// being run through a pooler, empty otherwise.
+func Pooling() string {
+	if os.Getenv("TEST_DATABASE_POOLER_URL") != "" {
+		return "transaction"
+	}
+	return ""
+}
+
+// Owner returns a connection to the pool's database as whoever
+// TEST_DATABASE_URL signs in as, straight to Postgres. It is for what a test
+// arranges that the application itself may not do, such as adding a trigger:
+// through a pooler the application's role cannot change the schema.
+func Owner(t *testing.T, pool *pgxpool.Pool) *pgx.Conn {
+	t.Helper()
+	direct, err := url.Parse(requireEnv(t, "TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("dbtest: TEST_DATABASE_URL must be a postgres:// URL: %v", err)
+	}
+	direct.Path = "/" + pool.Config().ConnConfig.Database
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, direct.String())
+	if err != nil {
+		t.Fatalf("dbtest: connect as the owner: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
 }
 
 // NewRedis connects to TEST_REDIS_URL. The database is shared between test

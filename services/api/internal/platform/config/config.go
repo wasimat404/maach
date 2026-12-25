@@ -27,6 +27,19 @@ const (
 	SMSProviderSMTP = "smtp"
 )
 
+// PoolingTransaction is the DATABASE_POOLING value for a pooler in transaction
+// mode, such as PgBouncer.
+const PoolingTransaction = "transaction"
+
+// Pool sizes when nothing is set; internal/platform/db explains them. They are
+// repeated here, not imported, so that this package stays free of the driver.
+const (
+	defaultDBMainConns   = 14
+	defaultDBBrowseConns = 6
+	defaultDBWorkerConns = 10
+	maxDBPoolConns       = 200
+)
+
 // MinAuthSecretLen is the shortest AUTH_SECRET accepted (bytes).
 const MinAuthSecretLen = 32
 
@@ -59,8 +72,23 @@ type Config struct {
 	// DatabaseReadURL is where public browsing reads from: a read replica in
 	// production. It defaults to DatabaseURL.
 	DatabaseReadURL string
-	RedisURL        string
-	LogLevel        string
+	// DatabaseMigrateURL is where `api migrate` connects. It defaults to
+	// DatabaseURL, and must be given when that leads to a pooler: migrations
+	// hold a session lock while they run, which a transaction pooler cannot
+	// keep for them.
+	DatabaseMigrateURL string
+	// DatabasePooling says what DATABASE_URL and DATABASE_READ_URL lead to:
+	// empty for Postgres itself, PoolingTransaction for a pooler in
+	// transaction mode.
+	DatabasePooling string
+	// DBMainConns, DBBrowseConns and DBWorkerConns are the sizes of the pools:
+	// the API's for everything, the API's for public browsing, and the
+	// worker's (DB_MAX_CONNS, DB_BROWSE_CONNS, DB_WORKER_CONNS).
+	DBMainConns   int
+	DBBrowseConns int
+	DBWorkerConns int
+	RedisURL      string
+	LogLevel      string
 
 	// WebOrigin is the single browser origin allowed by CORS.
 	WebOrigin string
@@ -146,9 +174,11 @@ func Load() (Config, error) {
 		MetricsAddr: os.Getenv("METRICS_ADDR"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		// An unset replica is not an error: one database then does both jobs.
-		DatabaseReadURL: getenv("DATABASE_READ_URL", os.Getenv("DATABASE_URL")),
-		RedisURL:        os.Getenv("REDIS_URL"),
-		LogLevel:        getenv("LOG_LEVEL", "info"),
+		DatabaseReadURL:    getenv("DATABASE_READ_URL", os.Getenv("DATABASE_URL")),
+		DatabaseMigrateURL: os.Getenv("DATABASE_MIGRATE_URL"),
+		DatabasePooling:    os.Getenv("DATABASE_POOLING"),
+		RedisURL:           os.Getenv("REDIS_URL"),
+		LogLevel:           getenv("LOG_LEVEL", "info"),
 
 		WebOrigin:  strings.TrimRight(os.Getenv("WEB_ORIGIN"), "/"),
 		AuthSecret: os.Getenv("AUTH_SECRET"),
@@ -192,6 +222,30 @@ func Load() (Config, error) {
 			problems = append(problems, `SHUTDOWN_DELAY must be a duration between 0 and a minute, such as "5s"`)
 		}
 		cfg.ShutdownDelay = delay
+	}
+	if cfg.DatabasePooling != "" && cfg.DatabasePooling != PoolingTransaction {
+		problems = append(problems, fmt.Sprintf("DATABASE_POOLING must be empty or %q, got %q", PoolingTransaction, cfg.DatabasePooling))
+	}
+	for _, pool := range []struct {
+		name     string
+		into     *int
+		fallback int
+	}{
+		{"DB_MAX_CONNS", &cfg.DBMainConns, defaultDBMainConns},
+		{"DB_BROWSE_CONNS", &cfg.DBBrowseConns, defaultDBBrowseConns},
+		{"DB_WORKER_CONNS", &cfg.DBWorkerConns, defaultDBWorkerConns},
+	} {
+		*pool.into = pool.fallback
+		raw := os.Getenv(pool.name)
+		if raw == "" {
+			continue
+		}
+		size, err := strconv.Atoi(raw)
+		if err != nil || size < 1 || size > maxDBPoolConns {
+			problems = append(problems, fmt.Sprintf("%s must be a whole number from 1 to %d", pool.name, maxDBPoolConns))
+			continue
+		}
+		*pool.into = size
 	}
 	cfg.OTPMaxSendsPerMinute = defaultOTPSendsPerMinute
 	if raw := os.Getenv("OTP_MAX_SENDS_PER_MINUTE"); raw != "" {
@@ -299,7 +353,9 @@ func (c Config) transportProblems() []string {
 		return nil
 	}
 	var problems []string
-	for name, raw := range map[string]string{"DATABASE_URL": c.DatabaseURL, "DATABASE_READ_URL": c.DatabaseReadURL} {
+	for name, raw := range map[string]string{
+		"DATABASE_URL": c.DatabaseURL, "DATABASE_READ_URL": c.DatabaseReadURL, "DATABASE_MIGRATE_URL": c.DatabaseMigrateURL,
+	} {
 		if raw == "" {
 			continue
 		}
@@ -361,6 +417,24 @@ func (c Config) ValidateWorker() error {
 		return errors.New("config: " + strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// Pooled reports whether the database is reached through a transaction pooler.
+func (c Config) Pooled() bool { return c.DatabasePooling == PoolingTransaction }
+
+// MigrateURL is where migrations connect: straight to Postgres, always.
+//
+// Behind a pooler there is no guessing it. A migration run through one would
+// take its lock on one server connection and release it on another, which
+// releases nothing, and two releases started together would both migrate.
+func (c Config) MigrateURL() (string, error) {
+	switch {
+	case c.DatabaseMigrateURL != "":
+		return c.DatabaseMigrateURL, nil
+	case c.Pooled():
+		return "", errors.New("config: DATABASE_MIGRATE_URL is required when DATABASE_POOLING is set: migrations must connect to Postgres directly, not through the pooler")
+	}
+	return c.DatabaseURL, nil
 }
 
 func getenv(key, fallback string) string {

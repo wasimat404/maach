@@ -640,7 +640,7 @@ func TestGrantAdminCommand(t *testing.T) {
 	a := newApp(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cfg := config.Config{DatabaseURL: a.pool.Config().ConnString()}
+	cfg := config.Config{DatabaseURL: a.pool.Config().ConnString(), DatabasePooling: dbtest.Pooling()}
 
 	for _, args := range [][]string{nil, {"9830012345"}, {"+14155550100"}, {"+919830012345", "extra"}} {
 		if err := grantAdmin(ctx, cfg, zap.NewNop(), args); err == nil {

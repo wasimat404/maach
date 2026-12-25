@@ -21,7 +21,7 @@ func TestSeedDemoCommand(t *testing.T) {
 	a := newApp(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cfg := config.Config{Env: config.EnvDevelopment, DatabaseURL: a.pool.Config().ConnString()}
+	cfg := config.Config{Env: config.EnvDevelopment, DatabaseURL: a.pool.Config().ConnString(), DatabasePooling: dbtest.Pooling()}
 	phone := dbtest.RandomPhone(t)
 
 	// The last is a valid number, but the neighbours' numbers would run past
