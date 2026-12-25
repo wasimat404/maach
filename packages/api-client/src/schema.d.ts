@@ -1778,6 +1778,8 @@ export interface components {
             names_override?: components["schemas"]["Names"] | null;
             price_per_kg_paise?: number;
             stock_grams?: number;
+            /** @description The stock the store was looking at when it typed `stock_grams`. If the listing no longer holds that (fish was ordered or given back meanwhile) and the store changed the figure, nothing is saved and the answer is 409 `stock_changed` with the true figure in the message. If the store left the figure alone, the stock is left as it truly is and the rest is saved. Without this field `stock_grams` is written as given. */
+            stock_seen_grams?: number;
             min_order_grams?: number;
             step_grams?: number;
             grade?: string | null;
