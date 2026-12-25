@@ -1,0 +1,7 @@
+# Stands in for deploy/observability/prometheus/rules.yml in the plan tests,
+# so that they do not depend on what that file says.
+groups:
+  - name: fixture
+    rules:
+      - alert: Fixture
+        expr: vector(0) > 1

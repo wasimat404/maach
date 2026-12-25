@@ -1,0 +1,38 @@
+# The alert manager of the managed Prometheus workspace. It can only send to
+# SNS, so the two receivers are two topics: one that pages and one that can
+# wait. Who is on each topic is decided by its subscriptions, not here.
+#
+# The routing mirrors deploy/observability/alertmanager/alertmanager.yml,
+# which is the same thing for a Prometheus run by hand.
+alertmanager_config: |
+  route:
+    receiver: tickets
+    group_by: [alertname, job]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+    routes:
+      - receiver: pages
+        match:
+          severity: page
+        repeat_interval: 1h
+  receivers:
+    - name: pages
+      sns_configs:
+        - topic_arn: ${pages_topic_arn}
+          sigv4:
+            region: ${region}
+          subject: "[${environment}] {{ .GroupLabels.alertname }}: {{ .Status }}"
+    - name: tickets
+      sns_configs:
+        - topic_arn: ${tickets_topic_arn}
+          sigv4:
+            region: ${region}
+          subject: "[${environment}] {{ .GroupLabels.alertname }}: {{ .Status }}"
+  inhibit_rules:
+    # A process that cannot be scraped cannot be said anything else about.
+    - source_match:
+        alertname: MaachTargetDown
+      target_match_re:
+        alertname: Maach.+
+      equal: [job, instance]

@@ -171,6 +171,65 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --no-banner --redact .
 
+  # The infrastructure definitions under deploy/terraform: formatted, valid
+  # for each of the three environments, linted, and planned against a made-up
+  # AWS (`terraform test` with a mock provider). Nothing here has credentials
+  # or talks to an AWS account; whether AWS accepts any of it is not tested.
+  terraform:
+    name: terraform (fmt, validate, test, tflint)
+    runs-on: ubuntu-24.04
+    env:
+      TERRAFORM_VERSION: "1.17.3"
+      TERRAFORM_SHA256: c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+      TFLINT_VERSION: "0.66.0"
+      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install terraform and tflint
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/terraform.zip" \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/terraform.zip" | sha256sum --check
+          curl -fsSL -o "$RUNNER_TEMP/tflint.zip" \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  $RUNNER_TEMP/tflint.zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/terraform-plugins"
+          unzip -q "$RUNNER_TEMP/terraform.zip" terraform -d "$RUNNER_TEMP/bin"
+          unzip -q "$RUNNER_TEMP/tflint.zip" tflint -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # The AWS provider is fetched once and shared by every init below.
+          # Each directory's .terraform.lock.hcl names the version and the
+          # hashes it must have.
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-plugins" >> "$GITHUB_ENV"
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff deploy/terraform
+      - name: terraform validate (dev, staging, production)
+        run: |
+          for env in dev staging production; do
+            terraform -chdir="deploy/terraform/envs/$env" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="deploy/terraform/envs/$env" validate
+          done
+      # The connection budget's arithmetic, and a plan of the whole module in
+      # each environment's shape with the task definitions read back.
+      - name: terraform test
+        run: |
+          for module in connection-budget environment; do
+            terraform -chdir="deploy/terraform/modules/$module" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="deploy/terraform/modules/$module" test
+          done
+      # The AWS rule set is pinned in .tflint.hcl; tflint checks the release
+      # it downloads against its signed attestation and checksum.
+      - name: tflint
+        working-directory: deploy/terraform
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init --config "$PWD/.tflint.hcl"
+          tflint --recursive --config "$PWD/.tflint.hcl"
+
   web:
     name: web (tokens, api client, lint, typecheck, build)
     runs-on: ubuntu-24.04
