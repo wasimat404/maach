@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (not in git) and fill in. None of these is a
+# secret; secrets are put into AWS Secrets Manager by hand (deploy/README.md).
+
+aws_account_id  = "000000000000"
+domain_name     = "staging.maach.example"
+certificate_arn = "arn:aws:acm:ap-south-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+vapid_subject   = "mailto:ops@maach.example"
+
+api_image_tag = "0000000"
+web_image_tag = "0000000"

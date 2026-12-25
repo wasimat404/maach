@@ -1,0 +1,7 @@
+# Copy to backend.hcl (not in git) and name the bucket that holds Terraform's
+# state for this account. deploy/README.md says how to make it.
+#
+#   terraform init -backend-config=backend.hcl
+
+bucket = "maach-terraform-state-<account id>"
+region = "ap-south-1"
