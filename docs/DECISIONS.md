@@ -957,3 +957,54 @@ The owner asked for whatever makes today's delivery apps (Blinkit, Zepto, Liciou
 - **A shop that was turned down corrects itself in the same form**, opened on what it sent, under MAACH's reason. That is the API's own rule: registering again is how a rejected shop is resubmitted.
 - **The registration screen is outside the gate** the shop's other screens are behind, because it is for exactly the people that gate turns away. An approved shop that opens it is taken to its own screens.
 - No frame exists for these screens either; like the rest of the shop's app beyond Products they are made of the approved tokens and components.
+
+## The launch audit (2026-12-25)
+
+The audit itself is in `docs/audit/`. These are the choices made while fixing what it found.
+
+**Load tests**
+
+- **A made-up city, written through the API's own services** (`api seed-load`), and a file of half-day access tokens for it. Signing thousands of simulated phones in through a mail catcher was why no load test had ever carried more than forty customers. The command refuses to run in production.
+- **A virtual user is a person, not a request rate.** `journeys.js` has people read the screen between taps; how long they read is a setting, because "100,000 concurrent users" is 5,000 requests a second or 25,000 depending on it.
+- **The database gives its own account of every run** (`load/integrity.sql`). A load script can only count the answers it was given.
+
+**The read path**
+
+- **What a shop has on sale is cached once per shop**, not once per map cell and category. Kept per cell, every listing was stored once for each of the hundred or so cells its shop reaches and fetched whole by every request in each.
+- **A process keeps the documents it has read, decoded** (`redis.Local`), until the moment written inside each one. Redis and every process drop a document at the same time, so nothing is staler than the thirty seconds it was given.
+- **Except when it cannot be loaded again.** With the database not answering, a process serves its own expired copy for up to five minutes. This is the one place something older than thirty seconds is shown. Nothing can be bought on the strength of it: with the database away there are no orders.
+- **Offers are sorted by their keys**, and each offer is moved once. Sorting the offers themselves was a quarter of the home screen's cost.
+
+**Ordering**
+
+- **A cart that cannot be bought is refused on a read that takes no lock**, shared by everyone asking in the same quarter of a second (`glances`). The price is that fish given back by a cancelled order may be refused for up to a quarter of a second on other processes. The process that did the giving back forgets its own look at once.
+- **Orders for one shop wait their turn in memory, four at a time per process** (`counters`). A rush on one stall used to occupy every database connection the process had.
+- **A regular order's day whose order exists is always recorded as placed**, and a day already recorded as skipped is corrected by the worker that placed the order. The customer may then be told twice, wrongly and then rightly; the alternative was being told wrongly once.
+- **A suspended account's regular orders are not placed**, and nothing is recorded for the day: restored within the hour, the day's order is placed.
+- **The customer's row is locked `FOR NO KEY UPDATE`.** `FOR UPDATE` also refused the lock every foreign-key check takes, which deadlocked placing an order against declining another of the same customer's.
+- **What follows a commit does not depend on the request.** Announcing the order and reading it back have a context of their own (five seconds). An order that committed is never answered as a failure because the customer's connection dropped in that instant.
+- **A shop's stock edit says what the shop was looking at** (`stock_seen_grams`). A figure typed from a stale one is refused with the true one; a figure the shop did not touch is left as it truly is. The second rule exists because the shop's form sends every field on every save. A request without the field is taken as given, so nothing that already calls the API breaks.
+- **Twenty submissions with photographs an hour per person**, counted before anything is read and whether or not they succeed, failing closed.
+
+**When something is slow or gone**
+
+- **Every request has ten seconds** (live streams excepted). The slowest thing a request does by design takes a few.
+- **"Busy" is a 503 with `Retry-After`, not a 500**: a request that ran out of time, a statement the database gave up on, a database or Redis that cannot be reached. A 500 tells the app not to retry and tells monitoring the code is broken; neither is true.
+- **The API turns away what it cannot answer**: past 64 requests in flight for each processor, the next is refused at once. 64 is where, measured, taking on more made everything slower. Without it the API did not degrade past its capacity, it collapsed.
+- **Redis gets one second**, one retry, and a circuit breaker: three failures in a row and the client stops asking for two seconds at a time.
+- **`/readyz` no longer fails for want of Redis.** *This departs from the handoff*, which says "`/readyz` (DB + Redis ping)". Redis is still pinged and still reported, as `degraded`. But the cache, the throttles and the push queue are all done without when Redis is away, and saying "not ready" took every process out of service together for something each could do without. Measured with Redis stopped: one request took two seconds, and then browsing and ordering went on at their usual speed. What does stop is signing in, since codes are kept in Redis; that is said in the runbook.
+- **Told to stop, the server says "not ready" and serves five more seconds** (`SHUTDOWN_DELAY`; none on a developer's machine).
+
+**What can be seen**
+
+- **Prometheus metrics and the Go profiler on an address of their own** (`METRICS_ADDR`), required in production. Requests are labelled by route pattern, never by path: a path carries ids and a query can carry a phone number. This is not the OpenTelemetry tracing `docs/PLAN.md` names; tracing waits for somewhere to send it.
+
+**Production settings**
+
+- **Production refuses plain-text connections** to Postgres (`sslmode=require` or stricter) and Redis (`rediss://`), and refuses the signing secret CI uses as it already refused the Makefile's.
+
+**Web**
+
+- **A request is given up on after twenty seconds**, twice what the API gives itself.
+- **The key an order is placed under is kept beside the cart for ten minutes**, with the address and note it was sent with. Long enough for a lost answer, a reload and a second press; short enough that the same cart tomorrow is a new order and not yesterday's handed back.
+- **Only the refresh endpoint ends a session.** A refused token, an API that cannot be reached and a failed restore each leave the person's cart and place alone.
