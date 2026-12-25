@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 
@@ -125,6 +126,71 @@ func AccessLog(log *zap.Logger) func(http.Handler) http.Handler {
 //   - the content policy and frame options make any response that a browser
 //     is somehow brought to render as a page inert, and unframeable.
 //   - HSTS, when hsts is set, which is wherever the API is served over HTTPS.
+//
+// Deadline gives every request at most d to be answered in. When the time is
+// up the request's context ends, whatever the handler is waiting on (a
+// database connection, a lock, another service) gives up, and the client is
+// told the service is busy (see WriteInternal) while it is still listening.
+//
+// Without it the only bounds were the database's own statement timeout, which
+// does nothing for a request still queueing for a connection, and the
+// client's patience. A slow dependency then filled the process with requests
+// that nobody was waiting for any more.
+//
+// A live stream is open for minutes by design and has bounds of its own; a
+// request that asks for one (Accept: text/event-stream) is left alone.
+func Deadline(d time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Accept") == "text/event-stream" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// Shed turns requests away, at once, while atOnce others are already being
+// answered: 503 "busy" with Retry-After, the same answer as a request that
+// ran out of time, given before any time has been spent on it.
+//
+// A server with no such limit does not slow down gracefully when more arrives
+// than it can answer. Every request is accepted, every one of them takes a
+// share of the processor, and each takes longer the more there are, until
+// all of them are slower than anyone will wait: measured on two processors,
+// a thousand requests a second were answered in about a second, and twice
+// that many were answered at a few hundred a second in twenty or thirty.
+// Refusing the excess straight away keeps the ones accepted quick, and the
+// ones refused can be sent again in a moment by an app that already knows
+// how; that is also what lets an autoscaler add capacity before anything
+// has gone wrong.
+//
+// A live stream holds its place for minutes doing nothing; counting it
+// would let a few thousand idle streams shut out everything else. Streams
+// have their own limit (orders.Hub) and are not counted here.
+func Shed(atOnce int) func(http.Handler) http.Handler {
+	places := make(chan struct{}, atOnce)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Accept") == "text/event-stream" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			select {
+			case places <- struct{}{}:
+				defer func() { <-places }()
+				next.ServeHTTP(w, r)
+			default:
+				w.Header().Set("Retry-After", strconv.Itoa(busyRetryAfterSeconds))
+				WriteError(w, r, http.StatusServiceUnavailable, "busy", "the service is busy; try again in a moment")
+			}
+		})
+	}
+}
+
 func SecureHeaders(hsts bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -24,7 +25,7 @@ import (
 // routerDeps is everything the HTTP surface is assembled from.
 type routerDeps struct {
 	log       *zap.Logger
-	readiness map[string]httpx.Check
+	readiness httpx.Readiness
 	webOrigin string
 	tokens    *auth.Tokens
 	auth      *auth.Handler
@@ -42,6 +43,13 @@ type routerDeps struct {
 	inventory    *inventory.Handler
 	orders       *orders.Handler
 	admin        *admin.Handler
+	// atOnce is how many requests are answered at a time before more are
+	// turned away (httpx.Shed). Zero leaves it unlimited, which is how most
+	// tests run.
+	atOnce int
+	// measure counts and times every request (metrics.Requests). Nil leaves
+	// them uncounted, which is how most tests run.
+	measure func(http.Handler) http.Handler
 	// https is whether the API is reached over HTTPS, which is everywhere
 	// but a developer's machine.
 	https bool
@@ -65,6 +73,12 @@ type throttles struct {
 	ordering func(http.Handler) http.Handler
 }
 
+// requestDeadline is the longest any API request may take. The slowest thing
+// a request does by design is file three photographs with a review, a few
+// seconds; a database statement is given five. Past ten, whoever asked has
+// stopped waiting.
+const requestDeadline = 10 * time.Second
+
 // capped adds a throttle to a router when there is one.
 func capped(r chi.Router, throttle func(http.Handler) http.Handler) {
 	if throttle != nil {
@@ -76,6 +90,7 @@ func capped(r chi.Router, throttle func(http.Handler) http.Handler) {
 func newRouter(d routerDeps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
+	capped(r, d.measure)
 	r.Use(httpx.AccessLog(d.log))
 	r.Use(httpx.Recover(d.log))
 	r.Use(httpx.SecureHeaders(d.https))
@@ -88,6 +103,10 @@ func newRouter(d routerDeps) http.Handler {
 	r.Get("/readyz", httpx.Readyz(d.log, d.readiness))
 
 	r.Route("/v1", func(r chi.Router) {
+		if d.atOnce > 0 {
+			r.Use(httpx.Shed(d.atOnce))
+		}
+		r.Use(httpx.Deadline(requestDeadline))
 		// Handoff section 8: CORS is locked to the one web origin. Credentials are
 		// allowed because the refresh token travels in a cookie.
 		r.Use(cors.Handler(cors.Options{

@@ -825,13 +825,10 @@ SELECT id, number, customer_id, vendor_id, address_id, address_snapshot, deliver
    AND ($2::text[] IS NULL OR orders.status = ANY ($2::text[]))
    AND ($3::timestamptz IS NULL OR orders.created_at >= $3::timestamptz)
    AND ($4::timestamptz IS NULL OR orders.created_at < $4::timestamptz)
-   AND ($5::text IS NULL
-        OR EXISTS (SELECT 1 FROM order_issues i
-                    WHERE i.order_id = orders.id AND i.status = $5::text))
-   AND ($6::timestamptz IS NULL
-        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
+   AND ($5::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($5::timestamptz, $6::uuid))
  ORDER BY orders.created_at DESC, orders.id DESC
- LIMIT $8
+ LIMIT $7
 `
 
 type ListOrdersForAdminParams struct {
@@ -839,19 +836,21 @@ type ListOrdersForAdminParams struct {
 	Statuses        []string
 	MadeFrom        *time.Time
 	MadeBefore      *time.Time
-	IssueStatus     *string
 	BeforeCreatedAt *time.Time
 	BeforeID        uuid.NullUUID
 	PageLimit       int32
 }
 
+// Every order, newest first, narrowed like the other two lists. Narrowed to
+// some statuses it reads orders_status_created_idx, so that asking for a
+// status few orders are in does not mean reading every order there is. The
+// narrowing to reported problems is ListOrdersWithIssueForAdmin.
 func (q *Queries) ListOrdersForAdmin(ctx context.Context, arg ListOrdersForAdminParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrdersForAdmin,
 		arg.VendorID,
 		arg.Statuses,
 		arg.MadeFrom,
 		arg.MadeBefore,
-		arg.IssueStatus,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -1043,6 +1042,99 @@ func (q *Queries) ListOrdersForVendor(ctx context.Context, arg ListOrdersForVend
 		arg.MadeFrom,
 		arg.MadeBefore,
 		arg.IssueStatus,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Order{}
+	for rows.Next() {
+		var i Order
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.CustomerID,
+			&i.VendorID,
+			&i.AddressID,
+			&i.AddressSnapshot,
+			&i.DeliveryLocation,
+			&i.Status,
+			&i.PaymentMethod,
+			&i.PaymentStatus,
+			&i.SubtotalPaise,
+			&i.CuttingPaise,
+			&i.DeliveryFeePaise,
+			&i.DiscountPaise,
+			&i.TotalPaise,
+			&i.CustomerNote,
+			&i.DeclineReason,
+			&i.ScheduledSlotStart,
+			&i.ScheduledSlotEnd,
+			&i.PlacedAt,
+			&i.AcceptedAt,
+			&i.ReadyAt,
+			&i.PickedUpAt,
+			&i.DeliveredAt,
+			&i.CancelledAt,
+			&i.IdempotencyKey,
+			&i.RequestHash,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrdersWithIssueForAdmin = `-- name: ListOrdersWithIssueForAdmin :many
+SELECT orders.id, orders.number, orders.customer_id, orders.vendor_id, orders.address_id, orders.address_snapshot, orders.delivery_location, orders.status, orders.payment_method, orders.payment_status, orders.subtotal_paise, orders.cutting_paise, orders.delivery_fee_paise, orders.discount_paise, orders.total_paise, orders.customer_note, orders.decline_reason, orders.scheduled_slot_start, orders.scheduled_slot_end, orders.placed_at, orders.accepted_at, orders.ready_at, orders.picked_up_at, orders.delivered_at, orders.cancelled_at, orders.idempotency_key, orders.request_hash, orders.created_at, orders.updated_at
+  FROM order_issues i
+  JOIN orders ON orders.id = i.order_id
+ WHERE i.status = $1
+   AND ($2::uuid IS NULL OR orders.vendor_id = $2::uuid)
+   AND ($3::text[] IS NULL OR orders.status = ANY ($3::text[]))
+   AND ($4::timestamptz IS NULL OR orders.created_at >= $4::timestamptz)
+   AND ($5::timestamptz IS NULL OR orders.created_at < $5::timestamptz)
+   AND ($6::timestamptz IS NULL
+        OR (orders.created_at, orders.id) < ($6::timestamptz, $7::uuid))
+ ORDER BY orders.created_at DESC, orders.id DESC
+ LIMIT $8
+`
+
+type ListOrdersWithIssueForAdminParams struct {
+	IssueStatus     string
+	VendorID        uuid.NullUUID
+	Statuses        []string
+	MadeFrom        *time.Time
+	MadeBefore      *time.Time
+	BeforeCreatedAt *time.Time
+	BeforeID        uuid.NullUUID
+	PageLimit       int32
+}
+
+// The admin's list narrowed to orders with a problem reported, open or
+// resolved: the queue support works through.
+//
+// It is a query of its own because of where it starts. ListOrdersForAdmin
+// walks orders newest first and asks of each whether it has such a report,
+// which with five reports open among a million orders is a million questions
+// to find five (measured: a million buffers, over a second and a half). This
+// starts from the reports, of which there are few, and looks up their orders.
+func (q *Queries) ListOrdersWithIssueForAdmin(ctx context.Context, arg ListOrdersWithIssueForAdminParams) ([]Order, error) {
+	rows, err := q.db.Query(ctx, listOrdersWithIssueForAdmin,
+		arg.IssueStatus,
+		arg.VendorID,
+		arg.Statuses,
+		arg.MadeFrom,
+		arg.MadeBefore,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,

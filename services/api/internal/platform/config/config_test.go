@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // clearEnv blanks every variable Load reads so the developer's shell cannot leak in.
@@ -12,6 +13,7 @@ func clearEnv(t *testing.T) {
 		"MAACH_ENV", "HTTP_ADDR", "DATABASE_URL", "DATABASE_READ_URL", "REDIS_URL", "LOG_LEVEL", "WEB_ORIGIN", "AUTH_SECRET",
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
 		"AWS_REGION", "S3_KYC_BUCKET", "S3_MEDIA_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "OTP_MAX_SENDS_PER_MINUTE",
+		"SHUTDOWN_DELAY", "METRICS_ADDR",
 	} {
 		t.Setenv(key, "")
 	}
@@ -118,10 +120,47 @@ func TestLoad(t *testing.T) {
 	})
 }
 
+// A server told to stop goes on serving for a moment, so that the load
+// balancer hears "not ready" before the door closes. On a developer's machine
+// there is no load balancer and no reason to wait.
+func TestShutdownDelay(t *testing.T) {
+	load := func(env, delay string) (Config, error) {
+		clearEnv(t)
+		t.Setenv("MAACH_ENV", env)
+		t.Setenv("DATABASE_URL", "postgres://u:p@localhost/db")
+		t.Setenv("SHUTDOWN_DELAY", delay)
+		return Load()
+	}
+	for _, tt := range []struct {
+		env, set string
+		want     time.Duration
+	}{
+		{EnvDevelopment, "", 0},
+		{EnvProduction, "", 5 * time.Second},
+		{EnvProduction, "12s", 12 * time.Second},
+		{EnvProduction, "0s", 0},
+		{EnvDevelopment, "3s", 3 * time.Second},
+	} {
+		cfg, err := load(tt.env, tt.set)
+		if err != nil || cfg.ShutdownDelay != tt.want {
+			t.Errorf("%s with SHUTDOWN_DELAY=%q: %s, %v; want %s", tt.env, tt.set, cfg.ShutdownDelay, err, tt.want)
+		}
+	}
+	for _, bad := range []string{"soon", "5", "-1s", "2m"} {
+		if _, err := load(EnvProduction, bad); err == nil || !strings.Contains(err.Error(), "SHUTDOWN_DELAY") {
+			t.Errorf("SHUTDOWN_DELAY=%q: %v, want it refused", bad, err)
+		}
+	}
+}
+
 func TestValidateServe(t *testing.T) {
 	valid := Config{
 		Env:                EnvProduction,
-		RedisURL:           "redis://localhost:6379/0",
+		DatabaseURL:        "postgres://maach@db.internal:5432/maach?sslmode=verify-full",
+		DatabaseReadURL:    "postgres://maach@db-read.internal:5432/maach?sslmode=require",
+		RedisURL:           "rediss://cache.internal:6379/0",
+		HTTPAddr:           ":8080",
+		MetricsAddr:        ":9100",
 		WebOrigin:          "https://app.maach.example",
 		AuthSecret:         strings.Repeat("k", MinAuthSecretLen),
 		SMSProvider:        SMSProviderMSG91,
@@ -155,7 +194,22 @@ func TestValidateServe(t *testing.T) {
 		{"short secret", func(c *Config) { c.AuthSecret = "too-short" }, "AUTH_SECRET"},
 		{"the public development secret is refused in production", func(c *Config) {
 			c.AuthSecret = "dev-only-secret-never-use-outside-local-development"
-		}, "local development secret"},
+		}, "written in the repository"},
+		{"the secret CI runs with is public too", func(c *Config) {
+			c.AuthSecret = "ci-only-secret-ci-only-secret-ci-only-secret"
+		}, "written in the repository"},
+		{"postgres must be reached over TLS in production", func(c *Config) {
+			c.DatabaseURL = "postgres://maach@db.internal:5432/maach"
+		}, "DATABASE_URL must set sslmode"},
+		{"and asking for TLS only if it is on offer does not count", func(c *Config) {
+			c.DatabaseURL = "postgres://maach@db.internal:5432/maach?sslmode=prefer"
+		}, "DATABASE_URL must set sslmode"},
+		{"the read replica too", func(c *Config) {
+			c.DatabaseReadURL = "postgres://maach@db-read.internal:5432/maach?sslmode=disable"
+		}, "DATABASE_READ_URL must set sslmode"},
+		{"redis must be reached over TLS in production", func(c *Config) { c.RedisURL = "redis://cache.internal:6379/0" }, "rediss://"},
+		{"a production process serves its metrics somewhere", func(c *Config) { c.MetricsAddr = "" }, "METRICS_ADDR is required"},
+		{"and not where customers are served", func(c *Config) { c.MetricsAddr = ":8080" }, "METRICS_ADDR must not be"},
 		{"msg91 needs its key", func(c *Config) { c.MSG91AuthKey = "" }, "MSG91_AUTH_KEY"},
 		{"msg91 needs its template", func(c *Config) { c.MSG91OTPTemplateID = "" }, "MSG91_OTP_TEMPLATE_ID"},
 		{"kyc bucket is required", func(c *Config) { c.KYCBucket = "" }, "S3_KYC_BUCKET"},
@@ -190,6 +244,11 @@ func TestValidateServe(t *testing.T) {
 		cfg := valid
 		cfg.Env = EnvDevelopment
 		cfg.WebOrigin = "http://localhost:3000"
+		cfg.DatabaseURL = "postgres://maach:maach@localhost:5432/maach?sslmode=disable"
+		cfg.DatabaseReadURL = cfg.DatabaseURL
+		cfg.RedisURL = "redis://localhost:6379/0"
+		cfg.AuthSecret = "dev-only-secret-never-use-outside-local-development"
+		cfg.MetricsAddr = ""
 		cfg.trustedProxyHopsSet = false
 		if err := cfg.ValidateServe(); err != nil {
 			t.Fatalf("rejected: %v", err)
@@ -200,17 +259,28 @@ func TestValidateServe(t *testing.T) {
 func TestValidateWorker(t *testing.T) {
 	// The worker signs nobody in and serves no HTTP: Redis is all it adds to
 	// the database every command needs.
-	if err := (Config{RedisURL: "redis://localhost:6379/0"}).ValidateWorker(); err != nil {
-		t.Errorf("a worker with Redis rejected: %v", err)
+	worker := Config{RedisURL: "redis://localhost:6379/0", MediaBucket: "maach-media"}
+	if err := worker.ValidateWorker(); err != nil {
+		t.Errorf("a worker with Redis and its bucket rejected: %v", err)
 	}
-	if err := (Config{}).ValidateWorker(); err == nil || !strings.Contains(err.Error(), "REDIS_URL") {
+	if err := (Config{MediaBucket: "maach-media"}).ValidateWorker(); err == nil || !strings.Contains(err.Error(), "REDIS_URL") {
 		t.Errorf("a worker without Redis: %v, want an error naming REDIS_URL", err)
+	}
+	// It tidies the bucket review photographs are kept in, and would
+	// otherwise find out it has none at its first sweep.
+	if err := (Config{RedisURL: "redis://localhost:6379/0"}).ValidateWorker(); err == nil || !strings.Contains(err.Error(), "S3_MEDIA_BUCKET") {
+		t.Errorf("a worker without the media bucket: %v, want an error naming S3_MEDIA_BUCKET", err)
+	}
+	// In production it reaches Postgres and Redis over TLS like the server.
+	worker.Env, worker.DatabaseURL, worker.MetricsAddr = EnvProduction, "postgres://maach@db.internal/maach?sslmode=verify-full", ":9100"
+	if err := worker.ValidateWorker(); err == nil || !strings.Contains(err.Error(), "rediss://") {
+		t.Errorf("a production worker on plain-text Redis: %v, want it refused", err)
 	}
 }
 
 func TestWebPushSettings(t *testing.T) {
 	worker := func(key, subject string) error {
-		return Config{RedisURL: "redis://localhost:6379/0", VAPIDPrivateKey: key, VAPIDSubject: subject}.ValidateWorker()
+		return Config{RedisURL: "redis://localhost:6379/0", MediaBucket: "maach-media", VAPIDPrivateKey: key, VAPIDSubject: subject}.ValidateWorker()
 	}
 	if cfg := (Config{}); cfg.PushEnabled() {
 		t.Error("push is on with no key")

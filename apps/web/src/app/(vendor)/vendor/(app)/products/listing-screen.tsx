@@ -117,10 +117,25 @@ function ListingScreen({ id }: { id?: string }) {
             await api.POST("/v1/vendor/items", { body: { fish_id: subject.fish.id, ...details, ...(deal ? { deal } : {}) } })
           : await api.PATCH("/v1/vendor/items/{id}", {
               params: { path: { id: subject.item.id } },
-              body: { ...details, ...(deal === undefined ? {} : { deal }) },
+              // The stock this form was showing goes with the stock it sends.
+              // Customers order while a shopkeeper types; the API uses the
+              // pair to tell a figure the shop changed from one it only
+              // carried along, and neither is written over orders it has not seen.
+              body: { ...details, stock_seen_grams: subject.item.stock_grams, ...(deal === undefined ? {} : { deal }) },
             });
       if (data) {
         router.push("/vendor/products");
+      } else if (failure?.error.code === "stock_changed" && subject.status === "listed") {
+        // Fish was ordered, or given back, since this form was opened, and
+        // nothing was saved. Show what there is now, leave the shopkeeper's
+        // other changes as typed, and let them decide the stock again.
+        setError(describeError(failure, response, errors));
+        const fresh = await api.GET("/v1/vendor/items/{id}", { params: { path: { id: subject.item.id } } });
+        if (fresh.data) {
+          const now = fresh.data;
+          setSubject({ status: "listed", item: now });
+          setDraft((typed) => ({ ...typed, stock: draftOf(now, Date.now()).stock }));
+        }
       } else {
         setError(describeError(failure, response, errors));
       }

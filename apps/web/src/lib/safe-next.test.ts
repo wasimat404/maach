@@ -32,6 +32,16 @@ test("a path that a browser would resolve to another site goes home", () => {
   }
 });
 
+test("a path whose dots resolve to another site goes home", () => {
+  // Each of these is a path on this site until its dot segments are removed;
+  // what is left then starts with two slashes, which is another host. The
+  // answer is what the router is handed, so it is the answer that must be
+  // safe, not only the input.
+  for (const raw of ["/.//evil.example", "/x/..//evil.example", "/%2e//evil.example", "/./\\evil.example", "/a/b/../..//evil.example/login?x=1"]) {
+    assert.equal(safeNext(raw), "/", JSON.stringify(raw));
+  }
+});
+
 test("what comes back is the path as the browser reads it", () => {
   // Dots are resolved here, so the router is handed nothing to interpret.
   assert.equal(safeNext("/orders/../account"), "/account");

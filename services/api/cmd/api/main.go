@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +32,7 @@ import (
 	"maach/services/api/internal/platform/config"
 	"maach/services/api/internal/platform/db"
 	"maach/services/api/internal/platform/httpx"
+	"maach/services/api/internal/platform/metrics"
 	"maach/services/api/internal/platform/redis"
 	"maach/services/api/internal/platform/storage"
 	"maach/services/api/internal/push"
@@ -98,6 +101,13 @@ func newLogger(cfg config.Config) (*zap.Logger, error) {
 
 // Ceilings on how fast one client may call the API; see httpx.Throttle.
 const (
+	// requestsAtOncePerProcessor sets how many requests the API answers at a
+	// time before turning more away: this many for each processor it has.
+	// Most of a request's life is spent waiting on Postgres or Redis, not
+	// computing, so the number is far above one; it is the point past which,
+	// measured, taking on more made everything slower instead of getting
+	// more done.
+	requestsAtOncePerProcessor = 64
 	// browseRequestsPerMinute is per client address, over the public browsing
 	// endpoints. Fifty a second is far beyond a person, and beyond a carrier's
 	// worth of people behind one address.
@@ -148,6 +158,12 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err != nil {
 		return err
 	}
+	numbers := metrics.New()
+	numbers.WatchPool("main", pool)
+	numbers.WatchPool("browse", browse)
+	numbers.WatchRedis(rdb)
+	serveInternal(ctx, cfg.MetricsAddr, numbers.Handler(), log)
+
 	limiter := redis.NewLimiter(rdb, "")
 	documents := vendors.NewDocuments(pool, kyc, limiter, log)
 	photos := orders.NewPhotos(media, limiter, log)
@@ -180,6 +196,8 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		cfg.OTPMaxSendsPerMinute,
 		log,
 	)
+	// leaving is set when the process has been told to stop.
+	var leaving atomic.Bool
 	throttle := func(name string, limit int, window time.Duration, who func(*http.Request) string) func(http.Handler) http.Handler {
 		return httpx.Throttle(name, func(ctx context.Context, key string) (bool, time.Duration, error) {
 			d, err := limiter.Allow(ctx, key, limit, window)
@@ -190,9 +208,15 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 
 	handler := newRouter(routerDeps{
 		log: log,
-		readiness: map[string]httpx.Check{
-			"postgres": pool.Ping,
-			"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+		// Postgres is needed: nothing is served without it. Redis is used:
+		// without it the cache, the throttles and the push queue are done
+		// without and sign-in codes cannot be sent, but people who are signed
+		// in can still browse and order. Taking a pod out of service for want
+		// of Redis would take all of them out together.
+		readiness: httpx.Readiness{
+			Needs:   map[string]httpx.Check{"postgres": pool.Ping},
+			Uses:    map[string]httpx.Check{"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
+			Leaving: leaving.Load,
 		},
 		webOrigin:    cfg.WebOrigin,
 		tokens:       tokens,
@@ -208,6 +232,8 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		inventory:    inventory.NewHandler(inventory.NewService(pool, catalogSvc, time.Now), log),
 		orders:       orders.NewHandler(ordersSvc, hub, log),
 		admin:        admin.NewHandler(pool, documents, storefrontSvc.Forget, log),
+		atOnce:       requestsAtOncePerProcessor * runtime.GOMAXPROCS(0),
+		measure:      numbers.Requests,
 		https:        cfg.Env == config.EnvProduction,
 		throttles: throttles{
 			browse:   throttle("browse", browseRequestsPerMinute, time.Minute, byAddress),
@@ -238,6 +264,14 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	case <-ctx.Done():
 	}
 
+	// Say "not ready" first and keep serving for a moment. Whatever sends
+	// this process traffic finds out it is leaving by asking /readyz, and
+	// until it has asked, requests keep arriving; closing the listener at
+	// once would refuse them.
+	leaving.Store(true)
+	log.Info("leaving: no longer ready", zap.Duration("serving_for", cfg.ShutdownDelay))
+	time.Sleep(cfg.ShutdownDelay)
+
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -248,6 +282,37 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		return fmt.Errorf("http server: %w", err)
 	}
 	return nil
+}
+
+// serveInternal serves a process's metrics and profiler at addr until ctx
+// ends. With no address it serves nothing, which a developer's machine may
+// choose and production may not (config.ValidateServe).
+//
+// It fails softly: a process that cannot open this port still does its job,
+// and says so in the log.
+func serveInternal(ctx context.Context, addr string, handler http.Handler, log *zap.Logger) {
+	if addr == "" {
+		return
+	}
+	srv := &http.Server{
+		Addr: addr, Handler: handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		// A CPU profile is asked for by the second, thirty by default.
+		WriteTimeout: 2 * time.Minute,
+	}
+	go func() {
+		log.Info("metrics listening", zap.String("addr", addr))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("metrics server stopped", zap.Error(err))
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		// ctx has just ended; closing needs a little time of its own.
+		closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(closing)
+	}()
 }
 
 var adminPhone = regexp.MustCompile(`^\+91[6-9][0-9]{9}$`)

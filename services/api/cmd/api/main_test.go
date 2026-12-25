@@ -47,13 +47,13 @@ func get(t *testing.T, h http.Handler, method, path string) (*httptest.ResponseR
 
 // probeRouter builds the router with stub readiness checks. The auth handler has
 // no service behind it, which is fine for tests that never reach /v1/auth.
-func probeRouter(checks map[string]httpx.Check) http.Handler {
+func probeRouter(checks httpx.Readiness) http.Handler {
 	return newRouter(probeDeps(checks))
 }
 
 // probeDeps is a router's worth of handlers with nothing behind them, for
 // tests of the routing itself.
-func probeDeps(checks map[string]httpx.Check) routerDeps {
+func probeDeps(checks httpx.Readiness) routerDeps {
 	tokens := auth.NewTokens(auth.DeriveKey(testSecret, "access-token"), auth.AccessTTL)
 	return routerDeps{
 		log:          zap.NewNop(),
@@ -83,7 +83,7 @@ func TestRouterProbes(t *testing.T) {
 
 	t.Run("GET /healthz", func(t *testing.T) {
 		// Liveness must not depend on Postgres or Redis.
-		h := probeRouter(map[string]httpx.Check{"postgres": down, "redis": down})
+		h := probeRouter(httpx.Readiness{Needs: map[string]httpx.Check{"postgres": down}, Uses: map[string]httpx.Check{"redis": down}})
 		rec, body := get(t, h, http.MethodGet, "/healthz")
 		if rec.Code != http.StatusOK || body["status"] != "ok" {
 			t.Fatalf("got %d %v", rec.Code, body)
@@ -91,23 +91,35 @@ func TestRouterProbes(t *testing.T) {
 	})
 
 	t.Run("GET /readyz when dependencies are up", func(t *testing.T) {
-		h := probeRouter(map[string]httpx.Check{"postgres": ok, "redis": ok})
+		h := probeRouter(httpx.Readiness{Needs: map[string]httpx.Check{"postgres": ok}, Uses: map[string]httpx.Check{"redis": ok}})
 		rec, body := get(t, h, http.MethodGet, "/readyz")
 		if rec.Code != http.StatusOK || body["status"] != "ready" {
 			t.Fatalf("got %d %v", rec.Code, body)
 		}
 	})
 
-	t.Run("GET /readyz when a dependency is down", func(t *testing.T) {
-		h := probeRouter(map[string]httpx.Check{"postgres": ok, "redis": down})
+	t.Run("GET /readyz when Postgres is down", func(t *testing.T) {
+		h := probeRouter(httpx.Readiness{Needs: map[string]httpx.Check{"postgres": down}, Uses: map[string]httpx.Check{"redis": ok}})
 		rec, body := get(t, h, http.MethodGet, "/readyz")
 		if rec.Code != http.StatusServiceUnavailable || body["status"] != "unavailable" {
 			t.Fatalf("got %d %v", rec.Code, body)
 		}
 	})
 
+	// Without Redis the API is worse off and still serves. Saying "not ready"
+	// would have every pod taken out of service at the same moment, for want
+	// of something each of them can do without.
+	t.Run("GET /readyz when Redis is down", func(t *testing.T) {
+		h := probeRouter(httpx.Readiness{Needs: map[string]httpx.Check{"postgres": ok}, Uses: map[string]httpx.Check{"redis": down}})
+		rec, body := get(t, h, http.MethodGet, "/readyz")
+		checks, _ := body["checks"].(map[string]any)
+		if rec.Code != http.StatusOK || body["status"] != "degraded" || checks["redis"] != "unavailable" || checks["postgres"] != "ok" {
+			t.Fatalf("got %d %v", rec.Code, body)
+		}
+	})
+
 	t.Run("unknown paths and methods use the error envelope", func(t *testing.T) {
-		h := probeRouter(nil)
+		h := probeRouter(httpx.Readiness{})
 		if rec, body := get(t, h, http.MethodGet, "/v1/nothing-here"); rec.Code != http.StatusNotFound || body["error"] == nil {
 			t.Fatalf("got %d %v", rec.Code, body)
 		}
@@ -160,7 +172,7 @@ func TestTheWebAppMayCallEveryRoute(t *testing.T) {
 
 // Handoff section 8: CORS is locked to the web origin.
 func TestCORSIsLockedToTheWebOrigin(t *testing.T) {
-	h := probeRouter(nil)
+	h := probeRouter(httpx.Readiness{})
 	preflight := func(origin string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodOptions, "/v1/auth/otp/request", nil)
 		req.Header.Set("Origin", origin)
@@ -220,9 +232,9 @@ func TestReadyzAgainstRealDependencies(t *testing.T) {
 	}
 	defer func() { _ = rdb.Close() }()
 
-	h := probeRouter(map[string]httpx.Check{
-		"postgres": pool.Ping,
-		"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+	h := probeRouter(httpx.Readiness{
+		Needs: map[string]httpx.Check{"postgres": pool.Ping},
+		Uses:  map[string]httpx.Check{"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 	})
 
 	rec, body := get(t, h, http.MethodGet, "/readyz")

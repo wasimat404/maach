@@ -47,6 +47,19 @@ func open(ctx context.Context, databaseURL string, maxConns int32, name string, 
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.MaxConnLifetime = time.Hour
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = fmt.Sprintf("%d", StatementTimeout.Milliseconds())
+	// Plan every statement for the values it is run with.
+	//
+	// pgx prepares each statement once, and after five runs Postgres may stop
+	// planning it afresh and keep one plan for all values. The lists here are
+	// written with optional filters, "(@status IS NULL OR status = @status)",
+	// and a keyset, "(@before IS NULL OR (created_at, id) < @before)". Planned
+	// for the values at hand, each of those is an index condition or nothing.
+	// Planned once for every possible value, neither can be, and the list is
+	// read by walking the index from the top and discarding rows: measured on
+	// a million orders, a deep page that reads 56 buffers when planned for
+	// its values read 870,000 under the kept plan. Planning costs well under
+	// a millisecond a statement; the kept plan could cost seconds.
+	cfg.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
 	cfg.ConnConfig.RuntimeParams["application_name"] = name
 	if readOnly {
 		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"

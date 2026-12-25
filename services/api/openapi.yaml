@@ -3008,6 +3008,18 @@ components:
             - type: "null"
         price_per_kg_paise: { type: integer, minimum: 100, maximum: 5000000 }
         stock_grams: { type: integer, minimum: 0, maximum: 2000000 }
+        stock_seen_grams:
+          type: integer
+          minimum: 0
+          maximum: 2000000
+          description: >
+            The stock the store was looking at when it typed `stock_grams`.
+            If the listing no longer holds that (fish was ordered or given
+            back meanwhile) and the store changed the figure, nothing is
+            saved and the answer is 409 `stock_changed` with the true figure
+            in the message. If the store left the figure alone, the stock is
+            left as it truly is and the rest is saved. Without this field
+            `stock_grams` is written as given.
         min_order_grams: { type: integer, minimum: 50, maximum: 20000 }
         step_grams: { type: integer, minimum: 50, maximum: 5000 }
         grade: { type: [string, "null"], maxLength: 30 }

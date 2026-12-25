@@ -38,6 +38,7 @@ export const errors = {
     forbidden: "This account is not allowed to do that.",
     // The shop's own app.
     already_listed: "This fish is already on your list. Change that listing instead.",
+    stock_changed: "Fish was ordered while you were editing, so the stock here has changed. Nothing was saved. Check the stock and save again.",
     sku_taken: "Another of your listings already has that code.",
     store_not_approved: "Your shop is not approved to do that yet.",
     already_registered: "Your shop is already with MAACH.",

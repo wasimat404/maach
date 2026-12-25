@@ -107,9 +107,9 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `DATABASE_URL` | yes | | Postgres connection string |
-| `DATABASE_READ_URL` | no | `DATABASE_URL` | Where public browsing reads from; a read replica in production |
-| `REDIS_URL` | to serve | | Redis connection string |
+| `DATABASE_URL` | yes | | Postgres connection string. In production it must say `sslmode=require` or stricter |
+| `DATABASE_READ_URL` | no | `DATABASE_URL` | Where public browsing reads from; a read replica in production, under the same TLS rule |
+| `REDIS_URL` | to serve | | Redis connection string. `rediss://` (TLS) in production |
 | `WEB_ORIGIN` | to serve | | The one browser origin allowed by CORS |
 | `AUTH_SECRET` | to serve | | At least 32 characters; keys access tokens and OTP hashes |
 | `SMS_PROVIDER` | no | `msg91` | `msg91`, or `smtp` for the local mail catcher (refused in production) |
@@ -124,6 +124,8 @@ defaults that match `docker-compose.yml`. `api migrate`, `api grant-admin` and
 | `VAPID_SUBJECT` | with the key | | Whom a push service may contact about what is sent: a `mailto:` address or an `https` URL |
 | `TRUSTED_PROXY_HOPS` | in production | `0` | Reverse proxies in front of the API (1 behind an AWS load balancer). Production will not start without it: rate limits count clients by address |
 | `HTTP_ADDR` | no | `:8080` | Listen address (`make dev` uses `127.0.0.1:8080`) |
+| `METRICS_ADDR` | in production | | Where the process serves Prometheus metrics (`/metrics`) and the Go profiler (`/debug/pprof`), such as `:9100`. Must be an address customers cannot reach. The API and the worker each need one |
+| `SHUTDOWN_DELAY` | no | `5s` in production, `0` otherwise | How long the server goes on serving after it is told to stop and has started answering "not ready", so the load balancer stops sending first |
 | `MAACH_ENV` | yes | | `development` or `production` (JSON logs, Secure cookies, HSTS). No default: a deployment that forgot it must not run as development |
 | `OTP_MAX_SENDS_PER_MINUTE` | no | `300` | The most sign-in codes sent in a minute to all numbers together |
 | `LOG_LEVEL` | no | `info` | zap level |

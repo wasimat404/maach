@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -139,6 +140,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 type updateBody struct {
 	PricePerKgPaise *int32                     `json:"price_per_kg_paise" validate:"omitempty,min=100,max=5000000"`
 	StockGrams      *int32                     `json:"stock_grams" validate:"omitempty,min=0,max=2000000"`
+	StockSeenGrams  *int32                     `json:"stock_seen_grams" validate:"omitempty,min=0,max=2000000"`
 	MinOrderGrams   *int32                     `json:"min_order_grams" validate:"omitempty,min=50,max=20000"`
 	StepGrams       *int32                     `json:"step_grams" validate:"omitempty,min=50,max=5000"`
 	Sku             httpx.Nullable[string]     `json:"sku"`
@@ -165,6 +167,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	patch := Patch{
 		PricePerKgPaise: body.PricePerKgPaise,
 		StockGrams:      body.StockGrams,
+		StockSeenGrams:  body.StockSeenGrams,
 		MinOrderGrams:   body.MinOrderGrams,
 		StepGrams:       body.StepGrams,
 		NamesOverride:   body.NamesOverride,
@@ -289,7 +292,11 @@ func (h *Handler) bulkStatus(w http.ResponseWriter, r *http.Request) {
 
 // writeError maps what the service can return to a response.
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, op string, err error) {
+	var moved *StockMovedError
 	switch {
+	case errors.As(err, &moved):
+		httpx.WriteError(w, r, http.StatusConflict, "stock_changed",
+			fmt.Sprintf("the stock changed while you were editing: it is now %d g. Nothing was saved; check the figure and save again", moved.NowGrams))
 	case errors.Is(err, ErrItemNotFound):
 		writeItemNotFound(w, r)
 	case errors.Is(err, ErrUnknownFish):

@@ -1,7 +1,17 @@
 -- name: LockUser :one
--- Serialises changes to one user's address book. Counting addresses and moving
--- the default flag are both read-then-write, so two requests must not interleave.
-SELECT id FROM users WHERE id = @id FOR UPDATE;
+-- Serialises what one person does that is read-then-write: counting their
+-- addresses or their unfinished orders and then adding one. Two requests of
+-- theirs must not interleave.
+--
+-- FOR NO KEY UPDATE, not FOR UPDATE. Every row that refers to a user
+-- (a notification, an order's history, a session) checks the reference by
+-- taking a key-share lock on the user's row, and FOR UPDATE refuses that. An
+-- order being placed holds this lock and then waits for a listing; an order
+-- of the same customer's being declined holds that listing and then writes
+-- them a notification. With FOR UPDATE each waited for the other until
+-- Postgres killed one of them. This mode still shuts out a second holder of
+-- itself, which is all that is wanted of it, and lets the references through.
+SELECT id FROM users WHERE id = @id FOR NO KEY UPDATE;
 
 -- name: CountAddresses :one
 SELECT count(*) FROM addresses WHERE user_id = @user_id AND deleted_at IS NULL;

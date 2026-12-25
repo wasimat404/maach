@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Environment names accepted in MAACH_ENV.
@@ -33,10 +35,26 @@ const MinAuthSecretLen = 32
 // refuses to start with it.
 const DevSecretMarker = "dev-only"
 
+// publicSecretMarkers are what the signing secrets written down in this
+// repository contain: the Makefile's, for a developer's machine, and the CI
+// workflow's. Anyone can read both, and a token signed with either would be
+// accepted by an API that ran with it.
+var publicSecretMarkers = []string{DevSecretMarker, "ci-only"}
+
+// defaultShutdownDelay is how long the server goes on serving in production
+// after it has been told to stop and has started answering "not ready". It
+// has to cover the time a load balancer takes to notice: an interval or two
+// of its health check.
+const defaultShutdownDelay = 5 * time.Second
+
 // Config is everything the API process reads from the environment.
 type Config struct {
-	Env         string
-	HTTPAddr    string
+	Env      string
+	HTTPAddr string
+	// MetricsAddr is where the process serves its metrics and the profiler
+	// (METRICS_ADDR, such as ":9100"). It must not be an address customers
+	// can reach. Empty, which a developer's machine may leave it, serves none.
+	MetricsAddr string
 	DatabaseURL string
 	// DatabaseReadURL is where public browsing reads from: a read replica in
 	// production. It defaults to DatabaseURL.
@@ -53,6 +71,11 @@ type Config struct {
 	TrustedProxyHops int
 	// trustedProxyHopsSet records that the variable was given, zero included.
 	trustedProxyHopsSet bool
+
+	// ShutdownDelay is how long the server keeps serving after it is told to
+	// stop (SHUTDOWN_DELAY, a duration such as "5s"). Nothing on a
+	// developer's machine; defaultShutdownDelay in production.
+	ShutdownDelay time.Duration
 
 	// OTPMaxSendsPerMinute is the most sign-in codes sent in a minute to all
 	// numbers together: the ceiling on what a flood of requests can cost.
@@ -120,6 +143,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Env:         os.Getenv("MAACH_ENV"),
 		HTTPAddr:    getenv("HTTP_ADDR", ":8080"),
+		MetricsAddr: os.Getenv("METRICS_ADDR"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		// An unset replica is not an error: one database then does both jobs.
 		DatabaseReadURL: getenv("DATABASE_READ_URL", os.Getenv("DATABASE_URL")),
@@ -159,6 +183,16 @@ func Load() (Config, error) {
 		cfg.TrustedProxyHops = hops
 		cfg.trustedProxyHopsSet = true
 	}
+	if cfg.Env == EnvProduction {
+		cfg.ShutdownDelay = defaultShutdownDelay
+	}
+	if raw := os.Getenv("SHUTDOWN_DELAY"); raw != "" {
+		delay, err := time.ParseDuration(raw)
+		if err != nil || delay < 0 || delay > time.Minute {
+			problems = append(problems, `SHUTDOWN_DELAY must be a duration between 0 and a minute, such as "5s"`)
+		}
+		cfg.ShutdownDelay = delay
+	}
 	cfg.OTPMaxSendsPerMinute = defaultOTPSendsPerMinute
 	if raw := os.Getenv("OTP_MAX_SENDS_PER_MINUTE"); raw != "" {
 		sends, err := strconv.Atoi(raw)
@@ -190,9 +224,16 @@ func (c Config) ValidateServe() error {
 	if len(c.AuthSecret) < MinAuthSecretLen {
 		problems = append(problems, fmt.Sprintf("AUTH_SECRET must be at least %d characters", MinAuthSecretLen))
 	}
-	if c.Env == EnvProduction && strings.Contains(c.AuthSecret, DevSecretMarker) {
-		problems = append(problems, "AUTH_SECRET is the local development secret; set a real one in production")
+	if c.Env == EnvProduction {
+		for _, marker := range publicSecretMarkers {
+			if strings.Contains(c.AuthSecret, marker) {
+				problems = append(problems, "AUTH_SECRET is one of the secrets written in the repository, for local development and for CI; set a real one in production")
+				break
+			}
+		}
 	}
+	problems = append(problems, c.transportProblems()...)
+	problems = append(problems, c.metricsProblems()...)
 	if c.KYCBucket == "" {
 		problems = append(problems, "S3_KYC_BUCKET is required")
 	}
@@ -230,6 +271,56 @@ func (c Config) ValidateServe() error {
 	return nil
 }
 
+// metricsProblems checks that a production process says where its numbers
+// are served. One that serves none can be neither watched nor alerted on, and
+// that is found out during the incident.
+func (c Config) metricsProblems() []string {
+	switch {
+	case c.Env != EnvProduction:
+		return nil
+	case c.MetricsAddr == "":
+		return []string{`METRICS_ADDR is required in production (such as ":9100", on a port the load balancer does not forward)`}
+	case c.MetricsAddr == c.HTTPAddr:
+		return []string{"METRICS_ADDR must not be the address customers are served on"}
+	}
+	return nil
+}
+
+// transportProblems checks that, in production, what crosses the network to
+// Postgres and Redis is encrypted. Phone numbers, addresses, session hashes
+// and sign-in code digests all travel those two connections.
+//
+// pgx's default when the URL says nothing is "prefer": it asks for TLS, does
+// not verify who answered, and falls back to plain text without a word if
+// refused. So the URL has to say, and say at least "require". A redis:// URL
+// is plain text by definition.
+func (c Config) transportProblems() []string {
+	if c.Env != EnvProduction {
+		return nil
+	}
+	var problems []string
+	for name, raw := range map[string]string{"DATABASE_URL": c.DatabaseURL, "DATABASE_READ_URL": c.DatabaseReadURL} {
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			problems = append(problems, name+" must be a postgres:// URL")
+			continue
+		}
+		switch u.Query().Get("sslmode") {
+		case "require", "verify-ca", "verify-full":
+		default:
+			problems = append(problems, name+" must set sslmode to require, verify-ca or verify-full in production")
+		}
+	}
+	if c.RedisURL != "" && !strings.HasPrefix(c.RedisURL, "rediss://") {
+		problems = append(problems, "REDIS_URL must be a rediss:// (TLS) URL in production")
+	}
+	slices.Sort(problems)
+	return problems
+}
+
 // webOriginProblems checks WEB_ORIGIN, the one browser origin CORS answers
 // with credentials allowed. A pattern is refused outright: the CORS library
 // would treat "https://*.example.com" as a wildcard, and any page on any
@@ -258,6 +349,13 @@ func (c Config) ValidateWorker() error {
 	if c.RedisURL == "" {
 		problems = append(problems, "REDIS_URL is required")
 	}
+	// The worker opens the media bucket to keep review photographs tidy; a
+	// worker started without one would fail later, at the first sweep.
+	if c.MediaBucket == "" {
+		problems = append(problems, "S3_MEDIA_BUCKET is required")
+	}
+	problems = append(problems, c.transportProblems()...)
+	problems = append(problems, c.metricsProblems()...)
 	problems = append(problems, c.pushProblems()...)
 	if len(problems) > 0 {
 		return errors.New("config: " + strings.Join(problems, "; "))

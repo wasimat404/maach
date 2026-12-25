@@ -21,6 +21,17 @@ export const chrome = {
   },
   loading: "Loading…",
   tryAgain: "Try again",
+  // In place of a screen that could not be shown at all, and of an address
+  // that leads nowhere.
+  broken: {
+    title: "This screen could not be shown",
+    body: "Something went wrong on our side. Your cart and your orders are as you left them.",
+    home: "Go to the start",
+  },
+  notFound: {
+    title: "There is nothing at this address",
+    body: "The link may be old, or mistyped.",
+  },
   signIn: "Sign in",
   account: "Account",
   unread: "unread",

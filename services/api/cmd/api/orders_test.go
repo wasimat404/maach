@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,8 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"go.uber.org/zap"
 
 	"maach/services/api/internal/addresses"
+	"maach/services/api/internal/dbgen"
 	"maach/services/api/internal/inventory"
 	"maach/services/api/internal/orders"
 	"maach/services/api/internal/platform/dbtest"
@@ -749,5 +753,115 @@ func TestASoldOutCartIsRefusedWithoutWaitingItsTurn(t *testing.T) {
 		body["vendor_id"] = uuid.NewString()
 		_, res := a.order(m.customer, uuid.NewString(), body)
 		wantCode(t, res, http.StatusNotFound, "store_not_found")
+	})
+}
+
+// Placing an order locks the customer's own row, so that their orders are
+// counted one at a time. That lock must not stand in the way of anything that
+// merely refers to the customer: while one of their orders waits for a fish,
+// another of theirs being declined has to be able to write them a
+// notification. When it could not, the two waited for each other until the
+// database gave up on one.
+func TestTheCustomersLockLetsReferencesToThemThrough(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var customer uuid.UUID
+	if err := a.pool.QueryRow(ctx, `SELECT user_id FROM addresses WHERE id = $1`, m.home.ID).Scan(&customer); err != nil {
+		t.Fatal(err)
+	}
+
+	// An order of theirs is being placed: their row is locked.
+	placing, err := a.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = placing.Rollback(ctx) }()
+	if _, err := dbgen.New(placing).LockUser(ctx, customer); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("a notification for them can be written", func(t *testing.T) {
+		declining, err := a.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = declining.Rollback(ctx) }()
+		// Half a second is far longer than an insert takes and far shorter
+		// than the lock above is held for.
+		if _, err := declining.Exec(ctx, `SET LOCAL lock_timeout = '500ms'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := declining.Exec(ctx, `INSERT INTO notifications (user_id, kind, title, body) VALUES ($1, 'order_declined', 'Declined', '')`, customer); err != nil {
+			t.Fatalf("writing a notification for a customer whose order is being placed: %v", err)
+		}
+	})
+
+	t.Run("but a second order of theirs waits", func(t *testing.T) {
+		second, err := a.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = second.Rollback(ctx) }()
+		if _, err := second.Exec(ctx, `SET LOCAL lock_timeout = '300ms'`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = dbgen.New(second).LockUser(ctx, customer)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+			t.Fatalf("a second lock on the customer = %v, want it to wait (lock_not_available)", err)
+		}
+	})
+}
+
+// hangsUp is a feed whose listener is the customer: the moment the order is
+// announced, the request that placed it is over.
+type hangsUp struct{ hangUp context.CancelFunc }
+
+func (h hangsUp) Announce(context.Context, uuid.UUID) { h.hangUp() }
+
+// Once an order has committed it is placed, whatever becomes of the request.
+// A customer whose connection drops in that instant, or whose request runs
+// out of time, is still given the order, and is not told it failed.
+func TestAnOrderThatCommittedIsAnsweredEvenIfTheRequestIsOver(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var customer uuid.UUID
+	if err := a.pool.QueryRow(base, `SELECT user_id FROM addresses WHERE id = $1`, m.home.ID).Scan(&customer); err != nil {
+		t.Fatal(err)
+	}
+
+	request, hangUp := context.WithCancel(base)
+	defer hangUp()
+	svc := orders.NewService(a.pool, hangsUp{hangUp}, func(context.Context, uuid.UUID) {}, func(context.Context, []uuid.UUID) {}, nil, zap.NewNop(), func() time.Time { return a.now })
+
+	placed, created, err := svc.Place(request, customer, orders.NewOrder{
+		Cart: orders.Cart{
+			VendorID: m.store.ID, AddressID: m.home.ID,
+			Lines: []orders.CartLine{{VendorItemID: m.rohu.ID, CutCode: "whole", QuantityGrams: 1000}},
+		},
+		PaymentMethod: "cod", IdempotencyKey: uuid.NewString(),
+	})
+	if request.Err() == nil {
+		t.Fatal("the request was never ended: the test did not test anything")
+	}
+	if err != nil || !created || placed.Status != "placed" {
+		t.Fatalf("placing = (%s, created %v, %v), want the placed order", placed.Status, created, err)
+	}
+	if n := a.count(`SELECT count(*) FROM orders WHERE customer_id = $1`, customer); n != 1 {
+		t.Fatalf("%d orders in the database, want the one", n)
+	}
+
+	t.Run("and so is a step along the way", func(t *testing.T) {
+		request, hangUp := context.WithCancel(base)
+		defer hangUp()
+		svc := orders.NewService(a.pool, hangsUp{hangUp}, func(context.Context, uuid.UUID) {}, func(context.Context, []uuid.UUID) {}, nil, zap.NewNop(), func() time.Time { return a.now })
+		moved, err := svc.Transition(request, placed.ID, orders.StatusCancelled, orders.AsCustomer(customer), nil)
+		if err != nil || moved.Status != "cancelled" {
+			t.Fatalf("cancelling = (%s, %v), want the cancelled order", moved.Status, err)
+		}
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -663,4 +664,72 @@ func TestConcurrentListingOfTheSameFish(t *testing.T) {
 	if n := len(a.items(token, "").Items); n != 1 {
 		t.Fatalf("%d listings exist", n)
 	}
+}
+
+// A store sets its stock as a total, and a total is only right against what
+// the store was looking at. Orders that came in while it typed are not to be
+// wiped out by the figure it saves.
+func TestAStoresStockEditDoesNotOverwriteOrdersPlacedMeanwhile(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	// The store opens its rohu to edit it: 12 kg on the screen.
+	seen := m.rohu.StockGrams
+	if seen != 12000 {
+		t.Fatalf("the market's rohu starts at %d g", seen)
+	}
+	// While the form is open, a customer buys a kilogram and a half.
+	if _, res := a.order(m.customer, uuid.NewString(), m.cod(line(m.rohu, "whole", 1500))); res.status != http.StatusCreated {
+		t.Fatalf("place: %d %s", res.status, res.raw)
+	}
+
+	t.Run("a new figure typed from the old one is refused, and nothing is saved", func(t *testing.T) {
+		// A delivery of three kilograms: the store types 15, meaning 12 + 3.
+		_, res := a.patchItem(m.vendor, m.rohu.ID, map[string]any{
+			"stock_grams": 15000, "stock_seen_grams": seen, "price_per_kg_paise": 35000,
+		})
+		detail := wantCode(t, res, http.StatusConflict, "stock_changed")
+		if !strings.Contains(detail.Message, "10500 g") {
+			t.Fatalf("the refusal does not say what the listing holds now: %q", detail.Message)
+		}
+		if grams, _ := a.stock(m.rohu.ID); grams != 10500 {
+			t.Fatalf("stock = %d g after a refused edit, want the 10500 g the order left", grams)
+		}
+		if price := a.count(`SELECT price_per_kg_paise FROM vendor_items WHERE id = $1`, m.rohu.ID); price != 32000 {
+			t.Fatalf("the price was changed to %d by an edit that was refused", price)
+		}
+	})
+
+	t.Run("typed again from the true figure, it is saved", func(t *testing.T) {
+		item, res := a.patchItem(m.vendor, m.rohu.ID, map[string]any{"stock_grams": 13500, "stock_seen_grams": 10500})
+		if res.status != http.StatusOK || item.StockGrams != 13500 {
+			t.Fatalf("edit from the true figure: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("a form that left the stock alone does not put the old figure back", func(t *testing.T) {
+		// The form is opened at 13.5 kg, a kilogram is ordered, and the store
+		// saves a new price. Its form sends every field, the stock included,
+		// exactly as it was shown.
+		m.newcomer()
+		if _, res := a.order(m.customer, uuid.NewString(), m.cod(line(m.rohu, "whole", 1000))); res.status != http.StatusCreated {
+			t.Fatalf("place: %d %s", res.status, res.raw)
+		}
+		item, res := a.patchItem(m.vendor, m.rohu.ID, map[string]any{
+			"stock_grams": 13500, "stock_seen_grams": 13500, "price_per_kg_paise": 34000,
+		})
+		if res.status != http.StatusOK || item.PricePerKgPaise != 34000 {
+			t.Fatalf("a change of price: %d %s", res.status, res.raw)
+		}
+		if item.StockGrams != 12500 {
+			t.Fatalf("stock = %d g after a change of price alone, want the 12500 g that is there", item.StockGrams)
+		}
+	})
+
+	t.Run("an edit that does not say what it saw is taken as it is", func(t *testing.T) {
+		// What a client that does not know the field still gets.
+		item, res := a.patchItem(m.vendor, m.rohu.ID, map[string]any{"stock_grams": 8000})
+		if res.status != http.StatusOK || item.StockGrams != 8000 {
+			t.Fatalf("a plain edit: %d %s", res.status, res.raw)
+		}
+	})
 }

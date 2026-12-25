@@ -49,6 +49,14 @@ const (
 	// about every photograph of several, far too few to use the bucket as
 	// storage.
 	photoUploadsPerHour = 30
+	// photoFilingsPerHour is how many reviews or reports with photographs
+	// one person may send in an hour, counted whether or not they are
+	// accepted. Each one makes the API fetch, decode and write out its
+	// photographs before it is known whether the review will stand, so a
+	// submission that names two real photographs and a third that does not
+	// exist costs all of that work and can be sent again. A person writes
+	// one review per order; twenty an hour is far beyond any of them.
+	photoFilingsPerHour = 20
 	// photoQuality is the JPEG quality photographs are written out at.
 	photoQuality = 85
 	// decodesAtOnce is how many photographs one process decodes at a time.
@@ -186,9 +194,17 @@ type filed struct {
 // returns them in order. On any failure it removes what it had written and
 // returns the error; nothing is left behind for a review or a report that
 // will not exist.
-func (p *Photos) file(ctx context.Context, into album, uploads []string) ([]filed, error) {
+//
+// by is who is sending them, and is who the hourly limit is counted against
+// (photoFilingsPerHour). The limit is checked before anything is read, and a
+// limiter that cannot be asked refuses: this is the expensive thing the API
+// does, and it is not done on trust.
+func (p *Photos) file(ctx context.Context, by uuid.UUID, into album, uploads []string) ([]filed, error) {
 	if len(uploads) > MaxReviewPhotos {
 		return nil, ErrTooManyPhotos
+	}
+	if len(uploads) == 0 {
+		return nil, nil
 	}
 	seen := make(map[string]bool, len(uploads))
 	for _, key := range uploads {
@@ -202,6 +218,13 @@ func (p *Photos) file(ctx context.Context, into album, uploads []string) ([]file
 			return nil, ErrTooManyPhotos
 		}
 		seen[key] = true
+	}
+	decision, err := p.limiter.Allow(ctx, "photo-filing:"+by.String(), photoFilingsPerHour, time.Hour)
+	if err != nil {
+		return nil, fmt.Errorf("orders: photo filing limit: %w", err)
+	}
+	if !decision.Allowed {
+		return nil, &PhotoUploadLimitError{RetryAfter: decision.RetryAfter}
 	}
 
 	photos := make([]filed, 0, len(uploads))

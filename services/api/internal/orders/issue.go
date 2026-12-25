@@ -171,7 +171,7 @@ func (s *Service) ReportIssue(ctx context.Context, customerID, orderID uuid.UUID
 		return Detail{}, err
 	}
 	issueID := uuid.New()
-	photos, err := s.photos.file(ctx, issueAlbum(orderID, seen.VendorID, issueID), in.Photos)
+	photos, err := s.photos.file(ctx, customerID, issueAlbum(orderID, seen.VendorID, issueID), in.Photos)
 	if err != nil {
 		return Detail{}, err
 	}

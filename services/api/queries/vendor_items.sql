@@ -92,8 +92,10 @@ UPDATE vendor_items
 
 -- name: LockVendorItem :one
 -- Takes the row lock an item update holds while it also rewrites the cuts, and
--- tells the caller whether the item exists and is theirs.
-SELECT id FROM vendor_items
+-- tells the caller whether the item exists and is theirs. The stock comes
+-- back with it: under the lock it is the true figure, which is what a change
+-- of stock is checked against.
+SELECT id, stock_grams FROM vendor_items
  WHERE id = @id AND vendor_id = @vendor_id AND deleted_at IS NULL
    FOR UPDATE;
 

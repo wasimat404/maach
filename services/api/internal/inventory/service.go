@@ -127,8 +127,11 @@ func (s *Service) Create(ctx context.Context, vendorID uuid.UUID, in NewItem) (I
 type Patch struct {
 	PricePerKgPaise *int32
 	StockGrams      *int32
-	MinOrderGrams   *int32
-	StepGrams       *int32
+	// StockSeenGrams is the stock the store was looking at when it typed
+	// StockGrams. See Update for what it is for.
+	StockSeenGrams *int32
+	MinOrderGrams  *int32
+	StepGrams      *int32
 	// Tags, when not nil, replaces the tags; an empty slice clears them.
 	Tags          *[]string
 	Sku           httpx.Nullable[string]
@@ -142,7 +145,37 @@ type Patch struct {
 	Deal httpx.Nullable[Deal]
 }
 
+// StockMovedError is returned when a store sets a listing's stock from a
+// figure that is no longer true: fish was ordered, or given back, while the
+// store was typing.
+type StockMovedError struct {
+	// NowGrams is what the listing really holds.
+	NowGrams int32
+}
+
+func (e *StockMovedError) Error() string {
+	return fmt.Sprintf("inventory: stock has moved to %d g since the store read it", e.NowGrams)
+}
+
 // Update applies a patch to one of the store's listings.
+//
+// Stock is the one figure a store and its customers both change. A store
+// sets it as a total ("I have 3 kg"), and a total is only right against what
+// the store was looking at: if 1.5 kg of the 2 kg on its screen was ordered
+// while it typed "3" for a delivery of one more, the truth is 1.5 kg, and
+// writing 3 puts a kilogram and a half on sale that is not on the slab.
+//
+// So a patch may say what the store saw (StockSeenGrams), and then:
+//
+//   - if that is still what the listing holds, the new figure is written;
+//   - if it is not, and the store did not change the figure at all (its form
+//     sends every field, and it was the price it came to change), the stock
+//     is left as it truly is and the rest of the patch is applied;
+//   - if it is not, and the store did change the figure, nothing is applied
+//     and the store is told what the listing holds now (StockMovedError).
+//
+// A patch that does not say what the store saw sets the stock as given, as
+// before.
 func (s *Service) Update(ctx context.Context, vendorID, id uuid.UUID, p Patch) (Item, error) {
 	params := dbgen.UpdateVendorItemParams{
 		ID:               id,
@@ -181,11 +214,19 @@ func (s *Service) Update(ctx context.Context, vendorID, id uuid.UUID, p Patch) (
 		q := s.queries.WithTx(tx)
 		// The lock doubles as the ownership check, and holds the row steady
 		// while its cuts are rewritten.
-		if _, err := q.LockVendorItem(ctx, dbgen.LockVendorItemParams{ID: id, VendorID: vendorID}); err != nil {
+		held, err := q.LockVendorItem(ctx, dbgen.LockVendorItemParams{ID: id, VendorID: vendorID})
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrItemNotFound
 			}
 			return err
+		}
+		if p.StockGrams != nil && p.StockSeenGrams != nil && *p.StockSeenGrams != held.StockGrams {
+			if *p.StockGrams != *p.StockSeenGrams {
+				return &StockMovedError{NowGrams: held.StockGrams}
+			}
+			// The store did not touch the stock; leave it as it truly is.
+			params.StockGrams = nil
 		}
 		if err := q.UpdateVendorItem(ctx, params); err != nil {
 			return err
@@ -346,7 +387,8 @@ func replaceCuts(ctx context.Context, q *dbgen.Queries, itemID uuid.UUID, cuts [
 // caller should see. The constraints are the source of truth for these rules;
 // checking them here first would only add a race.
 func translate(op string, err error) error {
-	if errors.Is(err, ErrItemNotFound) {
+	var moved *StockMovedError
+	if errors.Is(err, ErrItemNotFound) || errors.As(err, &moved) {
 		return err
 	}
 	var pgErr *pgconn.PgError

@@ -356,7 +356,7 @@ func (q *Queries) ListVendorItems(ctx context.Context, arg ListVendorItemsParams
 }
 
 const lockVendorItem = `-- name: LockVendorItem :one
-SELECT id FROM vendor_items
+SELECT id, stock_grams FROM vendor_items
  WHERE id = $1 AND vendor_id = $2 AND deleted_at IS NULL
    FOR UPDATE
 `
@@ -366,13 +366,20 @@ type LockVendorItemParams struct {
 	VendorID uuid.UUID
 }
 
+type LockVendorItemRow struct {
+	ID         uuid.UUID
+	StockGrams int32
+}
+
 // Takes the row lock an item update holds while it also rewrites the cuts, and
-// tells the caller whether the item exists and is theirs.
-func (q *Queries) LockVendorItem(ctx context.Context, arg LockVendorItemParams) (uuid.UUID, error) {
+// tells the caller whether the item exists and is theirs. The stock comes
+// back with it: under the lock it is the true figure, which is what a change
+// of stock is checked against.
+func (q *Queries) LockVendorItem(ctx context.Context, arg LockVendorItemParams) (LockVendorItemRow, error) {
 	row := q.db.QueryRow(ctx, lockVendorItem, arg.ID, arg.VendorID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i LockVendorItemRow
+	err := row.Scan(&i.ID, &i.StockGrams)
+	return i, err
 }
 
 const markItemsInStock = `-- name: MarkItemsInStock :one

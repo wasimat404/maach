@@ -277,6 +277,55 @@ func TestFetchManyDoesNotRememberFailures(t *testing.T) {
 	}
 }
 
+// When the database stops answering, what a pod read before it stopped is
+// still shown, past the end of its normal life. Only what the pod never had
+// is an error.
+func TestADocumentThatCannotBeLoadedAgainIsServedFromBefore(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cache := redis.NewCache(dbtest.NewRedis(t), "", zap.NewNop())
+	local := redis.NewLocal[string](10)
+	known, unknown := uniqueKey(t), uniqueKey(t)
+	const life = 200 * time.Millisecond
+
+	load, _, _ := counted()
+	if _, err := redis.FetchMany(ctx, cache, local, known, []string{known}, life, load); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(life + 100*time.Millisecond) // run out, here and in Redis
+
+	away := errors.New("database is away")
+	var asked atomic.Int32
+	down := func(context.Context, []string) (map[string]string, error) {
+		asked.Add(1)
+		return nil, away
+	}
+	got, err := redis.FetchMany(ctx, cache, local, known, []string{known}, life, down)
+	if err != nil || got[known] != known+"!" {
+		t.Fatalf("with the database away = (%v, %v), want what was read before", got, err)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("the database was asked %d times, want once: it has to be tried before the old copy is used", asked.Load())
+	}
+
+	// Something never read cannot be made up.
+	if _, err := redis.FetchMany(ctx, cache, local, unknown, []string{unknown}, life, down); !errors.Is(err, away) {
+		t.Fatalf("a document never read, with the database away: %v, want the loader's error", err)
+	}
+	// And if only part of what was asked for can be answered, none of it is.
+	if _, err := redis.FetchMany(ctx, cache, local, known, []string{known, unknown}, life, down); !errors.Is(err, away) {
+		t.Fatalf("half known, half not: %v, want the loader's error", err)
+	}
+
+	// When the database is back the old copy is replaced, not kept.
+	fresh := func(context.Context, []string) (map[string]string, error) {
+		return map[string]string{known: "fresh"}, nil
+	}
+	if got, err := redis.FetchMany(ctx, cache, local, known, []string{known}, life, fresh); err != nil || got[known] != "fresh" {
+		t.Fatalf("after the database came back = (%v, %v), want the fresh document", got, err)
+	}
+}
+
 // With Redis away the pod still answers, and goes on answering from its own
 // copy instead of loading on every request: that copy is what keeps a Redis
 // outage from becoming a database one.

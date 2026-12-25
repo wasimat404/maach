@@ -549,3 +549,58 @@ func TestAStoresPublicReviews(t *testing.T) {
 		wantCode(t, res, http.StatusNotFound, "not_found")
 	})
 }
+
+// A review with photographs makes the API fetch, decode and write out each
+// one before it knows whether the review will stand. A submission built to
+// be refused at the last photograph costs all that and can be sent again, so
+// how often one person may send any is limited, whatever becomes of them.
+func TestPhotographSubmissionsAreLimitedWhetherOrNotTheySucceed(t *testing.T) {
+	m := newMarket(t)
+	a := m.a
+	order := m.orderIn("delivered")
+	real := a.uploaded(m.customer, order.ID, photograph(t, 200, 200))
+	// Under the order's own prefix, so it passes for a key that was handed
+	// out, and never uploaded.
+	missing := strings.Replace(real, real[strings.LastIndex(real, "/")+1:], uuid.NewString()+".jpg", 1)
+	wasted := map[string]any{"rating": 4, "photos": []string{real, missing}}
+
+	for i := 1; i <= 20; i++ {
+		if _, res := a.review(m.customer, order.ID, wasted); res.status != http.StatusUnprocessableEntity {
+			t.Fatalf("submission %d: %d %s, want it refused for the photograph that is not there", i, res.status, res.raw)
+		}
+	}
+	_, res := a.review(m.customer, order.ID, wasted)
+	if res.status != http.StatusTooManyRequests || res.header.Get("Retry-After") == "" {
+		t.Fatalf("submission 21: %d %s (Retry-After %q), want 429 and when to come back", res.status, res.raw, res.header.Get("Retry-After"))
+	}
+
+	t.Run("a report of a problem counts against the same allowance", func(t *testing.T) {
+		picture := photograph(t, 200, 200)
+		upload, res := a.issueUploadFor(m.customer, order.ID, len(picture))
+		if res.status != http.StatusCreated {
+			t.Fatalf("upload url for a report: %d %s", res.status, res.raw)
+		}
+		if status := put(t, upload.UploadURL, orders.PhotoContentType, picture); status != http.StatusOK {
+			t.Fatalf("upload: %d", status)
+		}
+		_, res = a.report(m.customer, order.ID, map[string]any{"kind": "not_fresh", "note": "The gills were brown.", "photos": []string{upload.Key}})
+		if res.status != http.StatusTooManyRequests {
+			t.Fatalf("a report with a photograph, over the limit: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("a review without photographs is not held up by it", func(t *testing.T) {
+		if _, res := a.review(m.customer, order.ID, map[string]any{"rating": 4}); res.status != http.StatusCreated && res.status != http.StatusOK {
+			t.Fatalf("a plain review after the limit: %d %s", res.status, res.raw)
+		}
+	})
+
+	t.Run("and another customer is not affected", func(t *testing.T) {
+		m.newcomer()
+		theirs := m.orderIn("delivered")
+		photo := a.uploaded(m.customer, theirs.ID, photograph(t, 200, 200))
+		if _, res := a.review(m.customer, theirs.ID, map[string]any{"rating": 5, "photos": []string{photo}}); res.status != http.StatusCreated && res.status != http.StatusOK {
+			t.Fatalf("another customer's review with a photograph: %d %s", res.status, res.raw)
+		}
+	})
+}
