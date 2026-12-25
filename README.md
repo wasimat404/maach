@@ -169,7 +169,7 @@ read-only root filesystem and no capabilities:
 | `worker` | the background worker |
 | `migrate up` | the schema migrations, as a one-off before a release |
 | `db-roles apply` | the database roles, once per database |
-| `probe URL` | the health check: exits 0 if the URL answers 2xx |
+| `probe URL` | the health check: exits 0 if the URL, which must be on this machine, answers 2xx |
 
 Health checks use the image's own `probe`, since there is no `curl` inside:
 `probe http://127.0.0.1:8080/healthz` for the server, and
