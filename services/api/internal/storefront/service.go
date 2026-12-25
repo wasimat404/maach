@@ -402,7 +402,7 @@ func Arrange(offers []Offer, n Narrowing, order Order) []Offer {
 		}
 		kept = append(kept, o)
 	}
-	slices.SortFunc(kept, func(a, b Offer) int { return a.key().compare(b.key()) })
+	inOrder(kept)
 	return kept
 }
 
@@ -581,6 +581,33 @@ func (s *Service) onSaleNear(ctx context.Context, cell geo.Cell, candidates []Sh
 	return onSale, nil
 }
 
+// inOrder sorts offers by their keys, in place.
+//
+// An offer is a listing and a store, several hundred bytes of names, cuts
+// and opening hours, and browsing a busy neighbourhood sorts over a thousand
+// of them for every request. Sorted directly, each of the ten thousand or so
+// swaps moved three whole offers, and that copying, with the garbage
+// collector's bookkeeping for every pointer moved, was over a quarter of the
+// time the API spent on the home screen's request. So what is sorted is a
+// list of small keys, each remembering which offer it belongs to, and every
+// offer is then moved once, to its place.
+func inOrder(offers []Offer) {
+	type placed struct {
+		key  offerPosition
+		from int
+	}
+	order := make([]placed, len(offers))
+	for i := range offers {
+		order[i] = placed{key: offers[i].key(), from: i}
+	}
+	slices.SortFunc(order, func(a, b placed) int { return a.key.compare(b.key) })
+	sorted := make([]Offer, len(offers))
+	for i, p := range order {
+		sorted[i] = offers[p.from]
+	}
+	copy(offers, sorted)
+}
+
 // offersFrom keeps the matches sold by one of shops, the stores that deliver
 // to the point asked about, each item as it stands at now, and puts them in
 // the order they are served in.
@@ -595,7 +622,7 @@ func offersFrom(matches []match, shops []NearbyShop, now time.Time) []Offer {
 			offers = append(offers, Offer{Item: m.Item.At(now), Shop: shop, Rank: m.Rank})
 		}
 	}
-	slices.SortFunc(offers, func(a, b Offer) int { return a.key().compare(b.key()) })
+	inOrder(offers)
 	return offers
 }
 
