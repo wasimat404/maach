@@ -199,6 +199,102 @@ jobs:
       - run: pnpm --filter @maach/web test
       - run: pnpm --filter @maach/web build
 
+  # The two container images are built as a release would build them, and the
+  # API's is run the way production runs it: read-only root, no capabilities,
+  # not root. Nothing is pushed anywhere.
+  images:
+    name: container images (build, run, probe)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: maach
+          POSTGRES_PASSWORD: maach
+          POSTGRES_DB: maach
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U maach -d maach"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      # What every container below is started with. The API only opens its
+      # buckets when something is uploaded, which nothing here does.
+      CONTAINER_ENV: >-
+        -e MAACH_ENV=development
+        -e DATABASE_URL=postgres://maach:maach@localhost:5432/maach?sslmode=disable
+        -e REDIS_URL=redis://localhost:6379/0
+        -e WEB_ORIGIN=http://localhost:3000
+        -e AUTH_SECRET=ci-only-secret-ci-only-secret-ci-only-secret
+        -e SMS_PROVIDER=smtp
+        -e S3_KYC_BUCKET=maach-kyc-ci
+        -e S3_MEDIA_BUCKET=maach-media-ci
+        -e AWS_ACCESS_KEY_ID=test
+        -e AWS_SECRET_ACCESS_KEY=test
+      HARDENED: --network host --read-only --cap-drop ALL --security-opt no-new-privileges
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the API image
+        run: docker build -f services/api/Dockerfile -t maach-api:ci .
+      - name: the image runs as nobody in particular
+        run: test "$(docker inspect maach-api:ci --format '{{.Config.User}}')" = "nonroot:nonroot"
+      - name: migrate with the image
+        run: docker run --rm $HARDENED $CONTAINER_ENV maach-api:ci migrate up
+      - name: start the API and a worker from the image
+        run: |
+          docker run -d --name api $HARDENED $CONTAINER_ENV -e HTTP_ADDR=:8080 -e METRICS_ADDR=127.0.0.1:9100 maach-api:ci
+          docker run -d --name worker $HARDENED $CONTAINER_ENV -e METRICS_ADDR=127.0.0.1:9101 maach-api:ci worker
+      - name: probe them with the image's own health check
+        run: |
+          healthy() {
+            for _ in $(seq 1 30); do
+              docker run --rm --network host maach-api:ci probe "$1" && return 0
+              sleep 1
+            done
+            return 1
+          }
+          healthy http://127.0.0.1:8080/readyz
+          healthy http://127.0.0.1:9101/healthz
+          # And the probe says no when the answer is not a success.
+          if docker run --rm --network host maach-api:ci probe http://127.0.0.1:8080/v1/no-such-route; then
+            echo "the probe passed a 404" >&2; exit 1
+          fi
+      - name: the API stops cleanly when told to
+        run: |
+          docker stop --time 20 api
+          test "$(docker inspect api --format '{{.State.ExitCode}}')" = "0"
+      - name: build the web image
+        run: |
+          docker build -f apps/web/Dockerfile -t maach-web:ci \
+            --build-arg NEXT_PUBLIC_API_URL=http://localhost:8080 \
+            --build-arg NEXT_PUBLIC_MEDIA_ORIGIN=http://localhost:4566 \
+            --build-arg NEXT_PUBLIC_DOCUMENTS_ORIGIN=http://localhost:4566 .
+      - name: a web image cannot be built without saying where the API is
+        run: |
+          if docker build -f apps/web/Dockerfile -t maach-web:unset . >/dev/null 2>&1; then
+            echo "the web image built with no API address" >&2; exit 1
+          fi
+      - name: start the web app from the image and ask it for a page
+        run: |
+          docker run -d --name web $HARDENED --tmpfs /app/apps/web/.next/cache:rw,mode=1777 maach-web:ci
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+            [ "$code" = "200" ] && exit 0
+            sleep 1
+          done
+          echo "the web app answered $code" >&2; exit 1
+      - name: logs
+        if: failure()
+        run: |
+          for name in api worker web; do echo "--- $name"; docker logs "$name" 2>&1 | tail -40 || true; done
+
   smoke:
     name: k6 smoke
     runs-on: ubuntu-24.04

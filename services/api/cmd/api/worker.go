@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -167,7 +168,10 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	numbers.WatchRedis(rdb)
 	numbers.Gauge("maach_worker_last_round_timestamp_seconds", "When the worker last finished a round of its duties, in Unix seconds.",
 		func() float64 { return float64(lastRound.Load()) })
-	serveInternal(ctx, cfg.MetricsAddr, numbers.Handler(), log)
+	internal := http.NewServeMux()
+	internal.Handle("/", numbers.Handler())
+	internal.Handle("/healthz", workerHealth(&lastRound, time.Now(), time.Now))
+	serveInternal(ctx, cfg.MetricsAddr, internal, log)
 
 	log.Info("worker started", zap.Duration("sweep_every", sweepEvery))
 	tick := time.NewTicker(sweepEvery)
