@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 // Headers every response carries. The Content-Security-Policy is not among
@@ -24,6 +25,12 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // The container image (apps/web/Dockerfile) asks for a build that carries
+  // its own server and only the modules that server uses. Everywhere else the
+  // app is built and started the ordinary way, with `next start`.
+  ...(process.env.NEXT_OUTPUT === "standalone"
+    ? { output: "standalone" as const, outputFileTracingRoot: path.join(__dirname, "../..") }
+    : {}),
   reactStrictMode: true,
   poweredByHeader: false,
   // The API client ships as TypeScript source inside the workspace.

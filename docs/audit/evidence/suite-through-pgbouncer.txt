@@ -1,0 +1,41 @@
+The Go test suite with the application's pool going through PgBouncer 1.24.1 in
+transaction mode (deploy/pgbouncer/pgbouncer.ini), signed in as maach_app, the role
+that may only read and write rows. 2026-12-25, branch db-pool-settings.
+
+$ make pooler-up && make test-pooled
+
+ok  	maach/services/api/cmd/api	983.626s
+?   	maach/services/api/internal/addresses	[no test files]
+?   	maach/services/api/internal/admin	[no test files]
+ok  	maach/services/api/internal/auth	125.065s
+ok  	maach/services/api/internal/catalog	0.195s
+?   	maach/services/api/internal/dbgen	[no test files]
+ok  	maach/services/api/internal/geo	22.452s
+ok  	maach/services/api/internal/i18n	0.044s
+?   	maach/services/api/internal/inventory	[no test files]
+?   	maach/services/api/internal/notifications	[no test files]
+ok  	maach/services/api/internal/notify	0.180s
+ok  	maach/services/api/internal/orders	0.237s
+ok  	maach/services/api/internal/platform/config	0.067s
+ok  	maach/services/api/internal/platform/db	86.085s
+?   	maach/services/api/internal/platform/dbtest	[no test files]
+ok  	maach/services/api/internal/platform/httpx	0.176s
+ok  	maach/services/api/internal/platform/metrics	0.064s
+ok  	maach/services/api/internal/platform/redis	3.825s
+ok  	maach/services/api/internal/platform/storage	3.438s
+ok  	maach/services/api/internal/push	0.056s
+?   	maach/services/api/internal/saved	[no test files]
+ok  	maach/services/api/internal/storefront	0.051s
+ok  	maach/services/api/internal/vendors	0.056s
+?   	maach/services/api/migrations	[no test files]
+
+The machine was also building a container image and running two other jobs, which
+is why cmd/api took 984 s; alone it took 365 s through the pooler.
+
+--- What the first attempt showed, before the commands under test were told about
+--- the pooler: PgBouncer refuses the session settings a direct connection sends.
+--- This is audit finding D8 seen happening.
+
+            	127.0.0.1:6432 (localhost): server error: FATAL: unsupported startup parameter: plan_cache_mode (SQLSTATE 08P01)
+            	[::1]:6432 (localhost): server error: FATAL: unsupported startup parameter: plan_cache_mode (SQLSTATE 08P01)
+    --- FAIL: TestGrantAdminCommand/promotes_an_existing_user (0.03s)

@@ -125,7 +125,10 @@ func seedLoad(ctx context.Context, cfg config.Config, log *zap.Logger, args []st
 		return errors.New("seed-load signs access tokens: AUTH_SECRET must be the one the API under test runs with")
 	}
 
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	// A connection for each of the seed's workers, or they queue for four.
+	seeding := toolPool(cfg)
+	seeding.MaxConns = loadSeedWorkers
+	pool, err := db.OpenWith(ctx, seeding)
 	if err != nil {
 		return err
 	}

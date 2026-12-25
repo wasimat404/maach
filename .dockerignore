@@ -1,0 +1,23 @@
+# Both images are built with the repository root as their context
+# (docker build -f services/api/Dockerfile .), so this file decides what
+# either build can see. Nothing below is needed by a build, and some of it
+# (keys, local settings) must never end up in a layer.
+.git
+.github
+.claude
+**/node_modules
+**/.next
+**/.terraform
+**/*.tfstate*
+.env
+.env.*
+!.env.example
+deploy
+design
+docs
+load
+e2e
+scripts
+services/api/bin
+**/*.test
+**/coverage.out
