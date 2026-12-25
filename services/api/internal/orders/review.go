@@ -120,7 +120,7 @@ func (s *Service) Review(ctx context.Context, customerID, orderID uuid.UUID, in 
 		return Detail{}, err
 	}
 	reviewID := uuid.New()
-	photos, err := s.photos.file(ctx, reviewAlbum(orderID, seen.VendorID, reviewID), in.Photos)
+	photos, err := s.photos.file(ctx, customerID, reviewAlbum(orderID, seen.VendorID, reviewID), in.Photos)
 	if err != nil {
 		return Detail{}, err
 	}

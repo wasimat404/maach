@@ -523,10 +523,15 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, query func(f Filt
 // client can do something about has its own code.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, op string, err error) {
 	var (
-		cart  *CartError
-		price *PriceChangedError
+		cart   *CartError
+		price  *PriceChangedError
+		photos *PhotoUploadLimitError
 	)
 	switch {
+	case errors.As(err, &photos):
+		// Too many reviews or reports with photographs in the hour.
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(photos.RetryAfter.Seconds()))))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, "rate_limited", "too many photographs sent; try again later")
 	case errors.As(err, &price):
 		httpx.WriteError(w, r, http.StatusConflict, "price_changed",
 			"the store changed a price while you were ordering; check the new total and order again")
