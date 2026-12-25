@@ -10,6 +10,13 @@ a stack that exists for the purpose; only `smoke.js` runs in CI.
 | `orders.js` | Can a rush on one fish oversell it? | the demo seed, a mail catcher |
 | `journeys.js` | How does it feel with N people using it at once? | the load fixture |
 | `capacity.js` | How many requests a second does the read path carry? | the load fixture |
+| `checkout.js` | What does placing orders cost, and is one press one order? | the load fixture, empty of orders |
+| `flash-sale.js` | Can a crowd after the last few kilograms oversell them? | the load fixture, empty of orders |
+
+`baseline.sql` and `integrity.sql` go round the last two: the first writes
+down what every listing holds before a test, the second says afterwards, from
+the database itself, whether stock was conserved, whether any key made two
+orders, and whether every order's lines and history add up.
 
 ## The load fixture
 
@@ -57,6 +64,15 @@ SESSIONS=2000 RAMP=5m HOLD=6h k6 run load/journeys.js       # soak
 
 ONLY=browse RATE=100 DURATION=1m k6 run load/capacity.js    # price one kind of request
 PEAK=4000 STEPS=8 STEP=1m k6 run load/capacity.js           # climb until it stops keeping up
+
+psql "$DATABASE_URL" -f load/baseline.sql
+RATE=50 DURATION=2m k6 run load/checkout.js                 # 50 orders a second
+psql "$DATABASE_URL" -f load/integrity.sql
+
+# 40 kg, and everyone within reach of the shop arriving over ten seconds.
+psql "$DATABASE_URL" -v item="'<the first shop's first listing>'" -v grams=40000 -f load/baseline.sql
+STOCK_KG=40 SPREAD=10 k6 run load/flash-sale.js
+psql "$DATABASE_URL" -f load/integrity.sql
 ```
 
 A session is a person with the app open, who reads the screen between taps. A
