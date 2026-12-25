@@ -62,6 +62,37 @@ SELECT 'history matches status' AS "check",
   FROM orders o
  WHERE o.status IS DISTINCT FROM (SELECT e.to_status FROM order_events e WHERE e.order_id = o.id ORDER BY e.id DESC LIMIT 1);
 
+-- 8. The ledger balances: every transfer adds up to nothing, and so do all
+--    the accounts together. (A transfer that does not balance cannot be
+--    committed; this is that rule looked at from outside.)
+SELECT 'ledger balances' AS "check",
+       CASE WHEN crooked = 0 AND total = 0 THEN 'ok'
+            ELSE crooked || ' transfers do not balance; the accounts add up to ' || total || ' paise' END AS result
+  FROM (SELECT (SELECT count(*) FROM (SELECT 1 FROM ledger_entries GROUP BY transfer_id HAVING sum(amount_paise) <> 0) t) AS crooked,
+               (SELECT coalesce(sum(amount_paise), 0) FROM ledger_entries) AS total) books;
+
+-- 9. A cash order is paid, or short, exactly when its cash has been recorded,
+--    and what is recorded matches: paid means the whole bill, short means less.
+SELECT 'paid means collected' AS "check",
+       CASE WHEN count(*) = 0 THEN 'ok' ELSE count(*) || ' cash orders whose payment status and collection disagree' END AS result
+  FROM orders o
+  LEFT JOIN cash_collections c ON c.order_id = o.id
+ WHERE o.payment_method = 'cod'
+   AND ((o.payment_status IN ('paid', 'cod_short')) <> (c.id IS NOT NULL)
+        OR (c.id IS NOT NULL AND (o.status <> 'delivered' OR c.due_paise <> o.total_paise
+                                  OR (o.payment_status = 'paid') <> (c.collected_paise = c.due_paise))));
+
+-- 10. The commission each shop owes by the ledger is the commission on the
+--     cash it recorded: nothing booked twice, nothing left unbooked.
+SELECT 'commission matches collections' AS "check",
+       CASE WHEN count(*) = 0 THEN 'ok' ELSE count(*) || ' shops whose ledger and collections disagree' END AS result
+  FROM (SELECT vendor_id, sum(commission_paise) AS paise FROM cash_collections GROUP BY vendor_id) collected
+  FULL JOIN (SELECT e.vendor_id, sum(e.amount_paise) AS paise
+               FROM ledger_entries e JOIN ledger_transfers t ON t.id = e.transfer_id
+              WHERE e.account = 'vendor_balance' AND t.kind = 'cod_commission'
+              GROUP BY e.vendor_id) booked USING (vendor_id)
+ WHERE coalesce(collected.paise, 0) <> coalesce(booked.paise, 0);
+
 -- For the record: what the test left behind.
 SELECT status, count(*) AS orders, sum(total_paise) / 100 AS rupees
   FROM orders

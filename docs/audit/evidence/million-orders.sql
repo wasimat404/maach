@@ -4,10 +4,10 @@
 CREATE TEMP TABLE a AS SELECT row_number() OVER () - 1 AS n, id, user_id, location FROM addresses;
 CREATE TEMP TABLE v AS SELECT row_number() OVER () - 1 AS n, id FROM vendors;
 INSERT INTO orders (customer_id, vendor_id, address_id, address_snapshot, delivery_location, status, payment_method, payment_status,
-                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise, placed_at, idempotency_key, request_hash, created_at)
+                    subtotal_paise, cutting_paise, delivery_fee_paise, total_paise, commission_bps, placed_at, idempotency_key, request_hash, created_at)
 SELECT a.user_id, v.id, a.id, '{"label":"Home","line1":"x","city":"Kolkata","pincode":"700019"}'::jsonb, a.location,
        CASE WHEN g % 100 < 90 THEN 'delivered' WHEN g % 100 < 95 THEN 'cancelled' WHEN g % 100 < 98 THEN 'declined' ELSE 'placed' END,
-       'cod', 'cod_due', 30000, 0, 0, 30000, now() - g * interval '30 seconds', 'volume-' || g, sha256(('volume-' || g)::bytea), now() - g * interval '30 seconds'
+       'cod', 'cod_due', 30000, 0, 0, 30000, 1000, now() - g * interval '30 seconds', 'volume-' || g, sha256(('volume-' || g)::bytea), now() - g * interval '30 seconds'
   FROM generate_series(1, 1000000) g
   JOIN a ON a.n = g % (SELECT count(*) FROM a)
   JOIN v ON v.n = (g * 7) % (SELECT count(*) FROM v);
