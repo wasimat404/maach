@@ -168,3 +168,13 @@ load-orders: ## k6: a rush on one fish; fails if stock and orders disagree (scra
 .PHONY: load-nearby
 load-nearby: ## k6: GET /v1/vendors at 500 rps, p95 under 150 ms (API must run with TRUSTED_PROXY_HOPS=1)
 	$(K6) run load/nearby.js
+
+# The two below need the made-up city of `api seed-load` and the file of
+# tokens it writes; load/README.md has the whole procedure.
+.PHONY: load-journeys
+load-journeys: ## k6: SESSIONS people using the app at once, against the launch thresholds (needs FIXTURE; see load/README.md)
+	$(K6) run load/journeys.js
+
+.PHONY: load-capacity
+load-capacity: ## k6: the read path at a fixed or climbing request rate (needs FIXTURE; see load/README.md)
+	$(K6) run load/capacity.js
