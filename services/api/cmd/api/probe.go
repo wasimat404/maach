@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -21,21 +22,30 @@ const probeTimeout = 3 * time.Second
 // binary checks on itself. It takes no configuration: a process that could
 // not load its settings is exactly the one a health check must still be able
 // to report on.
+//
+// It asks only this machine. A health check is about the process beside it,
+// and a command that fetched whatever address it was handed would be a way
+// to make requests from inside the network that nothing here needs.
 func probe(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: api probe http://127.0.0.1:8080/healthz")
 	}
 	target, err := url.Parse(args[0])
-	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
+	if err != nil || target.Scheme != "http" || target.Host == "" {
 		return fmt.Errorf("probe: %q is not an http URL", args[0])
+	}
+	if !local(target.Hostname()) {
+		return fmt.Errorf("probe: %q is not on this machine; a health check asks 127.0.0.1", target.Hostname())
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil) //nolint:gosec // G704: the host was just checked to be this machine
 	if err != nil {
 		return fmt.Errorf("probe: %w", err)
 	}
-	res, err := http.DefaultClient.Do(req)
+	// Redirects are not followed: one could lead off this machine.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req) //nolint:gosec // G704: as above
 	if err != nil {
 		return fmt.Errorf("probe: %w", err)
 	}
@@ -44,6 +54,16 @@ func probe(ctx context.Context, args []string) error {
 		return fmt.Errorf("probe: %s answered %d", target.Redacted(), res.StatusCode)
 	}
 	return nil
+}
+
+// local reports whether a host is this machine: the loopback addresses, by
+// number or by the one name that always means them.
+func local(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // workerStaleAfter is how long a worker may go without finishing a round of

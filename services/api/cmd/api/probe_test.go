@@ -44,6 +44,41 @@ func TestProbe(t *testing.T) {
 	}
 }
 
+// The probe asks this machine and nothing else: not the cloud's metadata
+// address, not another host on the network, not by way of a redirect.
+func TestProbeAsksOnlyThisMachine(t *testing.T) {
+	ctx := context.Background()
+	for _, elsewhere := range []string{
+		"http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080/healthz", "http://example.com/",
+		"http://[2001:db8::1]/", "http://0.0.0.0:8080/healthz", "https://127.0.0.1:8080/healthz",
+	} {
+		err := probe(ctx, []string{elsewhere})
+		if err == nil || strings.Contains(err.Error(), "answered") || strings.Contains(err.Error(), "connect") {
+			t.Errorf("probe %s: %v, want it refused before any request is made", elsewhere, err)
+		}
+	}
+
+	var asked int
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++ }))
+	defer elsewhere.Close()
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL, http.StatusFound)
+	}))
+	defer redirecting.Close()
+	if err := probe(ctx, []string{redirecting.URL}); err == nil || asked != 0 {
+		t.Errorf("a redirect: %v, followed %d times; want a failure and nothing followed", err, asked)
+	}
+
+	for _, here := range []string{"localhost", "127.0.0.1", "[::1]"} {
+		_, port, _ := strings.Cut(strings.TrimPrefix(redirecting.URL, "http://"), ":")
+		// Whatever answers, the address itself must be accepted: the error,
+		// if any, is about the answer.
+		if err := probe(ctx, []string{"http://" + here + ":" + port + "/"}); err != nil && strings.Contains(err.Error(), "not on this machine") {
+			t.Errorf("probe of %s refused as not local: %v", here, err)
+		}
+	}
+}
+
 // The probe runs before any setting is read: a container whose settings are
 // wrong must still be able to say it is unhealthy, and why is in its log.
 func TestProbeNeedsNoConfiguration(t *testing.T) {
