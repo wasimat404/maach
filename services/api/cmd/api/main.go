@@ -74,10 +74,12 @@ func run(args []string) error {
 		return grantAdmin(ctx, cfg, log, args[1:])
 	case args[0] == "seed-demo":
 		return seedDemo(ctx, cfg, log, args[1:])
+	case args[0] == "seed-load":
+		return seedLoad(ctx, cfg, log, args[1:])
 	case args[0] == "worker":
 		return work(ctx, cfg, log)
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | vapid-keys])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | seed-load -out FILE | vapid-keys])", args[0])
 	}
 }
 

@@ -111,27 +111,21 @@ SELECT i.id, i.vendor_id, i.fish_id, i.sku, i.names_override, i.image_key, i.pri
   FROM vendor_items i
   JOIN fish f ON f.id = i.fish_id
  WHERE i.vendor_id = ANY ($1::uuid[])
-   AND ($2::text IS NULL OR f.category = $2::text)
    AND f.is_active
    AND i.status = 'in_stock'
    AND i.deleted_at IS NULL
 `
-
-type ListEverythingOnSaleParams struct {
-	VendorIds []uuid.UUID
-	Category  *string
-}
 
 type ListEverythingOnSaleRow struct {
 	VendorItem VendorItem
 	Fish       Fish
 }
 
-// Browsing: all that these stores have to sell right now, of one category when
-// one is given. A fish the catalogue has retired is left out, as it is from
-// search.
-func (q *Queries) ListEverythingOnSale(ctx context.Context, arg ListEverythingOnSaleParams) ([]ListEverythingOnSaleRow, error) {
-	rows, err := q.db.Query(ctx, listEverythingOnSale, arg.VendorIds, arg.Category)
+// All that these stores have to sell right now. A fish the catalogue has
+// retired is left out, as it is from search. The API keeps the answer per
+// store and picks out a category, or the fish a search meant, from that.
+func (q *Queries) ListEverythingOnSale(ctx context.Context, vendorIds []uuid.UUID) ([]ListEverythingOnSaleRow, error) {
+	rows, err := q.db.Query(ctx, listEverythingOnSale, vendorIds)
 	if err != nil {
 		return nil, err
 	}

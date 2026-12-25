@@ -73,6 +73,7 @@ func (a *app) openShop(name string, at geo.Point, radiusM int) (token string, st
 // test skips the thirty seconds a real customer would wait for fresh data.
 func (a *app) clearStorefrontCache() {
 	a.t.Helper()
+	a.storefront.ForgetEverything()
 	if keys := a.cacheKeys("*"); len(keys) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -772,18 +773,28 @@ func TestSearch(t *testing.T) {
 	})
 
 	// What is typed never becomes a key in the shared cache: a search reads
-	// the entry browsing keeps for the place, whatever the words were.
+	// what browsing keeps, the stores near the place and what each has on
+	// sale, whatever the words were.
 	t.Run("no search adds an entry of its own to the cache", func(t *testing.T) {
 		a.clearStorefrontCache()
-		queries := []string{"ilish", "ILISH", "  Ilish  ", "rohu", "chingri", "no such fish", "zzzz", "ilis", "hils"}
+		a.search("ilish", gariahat, "")
+		after := a.cacheKeys("*")
+		if len(after) == 0 {
+			t.Fatal("the first search cached nothing")
+		}
+		queries := []string{"ILISH", "  Ilish  ", "rohu", "chingri", "no such fish", "zzzz", "ilis", "hils"}
 		for _, q := range queries {
 			a.search(q, gariahat, "")
 		}
-		if keys := a.cacheKeys("*search:*"); len(keys) != 0 {
-			t.Fatalf("search cache keys = %v, want none", keys)
+		if keys := a.cacheKeys("*"); len(keys) != len(after) {
+			t.Fatalf("after %d more searches in one place the cache holds %v, want what the first left: %v", len(queries), keys, after)
 		}
-		if keys := a.cacheKeys("*browse:*"); len(keys) != 1 {
-			t.Fatalf("after %d searches in one place the cache holds %v, want the place's one entry", len(queries), keys)
+		for _, key := range after {
+			for _, q := range append(queries, "ilish") {
+				if strings.Contains(strings.ToLower(key), strings.ToLower(strings.TrimSpace(q))) {
+					t.Fatalf("cache key %q holds what was typed (%q)", key, q)
+				}
+			}
 		}
 	})
 
@@ -918,13 +929,16 @@ func TestBrowse(t *testing.T) {
 		}
 	})
 
-	t.Run("each category is cached once for the cell", func(t *testing.T) {
+	// What a store has on sale is kept once, whatever is asked of it: a
+	// category is picked out of that list, not cached beside it.
+	t.Run("a category is picked out of what is already kept", func(t *testing.T) {
 		a.clearStorefrontCache()
 		browse(gariahat, "")
+		everything := a.cacheKeys("*")
 		browse(gariahat, "&category=sea")
 		browse(gariahat, "&category=sea&limit=1")
-		if keys := a.cacheKeys("*browse:*"); len(keys) != 2 {
-			t.Fatalf("browse cache keys = %v, want one for everything and one for sea", keys)
+		if keys := a.cacheKeys("*"); len(keys) != len(everything) {
+			t.Fatalf("cache keys after browsing a category = %v, want the same as before: %v", keys, everything)
 		}
 	})
 
@@ -1086,10 +1100,11 @@ func TestArrangingWhatIsOnSale(t *testing.T) {
 	t.Run("narrowing shares the cache with the plain list", func(t *testing.T) {
 		a.clearStorefrontCache()
 		list("")
+		plain := a.cacheKeys("*")
 		list("&sort=price_asc&habitat=river&min_rating=4")
 		list("&cut=whole&max_price_paise=90000")
-		if keys := a.cacheKeys("*browse:*"); len(keys) != 1 {
-			t.Fatalf("browse cache keys = %v, want the one entry", keys)
+		if keys := a.cacheKeys("*"); len(keys) != len(plain) {
+			t.Fatalf("cache keys after narrowing = %v, want the plain list's: %v", keys, plain)
 		}
 	})
 }
@@ -1110,12 +1125,15 @@ func TestSearchIsExactWithinOneCacheCell(t *testing.T) {
 	if got := offers(a.search("ilish", gariahat, "").Items); got != "ilish@Corner Stall, ilish@Wide" {
 		t.Fatalf("at the stall's door: %q", got)
 	}
-	// Same cell, same cached matches, but the stall does not deliver this far.
+	// Same cell, same cached stores and lists, but the stall does not deliver this far.
 	if got := offers(a.search("ilish", far, "").Items); got != "ilish@Wide" {
 		t.Fatalf("%.0f m from a stall that delivers 500 m: got %q, want only Wide", geo.DistanceMeters(gariahat, far), got)
 	}
-	if keys := a.cacheKeys("*browse:*"); len(keys) != 1 {
-		t.Fatalf("cache keys = %v, want the two requests to have shared the cell's one entry", keys)
+	if keys := a.cacheKeys("*cell:*"); len(keys) != 1 {
+		t.Fatalf("cell keys = %v, want the two requests to have shared the cell's one entry", keys)
+	}
+	if keys := a.cacheKeys("*onsale:*"); len(keys) != 2 {
+		t.Fatalf("on-sale keys = %v, want one list for each of the two stores", keys)
 	}
 }
 

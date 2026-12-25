@@ -93,8 +93,12 @@ type Service struct {
 	notified func(ctx context.Context, notificationIDs []uuid.UUID)
 	// photos keeps the photographs of reviews.
 	photos *Photos
-	log    *zap.Logger
-	now    func() time.Time
+	// counters keeps a rush on one store from filling the pool, and glances
+	// keeps it from asking the database the same thing a thousand times.
+	counters *counters
+	glances  *glances
+	log      *zap.Logger
+	now      func() time.Time
 }
 
 // NewService returns a Service. now is the clock that decides whether a store
@@ -106,7 +110,7 @@ func NewService(
 ) *Service {
 	return &Service{
 		pool: pool, q: dbgen.New(pool), feed: feed, pageChanged: pageChanged, notified: notified,
-		photos: photos, log: log, now: now,
+		photos: photos, counters: newCounters(), glances: newGlances(), log: log, now: now,
 	}
 }
 
@@ -166,10 +170,26 @@ func (o NewOrder) fingerprint() []byte {
 // The transaction begins by locking the customer's own row. One customer's
 // orders are thereby placed one at a time, which is what makes the count of
 // their unfinished orders, taken next, a number that cannot be raced past.
+//
+// Before any of that, a cart that plainly cannot be bought is turned away
+// without a lock being taken (soldOut): once on arrival, and once more when
+// the order's turn comes at the store's counter (counters), since what it
+// came for may have gone while it waited.
 func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) (Detail, bool, error) {
 	hash := in.fingerprint()
 	if existing, found, err := s.replay(ctx, customerID, in.IdempotencyKey, hash); err != nil || found {
 		return existing, false, err
+	}
+	if err := s.soldOut(ctx, in.Cart); err != nil {
+		return Detail{}, false, err
+	}
+	leave, err := s.counters.step(ctx, in.Cart.VendorID)
+	if err != nil {
+		return Detail{}, false, fmt.Errorf("orders: place: %w", err)
+	}
+	if err := s.soldOut(ctx, in.Cart); err != nil {
+		leave()
+		return Detail{}, false, err
 	}
 
 	var (
@@ -177,7 +197,13 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 		soldOut bool
 		told    []uuid.UUID
 	)
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	// Whatever this order does to the stock of what it names, the looks this
+	// process has taken at those listings are out of date once it has run.
+	named := make([]uuid.UUID, len(in.Cart.Lines))
+	for i, line := range in.Cart.Lines {
+		named[i] = line.VendorItemID
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		now := s.now()
 
@@ -262,6 +288,10 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 		told, err = notify(ctx, q, notices(order, quoted.Store, StatusPlaced, AsCustomer(customerID), nil))
 		return err
 	})
+	s.glances.forget(in.Cart.VendorID, named)
+	// The place at the counter is for the transaction. Telling people about
+	// the order, and reading it back for the answer, need no turn.
+	leave()
 
 	var pgErr *pgconn.PgError
 	if errors.Is(err, errPlacedAlready) || (errors.As(err, &pgErr) && pgErr.ConstraintName == "orders_idempotency_key_per_customer") {
@@ -287,6 +317,43 @@ func (s *Service) Place(ctx context.Context, customerID uuid.UUID, in NewOrder) 
 	}
 	detail, err := s.Get(ctx, order.ID)
 	return detail, true, err
+}
+
+// soldOut refuses a cart that cannot be bought as its listings stand, before
+// the order's transaction begins. It returns nil for a cart that looks
+// buyable, which decides nothing: the transaction looks again, under lock.
+//
+// It exists for the moment a fish runs out with a crowd still asking for it.
+// Inside the transaction every one of them queues for the listing's row lock
+// to be told, one at a time, that there is none left: five thousand customers
+// after forty kilograms waited up to twenty seconds for that answer. Here the
+// listings are read as they are, without a lock and at most a quarter of a
+// second ago (glances), and whoever is too late hears so at once and holds
+// nobody up.
+//
+// Reading without the lock can only be wrong in the customer's favour or by a
+// moment: stock that is gone by the time the lock is held is caught there,
+// and stock a cancelled order has just given back is missed for as long as a
+// glance lasts. Fish is never sold on this read.
+//
+// It speaks up only about listings that are this store's and are there. A
+// cart naming anything else has a different thing wrong with it (no such
+// store, somebody else's listing), which is for the full check to say.
+func (s *Service) soldOut(ctx context.Context, cart Cart) error {
+	listings, err := s.glances.at(ctx, s.q, cart)
+	if err != nil {
+		return err
+	}
+	for _, line := range cart.Lines {
+		if _, listed := listings[line.VendorItemID]; !listed {
+			return nil
+		}
+	}
+	var problem *CartError
+	if _, err := priceCart(cart, listings, s.now()); errors.As(err, &problem) {
+		return problem
+	}
+	return nil
 }
 
 // replay looks for an order already created under this key. A match with the
@@ -417,7 +484,9 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 	var (
 		order    dbgen.Order
 		returned bool
-		told     []uuid.UUID
+		// givenBack is the listings whose fish went back, when any did.
+		givenBack []uuid.UUID
+		told      []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -459,7 +528,7 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 					return err
 				}
 			}
-			returned = true
+			returned, givenBack = true, ids
 		}
 
 		// A delivery is one more to work out the store's usual time from.
@@ -493,6 +562,7 @@ func (s *Service) Transition(ctx context.Context, orderID uuid.UUID, to string, 
 	s.feed.Announce(ctx, orderID)
 	s.notified(ctx, told)
 	if returned {
+		s.glances.forget(order.VendorID, givenBack)
 		s.pageChanged(ctx, order.VendorID)
 	}
 	return s.Get(ctx, orderID)
