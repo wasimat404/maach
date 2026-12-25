@@ -59,6 +59,10 @@ func run(args []string) error {
 	}
 	// Nor does printing the SQL that sets up the database's roles: it is
 	// piped to psql by whoever owns the database, before anything can connect.
+	// Nor does the health check, which must work when the settings are wrong.
+	if len(args) > 0 && args[0] == "probe" {
+		return probe(context.Background(), args[1:])
+	}
 	if len(args) == 1 && args[0] == "db-roles" {
 		_, err := fmt.Fprint(os.Stdout, db.RolesSQL, "\n", db.GrantsSQL)
 		return err
@@ -92,7 +96,7 @@ func run(args []string) error {
 	case args[0] == "worker":
 		return work(ctx, cfg, log)
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | seed-load -out FILE | vapid-keys | db-roles [apply]])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | seed-load -out FILE | vapid-keys | db-roles [apply] | probe URL])", args[0])
 	}
 }
 
