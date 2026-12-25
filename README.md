@@ -37,6 +37,7 @@ make lint       # go vet, golangci-lint, token drift, ESLint, TypeScript
 make smoke      # k6 against a running API
 make load-nearby  # k6: stores near a point at 500 rps (start the API with TRUSTED_PROXY_HOPS=1)
 make load-orders  # k6: a rush on one fish; fails on any oversell (scratch database, same API flag)
+make e2e        # Playwright: the browser walkthroughs, accessibility scans and a slow-phone run (needs the API, worker and a built web app; see e2e/README.md)
 ```
 
 ## Layout
@@ -48,6 +49,7 @@ packages/design-tokens   tokens.json and the generated Tailwind theme
 packages/api-client      TypeScript client generated from openapi.yaml
 design/vendor            Figma exports the vendor screens are built from
 load                     k6 scripts
+e2e                      Playwright: the app driven in a browser, end to end
 docs                     handoff, plan and decision log
 ```
 
