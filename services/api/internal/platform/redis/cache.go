@@ -22,6 +22,10 @@ type Cache struct {
 	log       *zap.Logger
 	// loads collapses concurrent loads of one key within this pod into one.
 	loads singleflight.Group
+	// missed, when set, is called between a request finding a key absent and
+	// its joining the load for it. Nothing sets it but a test, which uses it
+	// to stand in for another request's load finishing in that gap.
+	missed func(key string)
 }
 
 // NewCache returns a cache using the given client.
@@ -68,11 +72,27 @@ func FetchIf[T any](
 		return cached, nil
 	}
 
+	if c.missed != nil {
+		c.missed(key)
+	}
+
 	v, err, _ := c.loads.Do(key, func() (any, error) {
 		// The load serves every request waiting on this key, so it must not die
 		// because the one request that happened to start it went away.
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 		defer cancel()
+
+		// Look once more before loading. A request reads the cache, finds
+		// nothing, and only then joins the load; if an earlier load finished
+		// in between, there is no load left to join and this request would
+		// start a second one for a value that has just been stored. Under a
+		// rush on a key that has expired, that is the moment there are most
+		// such requests. The second look costs one read on a miss and saves
+		// the query.
+		var stored T
+		if found, err := c.Get(loadCtx, key, &stored); err == nil && found {
+			return stored, nil
+		}
 
 		loaded, err := load(loadCtx)
 		if err != nil {
