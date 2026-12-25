@@ -21,10 +21,15 @@ next-env.d.ts
 .idea/
 .vscode/
 
-# terraform (M6)
+# terraform: downloaded providers, state, plans, and the two files each
+# environment keeps out of git (which bucket holds its state; its own values)
 .terraform/
 *.tfstate
 *.tfstate.*
+*.tfplan
+backend.hcl
+terraform.tfvars
+*.auto.tfvars
 
 # This installation's Web Push keys (made by `make dev`).
 .env.push

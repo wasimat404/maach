@@ -1,0 +1,56 @@
+# Configuration of the collector that runs beside the API and the worker.
+# It asks its neighbour for /metrics every 15 seconds and writes what it gets
+# to the managed Prometheus workspace.
+#
+# The neighbour is reached on the task's own loopback, so port 9100 never
+# has to be opened to anything.
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+  sigv4auth:
+    region: ${region}
+    service: aps
+
+receivers:
+  prometheus:
+    config:
+      global:
+        scrape_interval: 15s
+        scrape_timeout: 10s
+      scrape_configs:
+        - job_name: ${job}
+          static_configs:
+            - targets: ["127.0.0.1:${metrics_port}"]
+
+processors:
+  # Every task scrapes "127.0.0.1:9100", so that cannot be what tells one
+  # task's numbers from another's. The task's own ARN can: it is read from
+  # the task metadata and put where Prometheus's "instance" label is taken
+  # from. The alert rules group by job and instance and so work per task.
+  resource_detection:
+    detectors: [env, ecs]
+    timeout: 5s
+    override: false
+  resource:
+    attributes:
+      - key: service.instance.id
+        from_attribute: aws.ecs.task.arn
+        action: upsert
+
+exporters:
+  prometheus_remote_write:
+    endpoint: ${remote_write_url}
+    auth:
+      authenticator: sigv4auth
+    # Only job and instance become labels; the rest of what was detected
+    # about the task stays out of every series.
+    resource_to_telemetry_conversion:
+      enabled: false
+
+service:
+  extensions: [health_check, sigv4auth]
+  pipelines:
+    metrics:
+      receivers: [prometheus]
+      processors: [resource_detection, resource]
+      exporters: [prometheus_remote_write]
