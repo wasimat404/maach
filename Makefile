@@ -137,6 +137,38 @@ test-api-short: ## Go unit tests only, no services needed
 .PHONY: lint
 lint: lint-api lint-web ## Lint everything
 
+# --- the suite through a pooler ------------------------------------------------
+#
+# PgBouncer in transaction mode, in front of the same Postgres, configured by
+# deploy/pgbouncer/pgbouncer.ini. `make test-pooled` then runs every Go test
+# with the application's pool going through it, signed in as the role that may
+# only read and write rows. It is how "works behind a pooler" is known.
+CONTAINER ?= $(shell if command -v docker >/dev/null 2>&1; then echo docker; else echo podman; fi)
+PGBOUNCER_IMAGE ?= docker.io/edoburu/pgbouncer:v1.24.1-p1
+POOLER_PORT ?= 6432
+export TEST_DATABASE_POOLER_URL_DEFAULT := postgres://maach_app:maach_app_local@localhost:$(POOLER_PORT)/maach?sslmode=disable
+
+.PHONY: pooler-up
+pooler-up: ## Create the application's database roles and start PgBouncer on :6432
+	cd $(API_DIR) && DATABASE_URL="$(TEST_DATABASE_URL)" DB_APP_PASSWORD=maach_app_local DB_BROWSE_PASSWORD=maach_browse_local \
+		go run ./cmd/api db-roles apply
+	-$(CONTAINER) rm -f maach-pgbouncer >/dev/null 2>&1
+	$(CONTAINER) run -d --name maach-pgbouncer --network host --add-host postgres:127.0.0.1 \
+		-v "$(CURDIR)/deploy/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro" \
+		-v "$(CURDIR)/deploy/pgbouncer/userlist.local.txt:/etc/pgbouncer/userlist.txt:ro" \
+		$(PGBOUNCER_IMAGE) pgbouncer /etc/pgbouncer/pgbouncer.ini
+	@for _ in $$(seq 1 40); do \
+		(exec 3<>/dev/tcp/127.0.0.1/$(POOLER_PORT)) 2>/dev/null && exit 0; sleep 0.25; \
+	done; echo "PgBouncer did not come up; see: $(CONTAINER) logs maach-pgbouncer" >&2; exit 1
+
+.PHONY: pooler-down
+pooler-down: ## Stop PgBouncer
+	-$(CONTAINER) rm -f maach-pgbouncer
+
+.PHONY: test-pooled
+test-pooled: ## Go tests with the application's pool going through PgBouncer (run `make pooler-up` first)
+	cd $(API_DIR) && TEST_DATABASE_POOLER_URL="$(TEST_DATABASE_POOLER_URL_DEFAULT)" go test -count=1 -timeout 20m ./...
+
 .PHONY: lint-api
 lint-api: ## go vet, golangci-lint and sqlc drift check
 	cd $(API_DIR) && go vet ./... && golangci-lint run && sqlc diff

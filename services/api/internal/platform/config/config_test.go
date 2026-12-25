@@ -14,6 +14,7 @@ func clearEnv(t *testing.T) {
 		"TRUSTED_PROXY_HOPS", "SMS_PROVIDER", "MSG91_BASE_URL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID", "SMTP_ADDR",
 		"AWS_REGION", "S3_KYC_BUCKET", "S3_MEDIA_BUCKET", "S3_ENDPOINT", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "OTP_MAX_SENDS_PER_MINUTE",
 		"SHUTDOWN_DELAY", "METRICS_ADDR",
+		"DATABASE_MIGRATE_URL", "DATABASE_POOLING", "DB_MAX_CONNS", "DB_BROWSE_CONNS", "DB_WORKER_CONNS",
 	} {
 		t.Setenv(key, "")
 	}
@@ -42,6 +43,8 @@ func TestLoad(t *testing.T) {
 			AWSRegion:       "ap-south-1",
 
 			OTPMaxSendsPerMinute: 300,
+			// Twenty connections a process (handoff section 8), ten a worker.
+			DBMainConns: 14, DBBrowseConns: 6, DBWorkerConns: 10,
 		}
 		if cfg != want {
 			t.Fatalf("got  %+v\nwant %+v", cfg, want)
@@ -325,6 +328,89 @@ func TestWebPushSettings(t *testing.T) {
 		}
 		if err := cfg.ValidateServe(); err == nil || !strings.Contains(err.Error(), "VAPID_SUBJECT") {
 			t.Errorf("the server accepted a bad subject: %v", err)
+		}
+	})
+}
+
+func TestDatabasePools(t *testing.T) {
+	load := func(t *testing.T, env map[string]string) (Config, error) {
+		t.Helper()
+		clearEnv(t)
+		t.Setenv("MAACH_ENV", EnvDevelopment)
+		t.Setenv("DATABASE_URL", "postgres://u:p@db/maach")
+		for key, value := range env {
+			t.Setenv(key, value)
+		}
+		return Load()
+	}
+
+	t.Run("sizes are taken from the environment", func(t *testing.T) {
+		cfg, err := load(t, map[string]string{"DB_MAX_CONNS": "30", "DB_BROWSE_CONNS": "12", "DB_WORKER_CONNS": "4"})
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.DBMainConns != 30 || cfg.DBBrowseConns != 12 || cfg.DBWorkerConns != 4 {
+			t.Fatalf("sizes = %d, %d, %d; want 30, 12, 4", cfg.DBMainConns, cfg.DBBrowseConns, cfg.DBWorkerConns)
+		}
+	})
+
+	t.Run("a size that is not a sensible number is refused by name", func(t *testing.T) {
+		for _, name := range []string{"DB_MAX_CONNS", "DB_BROWSE_CONNS", "DB_WORKER_CONNS"} {
+			for _, bad := range []string{"0", "-3", "many", "201", "2.5"} {
+				if _, err := load(t, map[string]string{name: bad}); err == nil || !strings.Contains(err.Error(), name) {
+					t.Errorf("%s=%q: %v, want an error naming it", name, bad, err)
+				}
+			}
+		}
+	})
+
+	t.Run("pooling is transaction or nothing", func(t *testing.T) {
+		if _, err := load(t, map[string]string{"DATABASE_POOLING": "session"}); err == nil || !strings.Contains(err.Error(), "DATABASE_POOLING") {
+			t.Errorf("DATABASE_POOLING=session: %v, want an error", err)
+		}
+		cfg, err := load(t, map[string]string{"DATABASE_POOLING": "transaction", "DATABASE_MIGRATE_URL": "postgres://u:p@primary/maach"})
+		if err != nil || !cfg.Pooled() {
+			t.Fatalf("Load: %v, pooled %v", err, cfg.Pooled())
+		}
+	})
+
+	t.Run("migrations go where the application goes unless that is a pooler", func(t *testing.T) {
+		cfg, err := load(t, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cfg.MigrateURL(); err != nil || got != "postgres://u:p@db/maach" {
+			t.Errorf("MigrateURL = %q, %v; want the database URL", got, err)
+		}
+
+		cfg, err = load(t, map[string]string{"DATABASE_MIGRATE_URL": "postgres://owner:p@primary/maach"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := cfg.MigrateURL(); got != "postgres://owner:p@primary/maach" {
+			t.Errorf("MigrateURL = %q, want the one given", got)
+		}
+
+		// Through a pooler the session lock a migration takes would be taken
+		// on one server connection and released on another.
+		cfg, err = load(t, map[string]string{"DATABASE_POOLING": "transaction"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cfg.MigrateURL(); err == nil || !strings.Contains(err.Error(), "DATABASE_MIGRATE_URL") {
+			t.Errorf("MigrateURL behind a pooler with no direct URL: %v, want a refusal", err)
+		}
+	})
+
+	t.Run("production wants the migration connection encrypted too", func(t *testing.T) {
+		cfg := Config{
+			Env: EnvProduction, DatabaseURL: "postgres://x/db?sslmode=require",
+			DatabaseReadURL: "postgres://x/db?sslmode=require", DatabaseMigrateURL: "postgres://x/db",
+			RedisURL: "rediss://r",
+		}
+		problems := cfg.transportProblems()
+		if len(problems) != 1 || !strings.Contains(problems[0], "DATABASE_MIGRATE_URL") {
+			t.Errorf("transportProblems = %v, want one about DATABASE_MIGRATE_URL", problems)
 		}
 	})
 }

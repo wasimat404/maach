@@ -1,7 +1,8 @@
 // Command api is the MAACH HTTP API. Run without arguments it serves; run as
 // `api migrate up|down|status` it manages the schema with the embedded migrations,
-// `api grant-admin +91XXXXXXXXXX` bootstraps an administrator, and
-// `api seed-demo +91XXXXXXXXXX` fills a development database with a demo store.
+// `api grant-admin +91XXXXXXXXXX` bootstraps an administrator,
+// `api seed-demo +91XXXXXXXXXX` fills a development database with a demo store,
+// and `api db-roles` prints the SQL that creates the roles it connects as.
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
@@ -55,6 +57,12 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "vapid-keys" {
 		return printVAPIDKeys(os.Stdout)
 	}
+	// Nor does printing the SQL that sets up the database's roles: it is
+	// piped to psql by whoever owns the database, before anything can connect.
+	if len(args) == 1 && args[0] == "db-roles" {
+		_, err := fmt.Fprint(os.Stdout, db.RolesSQL, "\n", db.GrantsSQL)
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -73,6 +81,8 @@ func run(args []string) error {
 		return serve(ctx, cfg, log)
 	case args[0] == "migrate":
 		return migrate(ctx, cfg, log, args[1:])
+	case args[0] == "db-roles":
+		return applyRoles(ctx, cfg, log, args[1:])
 	case args[0] == "grant-admin":
 		return grantAdmin(ctx, cfg, log, args[1:])
 	case args[0] == "seed-demo":
@@ -82,7 +92,7 @@ func run(args []string) error {
 	case args[0] == "worker":
 		return work(ctx, cfg, log)
 	default:
-		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | seed-load -out FILE | vapid-keys])", args[0])
+		return fmt.Errorf("unknown command %q (usage: api [worker | migrate up|down|status | grant-admin +91XXXXXXXXXX | seed-demo +91XXXXXXXXXX | seed-load -out FILE | vapid-keys | db-roles [apply]])", args[0])
 	}
 }
 
@@ -132,17 +142,22 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		return err
 	}
 
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.OpenWith(ctx, mainPool(cfg))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	browse, err := db.OpenBrowse(ctx, cfg.DatabaseReadURL)
+	browse, err := db.OpenWith(ctx, browsePool(cfg))
 	if err != nil {
 		return err
 	}
 	defer browse.Close()
+	// The two pools are counted together even when browsing reads from a
+	// replica: a replica that fails is replaced by pointing both at the primary.
+	if err := checkBudget(ctx, cfg, pool, cfg.DBMainConns+cfg.DBBrowseConns, log); err != nil {
+		return err
+	}
 
 	rdb, err := redis.Open(ctx, cfg.RedisURL)
 	if err != nil {
@@ -315,6 +330,42 @@ func serveInternal(ctx context.Context, addr string, handler http.Handler, log *
 	}()
 }
 
+// applyRoles creates the roles the application connects as, on the server
+// migrations connect to and as the role they connect as. Run after the first
+// migration it also grants the roles their privileges; before it, only the
+// roles are made and it says so.
+//
+// DB_APP_PASSWORD and DB_BROWSE_PASSWORD, when set, become the roles'
+// passwords. They are read here and nowhere else: the server never needs
+// them again, and the application gets its own in DATABASE_URL.
+func applyRoles(ctx context.Context, cfg config.Config, log *zap.Logger, args []string) error {
+	if len(args) != 1 || args[0] != "apply" {
+		return errors.New("usage: api db-roles (prints the SQL) | api db-roles apply (runs it)")
+	}
+	direct, err := cfg.MigrateURL()
+	if err != nil {
+		return err
+	}
+	conn, err := pgx.Connect(ctx, direct)
+	if err != nil {
+		return fmt.Errorf("db-roles: connect: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+
+	granted, err := db.ApplyRoles(ctx, conn, map[string]string{
+		db.AppRole: os.Getenv("DB_APP_PASSWORD"), db.BrowseRole: os.Getenv("DB_BROWSE_PASSWORD"),
+	})
+	if err != nil {
+		return err
+	}
+	if !granted {
+		log.Warn("roles created, but this database has no schema yet: run `api migrate up`, then this again, to grant them their privileges")
+		return nil
+	}
+	log.Info("roles created and granted their privileges", zap.Strings("roles", []string{db.AppRole, db.BrowseRole}))
+	return nil
+}
+
 var adminPhone = regexp.MustCompile(`^\+91[6-9][0-9]{9}$`)
 
 // grantAdmin makes the user with the given phone an administrator, creating the
@@ -324,7 +375,7 @@ func grantAdmin(ctx context.Context, cfg config.Config, log *zap.Logger, args []
 	if len(args) != 1 || !adminPhone.MatchString(args[0]) {
 		return errors.New("usage: api grant-admin +91XXXXXXXXXX")
 	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.OpenWith(ctx, toolPool(cfg))
 	if err != nil {
 		return err
 	}
@@ -351,7 +402,11 @@ func migrate(ctx context.Context, cfg config.Config, log *zap.Logger, args []str
 	if len(args) != 1 {
 		return errors.New("usage: api migrate up|down|status")
 	}
-	m, err := db.NewMigrator(cfg.DatabaseURL)
+	direct, err := cfg.MigrateURL()
+	if err != nil {
+		return err
+	}
+	m, err := db.NewMigrator(direct)
 	if err != nil {
 		return err
 	}

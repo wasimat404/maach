@@ -85,6 +85,56 @@ jobs:
         # Twenty minutes, as in the Makefile: Go's default of ten is within reach of a slow runner.
         run: go test -race -count=1 -timeout 20m ./...
 
+  # The same tests with the application's pool going through PgBouncer in
+  # transaction mode, signed in as the role that may only read and write rows
+  # (deploy/pgbouncer/pgbouncer.ini, `api db-roles`). A statement that needs a
+  # session of its own, or a privilege that role is not given, fails here.
+  pooled:
+    name: api tests through PgBouncer
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: maach
+          POSTGRES_PASSWORD: maach
+          POSTGRES_DB: maach
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U maach -d maach"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      localstack:
+        image: localstack/localstack:3.8
+        env:
+          SERVICES: s3
+          S3_SKIP_SIGNATURE_VALIDATION: "0"
+        ports: ["4566:4566"]
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      # The Makefile carries the addresses and the LocalStack credentials.
+      - name: create the roles and start PgBouncer
+        run: make pooler-up
+      - name: go test through the pooler
+        run: make test-pooled
+      - name: PgBouncer's log
+        if: failure()
+        run: docker logs maach-pgbouncer
+
   # What is known to be wrong with what we depend on, and anything that looks
   # like a credential in what we wrote. It fails the build: a dependency with
   # a published hole is fixed by raising its version, not by waiting.

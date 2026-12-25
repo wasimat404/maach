@@ -1008,3 +1008,16 @@ The audit itself is in `docs/audit/`. These are the choices made while fixing wh
 - **A request is given up on after twenty seconds**, twice what the API gives itself.
 - **The key an order is placed under is kept beside the cart for ten minutes**, with the address and note it was sent with. Long enough for a lost answer, a reload and a second press; short enough that the same cart tomorrow is a new order and not yesterday's handed back.
 - **Only the refresh endpoint ends a session.** A refused token, an API that cannot be reached and a failed restore each leave the person's cart and place alone.
+
+## After the audit: the database connection budget (2026-12-25)
+
+Roadmap findings N1 and N2 (`docs/audit/NEXT_IMPLEMENTATION_ROADMAP.md`).
+
+- **Pool sizes are settings** (`DB_MAX_CONNS`, `DB_BROWSE_CONNS`, `DB_WORKER_CONNS`), with the handoff's twenty a process as the default. A worker opens ten where it opened fourteen: it runs a handful of statements at a time.
+- **A process that asks for more than half of what the server can spare does not start.** There are always at least two of everything, and twice that for a moment during a release. The log line at start-up says how many processes of this size fit.
+- **No pooler at launch.** *This departs from `docs/PLAN.md`*, which puts PgBouncer in from the start. The arithmetic does not ask for it: the stated target needs about ten API processes by the measured 1,900 reads a second each, which is 200 connections; a `db.m6g.large` allows about 900. A pooler would be one more thing that can fail in front of every query, to solve a problem the sizing does not have. It is added when processes times pool size passes about 60% of `max_connections`.
+- **PgBouncer in transaction mode is supported and is tested, so that adding it is a change of settings and not a project.** `DATABASE_POOLING=transaction` makes the process ask for nothing at connection start-up. The statement timeout, the plan mode and the read-only browse lane then come from the database roles (`api db-roles`), and **the process checks that they are in force and refuses to start if they are not**. The check runs when connected directly as well; there it only confirms what was asked for.
+- **PgBouncer must be 1.21 or later with `max_prepared_statements` set.** pgx keeps its prepared statements; nothing in the query path was changed for the pooler. The Go suite runs through it in CI (`pooled`).
+- **Migrations never go through the pooler** (`DATABASE_MIGRATE_URL`): they hold a session lock, which transaction pooling cannot keep. `api migrate` refuses to guess.
+- **Two database roles**, `maach_app` (rows only, no schema changes, cannot switch off the trigger that keeps order history append-only) and `maach_browse` (read-only). The pooled test run signs in as `maach_app`, so the whole suite is also the test that the application needs nothing more than that role has.
+- **The role scripts are compiled into the binary** (`api db-roles`, `api db-roles apply`) so that what is tested is what is run.

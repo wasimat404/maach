@@ -170,7 +170,7 @@ func seedDemo(ctx context.Context, cfg config.Config, log *zap.Logger, args []st
 		return err
 	}
 
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.OpenWith(ctx, toolPool(cfg))
 	if err != nil {
 		return err
 	}

@@ -114,11 +114,14 @@ func work(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	if err := cfg.ValidateWorker(); err != nil {
 		return err
 	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.OpenWith(ctx, workerPool(cfg))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	if err := checkBudget(ctx, cfg, pool, cfg.DBWorkerConns, log); err != nil {
+		return err
+	}
 	rdb, err := redis.Open(ctx, cfg.RedisURL)
 	if err != nil {
 		return err

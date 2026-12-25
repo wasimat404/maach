@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"maach/services/api/internal/orders"
+	"maach/services/api/internal/platform/dbtest"
 )
 
 // A cash order holds a store's fish from the moment it is placed and costs
@@ -267,7 +268,7 @@ func TestOneOrderThatCannotBeDeclinedDoesNotStopTheSweep(t *testing.T) {
 
 	// Whatever might go wrong with one order, stood in for by a trigger that
 	// refuses every change to it.
-	if _, err := a.pool.Exec(ctx, fmt.Sprintf(`
+	if _, err := dbtest.Owner(t, a.pool).Exec(ctx, fmt.Sprintf(`
 		CREATE FUNCTION refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN RAISE EXCEPTION 'this order cannot be changed'; END $$;
 		CREATE TRIGGER stuck_order BEFORE UPDATE ON orders
