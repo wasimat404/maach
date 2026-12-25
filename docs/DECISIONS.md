@@ -1021,3 +1021,16 @@ Roadmap findings N1 and N2 (`docs/audit/NEXT_IMPLEMENTATION_ROADMAP.md`).
 - **Migrations never go through the pooler** (`DATABASE_MIGRATE_URL`): they hold a session lock, which transaction pooling cannot keep. `api migrate` refuses to guess.
 - **Two database roles**, `maach_app` (rows only, no schema changes, cannot switch off the trigger that keeps order history append-only) and `maach_browse` (read-only). The pooled test run signs in as `maach_app`, so the whole suite is also the test that the application needs nothing more than that role has.
 - **The role scripts are compiled into the binary** (`api db-roles`, `api db-roles apply`) so that what is tested is what is run.
+
+## After the audit: cash and the ledger (2026-12-25)
+
+Roadmap findings N7 and N8.
+
+- **Delivered is not paid.** *This changes behaviour the handoff implies*: a cash order used to become `paid` in the statement that marked it delivered. It now stays `cod_due` until whoever took the cash records the amount (`POST /v1/vendor/orders/{id}/cash`). The record is made once, names who made it, and the customer is told the figure. A different amount afterwards is refused; correcting one is for an admin, through the ledger.
+- **Less than the bill needs a reason** and leaves the order `cod_short`. Zero is allowed: the customer took the fish and paid nothing.
+- **Commission is on the goods, at the rate the order was placed under** (`orders.commission_bps`, copied from the shop when the order is created). The delivery fee is the shop's own. When less than the bill was collected, what was handed over is taken to have paid for the goods first.
+- **For a cash order the shop holds the money, so the commission is a debt of the shop to the platform.** It is a debit to the shop's balance in the ledger, booked in the transaction that records the collection. Nothing collects it yet; settlement is roadmap N12.
+- **The ledger is double-entry and append-only, and the database enforces both.** A transfer whose entries do not add up to nothing cannot be committed (a deferred constraint trigger); a row cannot be updated, deleted or truncated (triggers that refuse it, for the owner too). The application's own role cannot switch those triggers off. A balance is always a sum, never a stored figure.
+- **One fact is booked once.** A transfer carries the fact it records (`cash_collection:<id>`) under a unique constraint, so a retry finds the first booking.
+- **A shop's "taken today" is cash recorded today**, not the total of orders delivered. Delivered orders with no cash recorded are counted separately, as work still to do.
+- **Orders already delivered were given the collection the old rule assumed**, in full, by the migration, marked as recorded by the system. Nothing had been deployed; the rule that a paid order has a collection has to hold for every row.
