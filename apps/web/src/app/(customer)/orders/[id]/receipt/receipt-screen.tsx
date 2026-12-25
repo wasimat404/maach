@@ -194,7 +194,15 @@ function Receipt({ order }: { order: Order }) {
           <dd className="mt-2 text-right text-text">
             {t.cash}
             {" · "}
-            {order.payment_status === "paid" ? t.paid : order.payment_status === "void" ? t.nothingDue : t.due}
+            {order.payment_status === "void"
+              ? t.nothingDue
+              : order.cash
+                ? order.cash.collected_paise === order.cash.due_paise
+                  ? t.paid
+                  : t.partPaid(rupees(order.cash.collected_paise))
+                : order.status === "delivered"
+                  ? t.unrecorded
+                  : t.due}
           </dd>
         </dl>
 

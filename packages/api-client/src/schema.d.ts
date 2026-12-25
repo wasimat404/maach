@@ -1300,9 +1300,39 @@ export interface paths {
         put?: never;
         /**
          * Mark an order delivered
-         * @description `out_for_delivery` to `delivered`. A cash order becomes `paid`.
+         * @description `out_for_delivery` to `delivered`. A cash order stays `cod_due`: that
+         *     the fish arrived does not say it was paid for. The store records the
+         *     cash it took with `POST /v1/vendor/orders/{id}/cash`.
          */
         post: operations["vendorMarkOrderDelivered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{id}/cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the cash taken for a delivered order
+         * @description For a delivered cash order: how much was actually handed over. Less
+         *     than the bill needs a note saying why, and the order is then
+         *     `cod_short` until MAACH support settles the difference; the full
+         *     amount makes it `paid`. The store's commission on what it collected is
+         *     booked at the same moment.
+         *
+         *     Recorded once. Sending the same amount again answers with the same
+         *     record; a different amount is refused with `cash_already_recorded`.
+         *     The customer is told the figure.
+         */
+        post: operations["vendorRecordCash"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1401,6 +1431,34 @@ export interface paths {
          *     history. The fish goes back into stock.
          */
         post: operations["adminCancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/orders/{id}/cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the cash a store says it took, on its behalf
+         * @description For a delivered cash order: how much was actually handed over. Less
+         *     than the bill needs a note saying why, and the order is then
+         *     `cod_short` until MAACH support settles the difference; the full
+         *     amount makes it `paid`. The store's commission on what it collected is
+         *     booked at the same moment.
+         *
+         *     Recorded once. Sending the same amount again answers with the same
+         *     record; a different amount is refused with `cash_already_recorded`.
+         *     The customer is told the figure.
+         */
+        post: operations["adminRecordCash"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2259,8 +2317,20 @@ export interface components {
             /** @description Orders placed today, whatever became of them. */
             received_today: number;
             delivered_today: number;
-            /** @description The total of the orders delivered today. */
+            /**
+             * @description The cash recorded as collected today. Money that came in, not the
+             *     total of what went out.
+             */
             revenue_today_paise: number;
+            /** @description Delivered cash orders, from any day, whose cash has not been recorded. */
+            cash_to_record_count: number;
+            /** @description What those orders came to. */
+            cash_to_record_paise: number;
+            /**
+             * @description What MAACH owes the store, by its ledger. Negative when the store
+             *     owes MAACH, as it does for commission on cash it collected.
+             */
+            balance_paise: number;
             /**
              * @description Listings with fewer than three minimum orders left, or sold out
              *     through orders, emptiest first. Listings the store switched off or
@@ -2297,7 +2367,8 @@ export interface components {
              *     reports a problem), `issue_resolved` (to the customer, whose
              *     `body` is the answer), `regular_order_placed` or
              *     `regular_order_skipped` (to the customer, each day a regular order
-             *     comes due). More kinds will be added; treat an unknown one as a
+             *     comes due), `cash_recorded` (to the customer, with the amount the
+             *     store says it was paid). More kinds will be added; treat an unknown one as a
              *     plain message.
              * @example order_accepted
              */
@@ -2436,11 +2507,13 @@ export interface components {
             status: components["schemas"]["OrderStatus"];
             payment_method: components["schemas"]["PaymentMethod"];
             /**
-             * @description `cod_due` until a cash order is delivered, then `paid`. `void` when
-             *     the order ended before any money changed hands.
+             * @description A cash order is `cod_due` until the cash taken for it is recorded,
+             *     which happens after delivery and separately from it. Then `paid`,
+             *     or `cod_short` if less than the bill was taken. `void` when the
+             *     order ended before any money changed hands.
              * @enum {string}
              */
-            payment_status: "pending" | "cod_due" | "paid" | "failed" | "refunded" | "void";
+            payment_status: "pending" | "cod_due" | "cod_short" | "paid" | "failed" | "refunded" | "void";
             subtotal_paise: number;
             cutting_paise: number;
             delivery_fee_paise: number;
@@ -2469,8 +2542,32 @@ export interface components {
             review: components["schemas"]["Review"] | null;
             /** @description The problem the customer reported with it, if they did. */
             issue: components["schemas"]["Issue"] | null;
+            /**
+             * @description What was collected for a cash order, once whoever took it has said.
+             *     Null before that, and always for an order paid for online.
+             */
+            cash: components["schemas"]["Cash"] | null;
             /** @description Oldest first. Present on a single order, absent in lists. */
             events?: components["schemas"]["OrderEvent"][];
+        };
+        Cash: {
+            /** @description What the order came to. */
+            due_paise: number;
+            /** @description What was handed over. */
+            collected_paise: number;
+            /** @description Why less than the bill was taken. Null when it was taken in full. */
+            note: string | null;
+            /** Format: date-time */
+            collected_at: string;
+        };
+        CashCollected: {
+            /**
+             * @description The cash handed over, in paise. Zero is an answer: the customer
+             *     took the fish and paid nothing. Never more than the order's total.
+             */
+            collected_paise: number;
+            /** @description Required when less than the order's total was collected. */
+            note?: string;
         };
         Reason: {
             reason: string;
@@ -2784,6 +2881,12 @@ export interface components {
          * @example 2026-12-15
          */
         OrderMadeTo: string;
+        /**
+         * @description Keep only orders in this payment status. `cod_due` together with
+         *     `status=delivered` is the list of deliveries whose cash has not been
+         *     recorded.
+         */
+        OrderPaymentFilter: "cod_due" | "cod_short" | "paid" | "void";
         /**
          * @description Only orders with a problem reported that is still waiting for an answer
          *     (`open`) or has had one (`resolved`). Anything else is a 400
@@ -4916,6 +5019,12 @@ export interface operations {
                  */
                 issue?: components["parameters"]["OrderIssueFilter"];
                 /**
+                 * @description Keep only orders in this payment status. `cod_due` together with
+                 *     `status=delivered` is the list of deliveries whose cash has not been
+                 *     recorded.
+                 */
+                payment?: components["parameters"]["OrderPaymentFilter"];
+                /**
                  * @description Only orders made on or after this day. A day is a day in India.
                  * @example 2026-12-01
                  */
@@ -5048,6 +5157,41 @@ export interface operations {
             409: components["responses"]["OrderMovedOn"];
         };
     };
+    vendorRecordCash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashCollected"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description `cash_before_delivery`: the order has not been delivered.
+             *     `not_cash_order`: the order is paid for online.
+             *     `cash_already_recorded`: a different amount is on record.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
     vendorDeclineOrder: {
         parameters: {
             query?: never;
@@ -5109,6 +5253,12 @@ export interface operations {
                  *     `invalid_issue`.
                  */
                 issue?: components["parameters"]["OrderIssueFilter"];
+                /**
+                 * @description Keep only orders in this payment status. `cod_due` together with
+                 *     `status=delivered` is the list of deliveries whose cash has not been
+                 *     recorded.
+                 */
+                payment?: components["parameters"]["OrderPaymentFilter"];
                 /**
                  * @description Only orders made on or after this day. A day is a day in India.
                  * @example 2026-12-01
@@ -5175,6 +5325,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrderMovedOn"];
+            422: components["responses"]["ValidationFailed"];
+        };
+    };
+    adminRecordCash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashCollected"];
+            };
+        };
+        responses: {
+            200: components["responses"]["Order"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description `cash_before_delivery`: the order has not been delivered.
+             *     `not_cash_order`: the order is paid for online.
+             *     `cash_already_recorded`: a different amount is on record.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["ValidationFailed"];
         };
     };

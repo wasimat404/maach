@@ -94,12 +94,10 @@ function applyEvent(order: Order, event: OrderEvent): Order {
   if (event.to_status === "declined") {
     next.decline_reason = event.note;
   }
-  if (order.payment_method === "cod") {
-    if (event.to_status === "delivered") {
-      next.payment_status = "paid";
-    } else if (event.to_status === "declined" || event.to_status === "cancelled") {
-      next.payment_status = "void";
-    }
+  // Delivery does not settle a cash order: it is paid when the shop records
+  // what it was handed, which is not a step of this history.
+  if (order.payment_method === "cod" && (event.to_status === "declined" || event.to_status === "cancelled")) {
+    next.payment_status = "void";
   }
   return next;
 }
@@ -379,11 +377,15 @@ function Tracked({ order, error, onCancel, onReviewed }: TrackedProps) {
           <dd className="text-right text-xl font-heading text-text">{rupees(order.total_paise)}</dd>
         </dl>
         <p className="mt-3 text-sm text-text-secondary">
-          {order.payment_status === "paid"
-            ? t.payment.paid
-            : order.payment_status === "void"
-              ? t.payment.void
-              : t.payment.due(rupees(order.total_paise))}
+          {order.payment_status === "void"
+            ? t.payment.void
+            : order.cash
+              ? order.cash.collected_paise === order.cash.due_paise
+                ? t.payment.recorded(rupees(order.cash.collected_paise))
+                : t.payment.short(rupees(order.cash.collected_paise), rupees(order.cash.due_paise))
+              : order.status === "delivered"
+                ? t.payment.awaiting
+                : t.payment.due(rupees(order.total_paise))}
         </p>
         {/* An order that came to nothing has nothing to give a receipt for. */}
         {RECEIPTED.has(order.status) ? (

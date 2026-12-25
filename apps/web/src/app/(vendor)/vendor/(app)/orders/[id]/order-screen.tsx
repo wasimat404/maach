@@ -5,6 +5,7 @@ import { MapPin, Phone } from "lucide-react";
 import type { Schemas } from "@maach/api-client";
 
 import { AfterCut } from "@/components/after-cut";
+import { CashDesk } from "@/components/cash-desk";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PhotoStrip } from "@/components/review-photos";
 import { StoreDecline } from "@/components/store-decline";
@@ -135,6 +136,7 @@ function StoreOrderScreen({ id }: { id: string }) {
             ) : null}
 
             <Lines order={order} />
+            <CashDesk order={order} onDone={settle} />
             <Delivery order={order} />
             <Problem order={order} />
 
@@ -205,11 +207,13 @@ function Lines({ order }: { order: Order }) {
         </div>
       ) : null}
       <p className="tabular mt-4 border-t border-border pt-3 text-sm font-heading text-text">
-        {order.payment_status === "paid"
-          ? t.collected(rupees(order.total_paise))
-          : order.payment_status === "void"
-            ? t.nothingDue
-            : t.collect(rupees(order.total_paise))}
+        {order.payment_status === "void"
+          ? t.nothingDue
+          : order.cash
+            ? t.collected(rupees(order.cash.collected_paise))
+            : order.status === "delivered"
+              ? t.cashDue
+              : t.collect(rupees(order.total_paise))}
       </p>
     </Card>
   );

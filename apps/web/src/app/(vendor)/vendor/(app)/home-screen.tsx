@@ -185,6 +185,26 @@ function StoreHomeScreen() {
             ))}
           </dl>
 
+          {stats && stats.cash_to_record_count > 0 ? (
+            <Link
+              href="/vendor/orders?pile=cash"
+              className="mt-card-gap flex min-h-11 items-center justify-between gap-3 rounded-tile border border-warning/40 bg-warning-soft p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="tabular text-sm font-heading text-text">
+                {t.cashToRecord(stats.cash_to_record_count)} · {rupees(stats.cash_to_record_paise)}
+              </span>
+              <span className="flex shrink-0 items-center gap-1 text-sm font-heading text-primary">
+                {t.recordCash}
+                <ChevronRight className="size-4" aria-hidden="true" />
+              </span>
+            </Link>
+          ) : null}
+          {stats && stats.balance_paise !== 0 ? (
+            <p className="tabular mt-3 text-sm text-text-secondary">
+              {stats.balance_paise < 0 ? t.owes(rupees(-stats.balance_paise)) : t.owedToYou(rupees(stats.balance_paise))}
+            </p>
+          ) : null}
+
           <section aria-labelledby="low-heading" className="mt-6">
             <h2 id="low-heading" className="text-xs font-heading uppercase tracking-wide text-text-secondary">
               {t.low.heading}

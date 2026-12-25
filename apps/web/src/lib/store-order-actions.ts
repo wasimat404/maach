@@ -38,6 +38,23 @@ export async function takeStep(id: string, step: Step, errors: Messages["errors"
   }
 }
 
+/**
+ * Records the cash a shop took for a delivered order. Safe to send again:
+ * the same amount twice is one record, so a shop that never saw the answer
+ * can press the button a second time.
+ */
+export async function recordCash(id: string, collectedPaise: number, note: string | undefined, errors: Messages["errors"]): Promise<Outcome> {
+  try {
+    const { data, error, response } = await api.POST("/v1/vendor/orders/{id}/cash", {
+      params: { path: { id } },
+      body: { collected_paise: collectedPaise, ...(note ? { note } : {}) },
+    });
+    return data ? { order: data } : refusal(error, response, errors);
+  } catch {
+    return { refused: errors.network, moved: false };
+  }
+}
+
 /** Declines a new order, with the reason the customer will be told. */
 export async function decline(id: string, reason: string, errors: Messages["errors"]): Promise<Outcome> {
   try {
