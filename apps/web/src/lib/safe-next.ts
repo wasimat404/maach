@@ -29,5 +29,13 @@ export function safeNext(raw: string | null): string {
   if (resolved.origin !== HERE) {
     return "/";
   }
-  return resolved.pathname + resolved.search + resolved.hash;
+  // Staying on this site is not yet enough. Removing dot segments can leave a
+  // path that begins with two slashes ("/.//evil.example" resolves to the
+  // path "//evil.example"), and it is this string, not the one that came in,
+  // that the router is handed. So it is asked the same question again.
+  const path = resolved.pathname + resolved.search + resolved.hash;
+  if (new URL(path, HERE).origin !== HERE) {
+    return "/";
+  }
+  return path;
 }

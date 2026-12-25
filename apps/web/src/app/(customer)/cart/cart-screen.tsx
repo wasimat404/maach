@@ -24,6 +24,8 @@ import { rupees } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { useFormat, useNames, useT } from "@/lib/i18n/provider";
 import { markJustPlaced } from "@/lib/just-placed";
+import { attemptIsFor, forgetAttempt, keyFor, standingAttempt } from "@/lib/order-attempt";
+import { useAgainWhenOnline } from "@/lib/connection";
 import { getPlace } from "@/lib/place";
 import { useCart } from "@/lib/use-cart";
 import { useSession } from "@/lib/use-session";
@@ -109,6 +111,11 @@ function CartScreen() {
   const signedIn = session.status === "signed-in";
 
   const [addresses, setAddresses] = React.useState<Address[] | null>(null);
+  // The addresses could not be fetched. Without them there is nothing to
+  // deliver to and no button to press, so the screen has to say so and offer
+  // another try; it used to show the fish and nothing below them.
+  const [addressesFailed, setAddressesFailed] = React.useState(false);
+  const [addressTries, setAddressTries] = React.useState(0);
   const [addressId, setAddressId] = React.useState<string | null>(null);
   const [pricing, setPricing] = React.useState<Pricing>({ status: "idle" });
   const [note, setNote] = React.useState("");
@@ -121,10 +128,15 @@ function CartScreen() {
       return;
     }
     let cancelled = false;
+    setAddressesFailed(false);
     api
       .GET("/v1/me/addresses")
       .then(({ data }) => {
-        if (cancelled || !data) {
+        if (cancelled) {
+          return;
+        }
+        if (!data) {
+          setAddressesFailed(true);
           return;
         }
         setAddresses(data.items);
@@ -135,11 +147,38 @@ function CartScreen() {
         const first = data.items.find((a) => a.id === browsing) ?? data.items.find((a) => a.is_default) ?? data.items[0];
         setAddressId((current) => current ?? first?.id ?? null);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) {
+          setAddressesFailed(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [signedIn]);
+  }, [signedIn, addressTries]);
+  const fetchAddressesAgain = React.useCallback(() => setAddressTries((n) => n + 1), []);
+  useAgainWhenOnline(addressesFailed, fetchAddressesAgain);
+
+  // An order sent a moment ago that was never answered: the page was
+  // reloaded, or the phone put it to sleep. Its address and its note are put
+  // back as they were sent, and the customer is told what happened, so that
+  // pressing the button now is that same order again and not a second one.
+  const restored = React.useRef(false);
+  React.useEffect(() => {
+    if (restored.current || !cart || addresses === null) {
+      return;
+    }
+    restored.current = true;
+    const standing = standingAttempt(window.localStorage, Date.now());
+    if (!standing || !attemptIsFor(standing, cart.store.id, cartLines(cart))) {
+      return;
+    }
+    if (addresses.some((a) => a.id === standing.order.address_id)) {
+      setAddressId(standing.order.address_id);
+    }
+    setNote(standing.order.customer_note ?? "");
+    setError(t.unsure);
+  }, [cart, addresses, t.unsure]);
 
   // The cart is priced by the server whenever it or the address changes. Only
   // the latest answer counts.
@@ -179,30 +218,30 @@ function CartScreen() {
     return () => window.clearTimeout(timer);
   }, [cart, addressId, signedIn, price]);
 
-  // One key per attempt at one cart. A retry after a lost response reuses it,
-  // so the order is created once; any change to what is being ordered is a
-  // new attempt and gets a new key.
-  const attempt = React.useRef<{ key: string; of: string } | null>(null);
-
   const place = async () => {
     if (!cart || !addressId) {
       return;
     }
-    const body = {
+    const order = {
       vendor_id: cart.store.id,
       address_id: addressId,
       items: cartLines(cart),
       payment_method: "cod" as const,
       customer_note: note.trim() || null,
+    };
+    // One key per attempt at one order, kept where a reload cannot lose it
+    // (lib/order-attempt). A retry after a lost response reuses it, so the
+    // order is created once; any change to what is being ordered is a new
+    // attempt and gets a new key.
+    const key = keyFor(order, window.localStorage, Date.now(), () => crypto.randomUUID());
+    const body = {
+      ...order,
       // The total on the button being pressed. If the shop has changed a
       // price since it was worked out, the order is refused, not placed at a
-      // total nobody saw.
+      // total nobody saw. It is not part of what the key stands for: the
+      // same order at a total the shop has since changed is still that order.
       ...(pricing.status === "priced" ? { expected_total_paise: pricing.quote.total_paise } : {}),
     };
-    const of = JSON.stringify(body);
-    if (attempt.current?.of !== of) {
-      attempt.current = { key: crypto.randomUUID(), of };
-    }
 
     setPlacing(true);
     setError(null);
@@ -211,7 +250,6 @@ function CartScreen() {
       // moment apart: most dropped connections are back within seconds. It
       // carries the same key each time, so however many arrive, one order is
       // made, and whichever answer comes back is the answer.
-      const key = attempt.current.key;
       const send = () => api.POST("/v1/orders", { params: { header: { "Idempotency-Key": key } }, body });
       let answer: Awaited<ReturnType<typeof send>> | undefined;
       for (let tries = 1; answer === undefined; tries++) {
@@ -226,6 +264,7 @@ function CartScreen() {
       }
       const { data, error: failure, response } = answer;
       if (data) {
+        forgetAttempt(window.localStorage);
         clearCart();
         markJustPlaced(data.id);
         router.replace(`/orders/${data.id}`);
@@ -286,7 +325,10 @@ function CartScreen() {
       <div className="px-gutter pt-5">
         <ul className="grid gap-card-gap">
           {cart.lines.map((line, i) => {
-            const priced = quote?.items[i];
+            // By what the line is, not by where it stands: while a new price
+            // is on its way the old quote still has the line just removed,
+            // and by position the next fish would be shown at its price.
+            const priced = quote?.items.find((q) => q.vendor_item_id === line.itemId && q.cut_code === line.cutCode);
             const fish = named(line.names).name;
             const problem = problems[i];
             return (
@@ -352,6 +394,23 @@ function CartScreen() {
           </Card>
         ) : null}
 
+        {signedIn && addresses === null && addressesFailed ? (
+          <Card elevation="raised" className="mt-6">
+            <p role="alert" className="text-sm text-danger">
+              {errors.network}
+            </p>
+            <Button fullWidth variant="secondary" className="mt-4" onClick={fetchAddressesAgain}>
+              {words.chrome.tryAgain}
+            </Button>
+          </Card>
+        ) : null}
+        {signedIn && addresses === null && !addressesFailed ? (
+          <Card elevation="raised" className="mt-6" aria-busy="true">
+            <Skeleton className="w-1/3" />
+            <Skeleton className="mt-3 w-full" />
+          </Card>
+        ) : null}
+
         {signedIn && addresses !== null && addresses.length === 0 ? (
           <Card elevation="raised" className="mt-6">
             <p className="text-sm text-text-secondary">{t.noAddress.body}</p>
@@ -390,9 +449,12 @@ function CartScreen() {
                 </>
               ) : null}
               {pricing.status === "failed" ? (
-                <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
-                  {pricing.message}
-                </p>
+                <div role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">
+                  <p>{pricing.message}</p>
+                  <Button variant="secondary" className="mt-3" onClick={() => void price(cart, addressId ?? "")}>
+                    {words.chrome.tryAgain}
+                  </Button>
+                </div>
               ) : null}
               {pricing.status === "lines" ? (
                 <p role="alert" className="mt-6 rounded-card bg-danger-soft p-4 text-sm text-danger">

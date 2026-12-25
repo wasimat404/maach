@@ -164,6 +164,22 @@ function oneTabAtATime<T>(task: () => Promise<T>): Promise<T> {
 
 let refreshing: Promise<void> | null = null;
 
+// Set when a visit could not find out whether anyone is signed in, because
+// the API could not be asked. The screens are shown as signed out meanwhile,
+// since there is no token to send, but nothing has been learned about the
+// session: the question is asked again when the connection is back.
+let restoreUnanswered = false;
+
+if (typeof window !== "undefined") {
+  const askAgain = () => {
+    if (restoreUnanswered && state.status === "signed-out" && document.visibilityState === "visible") {
+      void refreshSession();
+    }
+  };
+  window.addEventListener("online", askAgain);
+  document.addEventListener("visibilitychange", askAgain);
+}
+
 /**
  * Exchanges the refresh cookie for a new access token. Concurrent callers
  * share one request, in this tab and across tabs: the API rotates the cookie
@@ -174,26 +190,39 @@ export function refreshSession(): Promise<void> {
     try {
       const { data, response } = await oneTabAtATime(() => api.POST("/v1/auth/refresh"));
       if (data) {
+        restoreUnanswered = false;
         acceptLogin(data);
       } else if (response.status === 401 || response.status === 403) {
         // The API has said this session is over.
+        restoreUnanswered = false;
         clearSession();
-      } else if (state.status === "loading") {
+      } else {
         // The API is having trouble, which says nothing about the session.
-        // There is none to show for now; the next visit asks again.
-        setState({ status: "signed-out" });
+        unanswered();
       }
     } catch {
-      // The API could not be reached. Keep an existing session (its requests
-      // will fail and say so); otherwise there is nothing to restore.
-      if (state.status === "loading") {
-        setState({ status: "signed-out" });
-      }
+      // The API could not be reached, which says nothing about it either.
+      unanswered();
     } finally {
       refreshing = null;
     }
   })();
   return refreshing;
+}
+
+/**
+ * What a refresh that got no answer leaves behind. An existing session is
+ * kept: its next request will try again. A visit that was still finding out
+ * is shown as signed out, with nothing of the person's cleared away, and asks
+ * again when the phone is back online or the app comes back to the front.
+ */
+function unanswered() {
+  if (state.status === "loading" || state.status === "signed-out") {
+    restoreUnanswered = true;
+  }
+  if (state.status === "loading") {
+    setState({ status: "signed-out" });
+  }
 }
 
 /**
@@ -218,17 +247,29 @@ api.use({
     if (schemaPath.startsWith("/v1/auth/")) {
       return undefined;
     }
-    if (access && Date.now() > access.expiresAt - REFRESH_MARGIN_MS) {
+    if (state.status === "signed-in" && (!access || Date.now() > access.expiresAt - REFRESH_MARGIN_MS)) {
       await refreshSession();
+    }
+    if (access && Date.now() >= access.expiresAt) {
+      // The token has run out and could not be renewed just now. Sending it
+      // would only be refused, and a refusal reads as "your session is
+      // over". The truth is that the API could not be reached.
+      throw new TypeError("the session could not be refreshed");
     }
     if (access) {
       request.headers.set("Authorization", `Bearer ${access.token}`);
     }
     return request;
   },
-  onResponse({ response, schemaPath }) {
-    if (response.status === 401 && !schemaPath.startsWith("/v1/auth/")) {
-      clearSession();
+  async onResponse({ response, schemaPath }) {
+    if (response.status === 401 && !schemaPath.startsWith("/v1/auth/") && state.status === "signed-in") {
+      // This token was refused. Whether the session is over is for the
+      // refresh endpoint to say: it ends the session here if it also answers
+      // 401, and otherwise the person is still signed in and only this one
+      // request failed. Ending the session on any 401 threw away a cart for
+      // a token that had merely expired on the way.
+      access = null;
+      await refreshSession();
     }
     return undefined;
   },
@@ -239,7 +280,7 @@ api.use({
  * stream), with the same access token the client would send.
  */
 export async function openStream(path: string, signal: AbortSignal): Promise<Response> {
-  if (access && Date.now() > access.expiresAt - REFRESH_MARGIN_MS) {
+  if (state.status === "signed-in" && (!access || Date.now() > access.expiresAt - REFRESH_MARGIN_MS)) {
     await refreshSession();
   }
   return fetch(apiUrl() + path, {
@@ -272,7 +313,11 @@ export function getServerSession(): SessionState {
  * a customer's screen passes its own language's (`useT().errors`); the staff
  * screens, which are English, pass none.
  */
-export function describeError(error: ApiError | undefined, response: Response | undefined, words: ErrorWords = english): string {
+export function describeError(failure: ApiError | undefined, response: Response | undefined, words: ErrorWords = english): string {
+  // A proxy in front of the API answers in its own words, not the API's: a
+  // page of HTML for a 502, which arrives here as a string. Only the API's
+  // own envelope is read; anything else is an error nobody can describe.
+  const error = typeof failure === "object" && failure !== null && typeof failure.error === "object" ? failure : undefined;
   const code = error?.error.code;
   if (code === "rate_limited") {
     const seconds = Number(response?.headers.get("Retry-After"));

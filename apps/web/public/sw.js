@@ -60,11 +60,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // The screen a notification is about. A message is a notification as the
 // inbox serves it; `data.audience` says which side of an order it was written
-// for. Only the customer's side has an order page so far.
+// for, and each side has its own order page and its own inbox. The same
+// choice is made for a notification tapped inside the app
+// (components/notification-list.tsx); the two must agree.
 function screenFor(message) {
   const data = message.data ?? {};
-  if (data.audience === "customer" && UUID.test(data.order_id ?? "")) {
-    return `/orders/${data.order_id}`;
+  const order = UUID.test(data.order_id ?? "") ? data.order_id : null;
+  if (data.audience === "store") {
+    // A shopkeeper tapping "new order" has ten minutes to accept it. They
+    // are taken to the order, in the shop's app, not to a customer's inbox.
+    return order ? `/vendor/orders/${order}` : "/vendor/notifications";
+  }
+  if (data.audience === "customer" && order) {
+    return `/orders/${order}`;
   }
   return "/notifications";
 }

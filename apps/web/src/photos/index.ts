@@ -125,7 +125,11 @@ function photoFor(fish: Pick<Fish, "slug" | "category">): Photo & { picture: Pic
     const picture = fish.slug as Pictured;
     return { ...BY_SLUG[picture], picture };
   }
-  return { ...BY_CATEGORY[fish.category], picture: null };
+  // A kind of fish this build has never heard of, added to the catalogue
+  // after the app on this phone was last updated, is shown as a river fish
+  // and not as a broken screen.
+  const kind = Object.hasOwn(BY_CATEGORY, fish.category) ? fish.category : "freshwater";
+  return { ...BY_CATEGORY[kind], picture: null };
 }
 
 export { fisherman, ilishBasket, ilishOnIce, KINDS, photoFor, prawnsOnLeaf, WATERS };
