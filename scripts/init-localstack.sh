@@ -10,8 +10,15 @@ media=${S3_MEDIA_BUCKET:?S3_MEDIA_BUCKET is not set}
 region=${AWS_REGION:?AWS_REGION is not set}
 origin=${WEB_ORIGIN:?WEB_ORIGIN is not set}
 
+# AWSLOCAL names another way to run awslocal, for where LocalStack was not
+# started by compose: CI runs it as a service container and reaches it with
+# `docker exec <container> awslocal`.
 awslocal() {
-  $compose exec -T localstack awslocal "$@"
+  if [ -n "${AWSLOCAL:-}" ]; then
+    $AWSLOCAL "$@"
+  else
+    $compose exec -T localstack awslocal "$@"
+  fi
 }
 
 for bucket in "$kyc" "$media"; do

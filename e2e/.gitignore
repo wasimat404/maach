@@ -1,0 +1,6 @@
+# What a run leaves: Playwright's report and traces, the low-end run's
+# timings, and the record of the demo shops as they were before the run.
+/playwright-report/
+/test-results/
+/results/
+/.run/

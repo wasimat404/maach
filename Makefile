@@ -134,6 +134,19 @@ test-api: ## Go tests against the real Postgres and Redis (run `make up` first)
 test-api-short: ## Go unit tests only, no services needed
 	cd $(API_DIR) && go test -race -count=1 -short ./...
 
+# The browser suite drives the running app: the API, the worker and a
+# production build of the web app, on a seeded database. It looks for them
+# where this file puts them unless told otherwise; e2e/README.md has the rest.
+export E2E_WEB_URL ?= $(WEB_ORIGIN)
+export E2E_API_URL ?= $(NEXT_PUBLIC_API_URL)
+export E2E_DATABASE_URL ?= $(DATABASE_URL)
+export E2E_REDIS_URL ?= $(REDIS_URL)
+export E2E_S3_URL ?= $(S3_ENDPOINT)
+
+.PHONY: e2e
+e2e: ## Browser walkthroughs, accessibility scans and the slow-phone run against a running stack (E2E_ARGS narrows it; see e2e/README.md)
+	pnpm --filter @maach/e2e exec playwright test $(E2E_ARGS)
+
 .PHONY: lint
 lint: lint-api lint-web ## Lint everything
 
@@ -180,6 +193,7 @@ lint-web: ## Token and API client drift checks, ESLint and TypeScript
 	pnpm --filter @maach/api-client typecheck
 	pnpm --filter @maach/web lint
 	pnpm --filter @maach/web typecheck
+	pnpm --filter @maach/e2e typecheck
 
 .PHONY: api-client
 api-client: ## Regenerate packages/api-client from services/api/openapi.yaml
